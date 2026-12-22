@@ -18,7 +18,7 @@ Usage: irpaint --web [options]
       --data <file>   data file (default: cars.irpack beside the program, or IRPAINT_DATA);
                       if it is not there, the page offers to download it
       --detailed-data <file>
-                      optional data file with the captured pictures, which the page can switch to
+                      optional data file with the captured pictures, which the page uses by default
                       (default: cars-full.irpack beside the program or in captures/, or IRPAINT_DETAILED_DATA)
       --uploads <dir> where uploaded paints are saved on request
                       (default: uploads/ in the first root, or IRPAINT_UPLOADS)

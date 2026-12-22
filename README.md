@@ -152,7 +152,7 @@ uv run --no-project --with-requirements capture_tools/requirements.txt python ca
 cd viewer && bun pack.ts .stage-full ../captures/cars-full.irpack
 ```
 
-The captures repository already has that file, and the viewer finds it there. Turn on **Detailed captures** under the car list in the web page, or use `irpaint render --detailed`. The switch only appears when the file is present; `irpaint cars` also says whether it is. To keep the file elsewhere, set `IRPAINT_DETAILED_DATA`.
+The captures repository already has that file, and the viewer finds it there. The web page uses it by default; turn off **Detailed captures** under the car list for the regular data. On the command line, use `irpaint render --detailed`. The switch only appears when the file is present; `irpaint cars` also says whether it is. To keep the file elsewhere, set `IRPAINT_DETAILED_DATA`.
 
 ### Accuracy between captured angles
 

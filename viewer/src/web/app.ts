@@ -379,7 +379,7 @@ async function browse(folder?: string) {
 function saveLocation() {
   if (!state.car) return;
   const query = new URLSearchParams({ car: state.car.id });
-  if (detailedCars.includes(state.car)) query.set("detailed", "1");
+  if (!detailedInput.checked) query.set("detailed", "0");
   if (paint.path) query.set("paint", paint.path);
   if (state.golden) query.set("view", state.golden.name);
   else {
@@ -474,7 +474,7 @@ async function start() {
   const folder = wanted?.split(/[\\/]/).at(-2);
   const listed = cars.find((c) => c.id === query.get("car")) ?? cars.find((c) => c.id === folder) ?? cars[0];
   if (!listed) throw new Error("the data file has no cars");
-  detailedInput.checked = query.get("detailed") === "1";
+  detailedInput.checked = query.get("detailed") !== "0";
   const car = version(listed.id);
   if (query.has("azimuth") || query.has("elevation")) {
     state.azimuth = Number(query.get("azimuth")) || 0;
