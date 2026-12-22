@@ -99,9 +99,9 @@ dist/irpaint --web --root ~/Documents/iRacing/paint
 
 Open the printed address, pick a car, then open a paint from the server's disk or upload one. Drag to rotate and scroll to zoom. The sidebar shows the captured angles as cameras around the car: pick a height in the side view, then a direction in the view from above, to see that exact view. A file opened from disk is reloaded whenever it is saved. `?car=<id>&paint=<path>` links straight to a paint.
 
-An upload is only shown, unless you press **Save to server**. That keeps the file in `uploads/<car>/` inside the first `--root` folder (`--uploads` or `IRPAINT_UPLOADS` chooses another folder), where it is listed and reloaded like any other paint. An existing file is replaced only after you confirm.
+An upload is only shown, unless you press **Save to server**. That keeps the file in `uploads/<car>/` inside the first `--root` folder (`--uploads` or `IRPAINT_UPLOADS` chooses another folder), where it is listed and reloaded like any other paint. An existing file is replaced only after you confirm. The **✕** beside a saved paint deletes it; files outside the uploads folder cannot be deleted from the page.
 
-Only paint images under the `--root` and uploads folders (default root: the current folder) can be opened. The server listens on this machine only; `--host 0.0.0.0` exposes it to the network, without any login, so anyone who can reach it can see those paints and save uploads.
+Only paint images under the `--root` and uploads folders (default root: the current folder) can be opened. The server listens on this machine only; `--host 0.0.0.0` exposes it to the network, without any login, so anyone who can reach it can see those paints, and save and delete uploads.
 
 ### Docker
 
@@ -142,7 +142,7 @@ Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests
 
 ### What the published pack leaves out
 
-`preview.py` and `preview_angle.py` use the captured pictures. `dist/cars.irpack` must not contain any, so `bake_lighting.py` averages all the views into textures on the car's surface, and draws each view's lighting from those. `bake_wheels.py` fits a turned surface to each wheel, so that its views line up and keep the lettering and spokes sharp. Paint lands in the same place, but highlights are softer, trim is blurrier, glass is a dark tint, and thin parts such as antennas are missing. In some views the 911's windscreen is missing too.
+`preview.py` and `preview_angle.py` use the captured pictures. `dist/cars.irpack` must not contain any, so `bake_lighting.py` averages all the views into textures on the car's surface, and draws each view's lighting from those. `bake_wheels.py` fits a turned surface to each wheel, so that its views line up and keep the lettering and spokes sharp. The floor shadow of the captured angles is a mix of blurred shadows of the car's shape, weighted to match the captures. Paint lands in the same place, but highlights are softer, trim is blurrier, glass is a dark tint, and thin parts such as antennas are missing. In some views the 911's windscreen is missing too.
 
 With the captures, `bake_pack.py --screenshots` keeps the pictures instead, for the best quality. Do not publish the result:
 

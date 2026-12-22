@@ -4,7 +4,8 @@ Every capture of a car is merged into a few textures: how each point of the pain
 sheet reflects light, how light varies with the direction a surface faces (one small
 map per ring of views, because the light is fixed to the camera), and the color of
 the parts a paint doesn't cover. Wheels get sharper textures of their own, from
-bake_wheels.py. Views are then drawn from those textures alone, so
+bake_wheels.py, and the floor shadow is a few blurred shadows of the car's shell,
+weighted to match. Views are then drawn from those averages alone, so
 the result contains no captured picture.
 """
 import os
@@ -14,10 +15,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image
+from scipy.optimize import least_squares
 
 from bake_wheels import View, find_wheels
 from preview import GAMMA, load_rgb, to_linear
-from preview_angle import SURFACE_TOLERANCE, Camera, CarModel, fill_gaps, rasterize, sample
+from preview_angle import SURFACE_TOLERANCE, Camera, CarModel, cast_shadow, fill_gaps, rasterize, sample
 from uv_patterns import BLACK, WHITE, decode, paint_names, smooth
 
 SHEET = 1024  # texels per side of the paint-sheet textures
@@ -34,6 +36,12 @@ GLASS_HEIGHT = (0.64, 0.72)  # share of the car's height, which keeps the tint o
 GLASS_SMOOTHING = 25
 GLASS_TINT = np.array([0.006, 0.007, 0.009])
 GAP = 15  # pixels; holes in an outline up to this wide are closed
+HOLE = 41  # wider ones are closed too where the shell is solid around them
+# The floor shadow mixes shadows cast straight down and at these slopes from the fitted light.
+SHADOW_SLOPES = [(0, 0), (-0.35, 0), (0.35, 0), (0, -0.35), (0, 0.35), (-0.8, 0), (0.8, 0), (0, -0.8), (0, 0.8)]
+SHADOW_SOFTNESS = [2.5, 8, 24, 64]  # blurs, in pixels of a capture
+SHADOW_SAMPLES = 3000  # floor pixels per view
+SHADOW_SCALE = 2  # fit the shadow at half size
 EDGE_BLUR = 0.7
 WORKERS = min(10, os.cpu_count() or 1)
 REMAP_ROW = 1024
@@ -127,6 +135,22 @@ def average(total: np.ndarray, least: float = 0) -> np.ndarray:
     return fill_gaps(total[..., :-1] * (weight > 0)[..., None], weight)
 
 
+def fit_shadow(basis: np.ndarray, ratio: np.ndarray) -> np.ndarray:
+    """Return, per color, how much light each blurred shadow takes, matched in display brightness."""
+    basis = basis.astype(float)
+
+    def channel(color: np.ndarray) -> np.ndarray:
+        target = np.clip(color, 0.01, 1.05) ** (1 / GAMMA)
+
+        def drawn(weights: np.ndarray) -> np.ndarray:
+            return np.exp(-basis @ weights / GAMMA)
+
+        return least_squares(lambda weights: drawn(weights) - target, np.full(basis.shape[1], 0.02),
+                             jac=lambda weights: -basis * (drawn(weights) / GAMMA)[:, None], bounds=(0, np.inf)).x
+
+    return np.stack([channel(column) for column in ratio.T], axis=1)
+
+
 class LightingBaker:
     def __init__(self, model: CarModel):
         self.model = model
@@ -139,9 +163,12 @@ class LightingBaker:
         self.shell, self.shell_faces = vertices, faces
         self.shell_normals = outward_normals(vertices, faces)
 
-    def camera(self, name: str) -> Camera:
-        view = self.model.info["views"][name]
-        return Camera(self.model.info, view["rotation"], view["center"])
+    def camera(self, name: str, scale: int = 1) -> Camera:
+        view, info = self.model.info["views"][name], self.model.info
+        if scale != 1:
+            info = {**info, "focal": info["focal"] / scale, "principal": [p / scale for p in info["principal"]],
+                    "width": info["width"] // scale, "height": info["height"] // scale}
+        return Camera(info, view["rotation"], view["center"])
 
     def outline(self, name: str) -> np.ndarray:
         with Image.open(self.model.directory / f"outline_{name}.png") as image:
@@ -156,8 +183,33 @@ class LightingBaker:
         away = -camera.center[:2] / np.linalg.norm(camera.center[:2])
         return np.dstack([normal[..., :2] @ [away[1], -away[0]], normal[..., 2]]).astype(np.float32) / 2 + 0.5
 
-    def measure(self, name: str) -> tuple[dict, np.ndarray, View]:
-        """Read one captured view: its painted pixels, weighted color sums for the shell, and trim."""
+    def shadows(self, camera: Camera, scale: int = 1) -> np.ndarray:
+        """Return the floor shadow of the shell for every slope and softness, stacked per pixel."""
+        ground = self.model.info["ground"]
+        above = self.model.shell_vertices[:, 2] > ground
+        faces = (np.cumsum(above) - 1)[self.model.shell_faces[above[self.model.shell_faces].all(axis=1)]]
+        floor = camera.rays()[..., 2] < 0
+        masks = []
+        for slope in [np.zeros(2), *(np.array(self.model.info["light"]) + SHADOW_SLOPES)]:
+            depth, _, _ = rasterize(camera, cast_shadow(self.model.shell_vertices[above], ground, slope, camera), faces)
+            mask = np.isfinite(depth).astype(np.float32)
+            masks += [cv2.GaussianBlur(mask, (0, 0), blur / scale) * floor for blur in SHADOW_SOFTNESS]
+        return np.stack(masks, -1).astype(np.float32)
+
+    def shadow_samples(self, name: str, captured: np.ndarray, valid: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Return the shadows at some floor pixels, and how much light the capture kept there."""
+        camera = self.camera(name, SHADOW_SCALE)
+        size = (camera.width, camera.height)
+        car = cv2.dilate(self.outline(name) | valid.astype(np.uint8), np.ones((5, 5), np.uint8))
+        basis = self.shadows(camera, SHADOW_SCALE)
+        floor = (cv2.resize(car.astype(np.float32), size, interpolation=cv2.INTER_AREA) == 0) & (basis.max(axis=2) > 0.02)
+        chosen = np.random.default_rng(0).permutation(np.flatnonzero(floor))[:SHADOW_SAMPLES]
+        ratio = captured / np.maximum(self.model.scene(self.camera(name)), 1e-3)
+        ratio = cv2.resize(ratio.astype(np.float32), size, interpolation=cv2.INTER_AREA)
+        return basis.reshape(-1, basis.shape[-1])[chosen], ratio.reshape(-1, 3)[chosen]
+
+    def measure(self, name: str) -> tuple[dict, np.ndarray, View, tuple[np.ndarray, np.ndarray]]:
+        """Read one view: its painted pixels, weighted color sums for the shell, trim and shadow."""
         captures = {paint: load_rgb(self.model.captures / name / f"{paint}.png") for paint in paint_names()}
         uv, valid = decode(captures)
         uv = smooth(uv, valid).astype(np.float32)
@@ -189,7 +241,8 @@ class LightingBaker:
         sharp = visible * (squarely**10 + 1e-4)
         broad = visible * (squarely + 1e-4)
         sums = np.column_stack([color * sharp[:, None], sharp, gray[:, 0] * broad, gray[:, 0] ** 2 * broad, broad])
-        return painted, sums.astype(np.float32), View(camera, white, unpainted)
+        shadow = self.shadow_samples(name, (white + black) / 2, valid)
+        return painted, sums.astype(np.float32), View(camera, white, unpainted), shadow
 
     def shell_colors(self, sums: np.ndarray) -> np.ndarray:
         known = sums[:, 3] > 0
@@ -218,12 +271,14 @@ class LightingBaker:
 
     def fit(self) -> None:
         """Average the captures into textures."""
-        self.painted, sums, trim = [], 0, []
+        self.painted, sums, trim, shadows = [], 0, [], []
         with ProcessPoolExecutor(WORKERS) as pool:
-            for painted, shell, view in pool.map(self.measure, self.views):
+            for painted, shell, view, shadow in pool.map(self.measure, self.views):
                 self.painted.append(painted)
                 sums = sums + shell
                 trim.append(view)
+                shadows.append(shadow)
+        self.shadow_weights = fit_shadow(*(np.concatenate(parts) for parts in zip(*shadows)))
         self.shell_color = self.shell_colors(sums)
         self.wheels = find_wheels(trim, self.model.info, self.model.shell_vertices)
         del trim
@@ -245,14 +300,16 @@ class LightingBaker:
         color, covered = draw_attribute(camera, self.shell, self.shell_faces, self.shell_color)
         weight = covered.astype(np.float32)
         color = fill_gaps(color * weight[..., None], weight)
-        closed = cv2.morphologyEx(self.outline(name) | valid.astype(np.uint8), cv2.MORPH_CLOSE,
-                                  cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (GAP, GAP)))
-        car = (self.outline(name) > 0) | valid | (closed > 0) & covered
+        seen = self.outline(name) | valid.astype(np.uint8)
+        closed, filled = (cv2.morphologyEx(seen, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (n, n)))
+                          for n in (GAP, HOLE))
+        solid = cv2.erode(covered.astype(np.uint8), np.ones((5, 5), np.uint8))
+        car = (seen > 0) | (closed > 0) & covered | (filled & solid > 0)
         cover = cv2.GaussianBlur(car.astype(np.float32), (0, 0), EDGE_BLUR)[..., None]
         depth, _, _ = self.model.surfaces(camera)
         for wheel in self.wheels:
             wheel.draw(camera, color, car & ~valid, depth)
-        backdrop = self.model.backdrop(camera)
+        backdrop = self.model.scene(camera) * np.exp(-self.shadows(camera) @ self.shadow_weights)
 
         light = (read_texture(self.sheet, uv[valid])
                  * (read_texture(self.light_maps[ring_of(name)], self.facing(camera)[valid]) + DIM))

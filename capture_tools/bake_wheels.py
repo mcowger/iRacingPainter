@@ -73,7 +73,9 @@ class Wheel:
             x, y = offset @ across / self.radius, offset @ up / self.radius
             surface = (surface + self.depth(np.hypot(x, y))) / 2
         ring = np.hypot(x, y)
-        seen = allowed & (distance > 0) & (ring < 1) & (depth > distance - 0.3 * self.radius)
+        # The shell lies over the whole wheel, so compare with the outer face: the rim is recessed behind it.
+        face = ((self.center - camera.center) @ self.axle) / slope
+        seen = allowed & (distance > 0) & (ring < 1) & (depth > face - 0.3 * self.radius)
         color = sample(self.texture, np.dstack([(x + 1) / 2, (1 - y) / 2]) * TEXTURE)
         share = strength * np.clip((1 - ring) / (1 - EDGE), 0, 1) * seen
         image += share[..., None].astype(np.float32) * (color - image)

@@ -163,8 +163,8 @@ class CarModel:
                                              | ~np.isfinite(shell_depth))
         return np.where(on_mesh, mesh_depth, shell_depth), on_mesh, uv
 
-    def backdrop(self, camera: Camera) -> np.ndarray:
-        """Return the scene without the car, in linear light."""
+    def scene(self, camera: Camera) -> np.ndarray:
+        """Return the scene without the car or its shadow, in linear light."""
         def elevation(center: np.ndarray) -> float:
             return np.degrees(np.arcsin(center[2] / np.linalg.norm(center)))
 
@@ -198,15 +198,18 @@ class CarModel:
             position = np.clip(np.nan_to_num(position), 0.5, [source.width - 0.5, source.height - 0.5])
             total += sample(plate, position) * share
             weight += share
-        scene = total / weight[..., None]
+        return total / weight[..., None]
 
+    def backdrop(self, camera: Camera) -> np.ndarray:
+        """Return the scene without the car, in linear light."""
+        sky = camera.rays()[..., 2] >= 0
         above_floor = self.shell_vertices[self.shell_vertices[:, 2] > self.info["ground"]]
         lookup = np.cumsum(self.shell_vertices[:, 2] > self.info["ground"]) - 1
         solid = self.shell_faces[(self.shell_vertices[self.shell_faces, 2] > self.info["ground"]).all(axis=1)]
         shadow_points = cast_shadow(above_floor, self.info["ground"], self.info["light"], camera)
         depth, _, _ = rasterize(camera, shadow_points, lookup[solid])
         shadow = cv2.GaussianBlur((np.isfinite(depth) & ~sky).astype(np.float32), (0, 0), SHADOW_BLUR)
-        return scene * (1 - shadow[..., None] * (1 - np.array(self.info["shadow"]) ** GAMMA))
+        return self.scene(camera) * (1 - shadow[..., None] * (1 - np.array(self.info["shadow"]) ** GAMMA))
 
     def nearest_views(self, camera: Camera) -> list[tuple[str, float]]:
         """Return the closest captured views with weights that fade to zero with angle."""
