@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /** irpaint --web: live 3D previews of paint files in the browser. */
 import { type Dirent, type Stats, unwatchFile, watchFile } from "node:fs";
-import { mkdir, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, extname, join, resolve, sep } from "node:path";
+import { mkdir, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { dataUrl, downloadData, downloadTarget, findDetailedPack, findPack, MissingDataError } from "../core/data.ts";
 import { decodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
@@ -90,7 +90,8 @@ class HttpError extends Error {
   }
 }
 
-const inside = (path: string) => roots.some((root) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep));
+const within = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
+const inside = (path: string) => roots.some((root) => within(path, root));
 
 const chosenUploads = values.uploads || process.env.IRPAINT_UPLOADS;
 const uploads = resolve(chosenUploads || join(roots[0], "uploads"));
@@ -174,6 +175,25 @@ async function save(request: Request, url: URL): Promise<Response> {
   return Response.json({ path });
 }
 
+/** Delete a saved upload. Paints elsewhere, such as iRacing's own, are never deleted. */
+async function remove(url: URL): Promise<Response> {
+  const requested = url.searchParams.get("path");
+  if (!requested) throw new HttpError(400, "missing path");
+  const named = resolve(roots[0], requested);
+  // The folder's links are followed but not the file's, so that deleting a link leaves what it points to.
+  const folder = await realpath(dirname(named)).catch(() => undefined);
+  const kept = await realpath(uploads).catch(() => undefined);
+  if (!folder || !kept || !within(folder, kept) || !inside(folder))
+    throw new HttpError(403, "only saved uploads can be deleted");
+  const path = join(folder, basename(named));
+  if (!isPaint(path)) throw new HttpError(400, "not a paint image");
+  await unlink(path).catch((error) => {
+    if (error.code === "ENOENT") throw new HttpError(404, "already gone");
+    throw new HttpError(500, `cannot delete ${path}: ${error.message}`);
+  });
+  return Response.json({});
+}
+
 async function browse(url: URL): Promise<Response> {
   const requested = url.searchParams.get("dir");
   if (!requested && roots.length > 1)
@@ -183,9 +203,11 @@ async function browse(url: URL): Promise<Response> {
   const found: Dirent[] = await readdir(path, { withFileTypes: true }).catch(() => {
     throw new HttpError(403, "cannot read this folder");
   });
+  const kept = await realpath(uploads).catch(() => undefined);
+  const deletable = kept !== undefined && within(path, kept);
   const entries = found
     .filter((e) => !e.name.startsWith(".") && (e.isDirectory() || (e.isFile() && isPaint(e.name))))
-    .map((e) => ({ name: e.name, path: join(path, e.name), directory: e.isDirectory() }))
+    .map((e) => ({ name: e.name, path: join(path, e.name), directory: e.isDirectory(), deletable: deletable && e.isFile() }))
     .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
   const up = dirname(path);
   const parent = up !== path && inside(up) ? up : roots.length > 1 ? "" : null;
@@ -253,6 +275,10 @@ async function api(request: Request, url: URL): Promise<Response> {
       throw new HttpError(502, error.message);
     });
     return Response.json({});
+  }
+  if (request.method === "DELETE" && parts[0] === "paint") {
+    writes();
+    return remove(url);
   }
   if (request.method !== "GET") throw new HttpError(405, "method not allowed");
   if (parts[0] === "cars") {
@@ -322,4 +348,4 @@ console.log(`paint files are read from: ${roots.join(", ")}`);
 console.log(`uploaded paints can be saved to: ${uploads}`);
 if (!pack) console.log("no car data yet: open the page to download it, or run \"irpaint download\"");
 if (!LOOPBACK.includes(host))
-  console.log("warning: anyone who can reach this port can view the images under those folders, and save paints");
+  console.log("warning: anyone who can reach this port can view the images under those folders, and save and delete uploads");

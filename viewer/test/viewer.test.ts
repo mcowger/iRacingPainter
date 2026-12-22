@@ -244,6 +244,28 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
       expect(readdirSync(join(scratch, "elsewhere"))).toEqual([]);
     });
 
+    test("deletes saved uploads only", async () => {
+      const remove = async (path: string, headers: Record<string, string> = { "x-irpaint": "1" }) =>
+        (await fetch(`${origin}/api/paint?path=${encodeURIComponent(path)}`, { method: "DELETE", headers })).status;
+      const { path } = await (await post({ ...saving, name: "gone.tga" }, tga(8, [1, 1, 1]))).json();
+      const listed = async (dir: string) =>
+        (await (await fetch(`${origin}/api/browse?dir=${encodeURIComponent(dir)}`)).json()).entries;
+      expect((await listed(dirname(path))).every((e: { deletable: boolean }) => e.deletable)).toBe(true);
+      expect((await listed(root)).some((e: { deletable: boolean }) => e.deletable)).toBe(false);
+
+      expect(await remove(path, {})).toBe(403);
+      expect(await remove(join(root, "ok.tga"))).toBe(403);
+      expect(await remove(join(root, "uploads", "..", "ok.tga"))).toBe(403);
+      expect(await remove(join(scratch, "outside.tga"))).toBe(403);
+      const link = join(dirname(path), "link.tga");
+      symlinkSync(join(root, "ok.tga"), link);
+      expect(await remove(link)).toBe(200);
+      expect(await remove(path)).toBe(200);
+      expect(await remove(path)).toBe(404);
+      expect([path, link].map((p) => existsSync(p))).toEqual([false, false]);
+      expect(existsSync(join(root, "ok.tga"))).toBe(true);
+    });
+
     test("announces that a watched file changed", async () => {
       const path = join(root, "ok.tga");
       const abort = new AbortController();

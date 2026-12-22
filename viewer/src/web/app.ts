@@ -11,6 +11,7 @@ interface Entry {
   name: string;
   path: string;
   directory: boolean;
+  deletable?: boolean;
 }
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -329,7 +330,7 @@ function openPath(path: string) {
   reload(serial, path);
   paint.events = new EventSource(`/api/watch?path=${encodeURIComponent(path)}`);
   paint.events.addEventListener("change", () => reload(serial, path));
-  for (const button of element("files").querySelectorAll("button"))
+  for (const button of element("files").querySelectorAll<HTMLButtonElement>("button[data-path]"))
     button.setAttribute("aria-pressed", String(button.dataset.path === path));
   saveLocation();
 }
@@ -369,9 +370,36 @@ async function browse(folder?: string) {
     row.append(button);
     return row;
   };
+  const listed = (e: Entry) => {
+    const row = item(e.name, e.path, e.directory);
+    if (!e.deletable) return row;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "delete";
+    button.textContent = "✕";
+    button.title = `Delete ${e.name}`;
+    button.setAttribute("aria-label", button.title);
+    button.onclick = () => remove(e, dir).catch(report);
+    row.append(button);
+    return row;
+  };
   element("files").replaceChildren(
     ...(parent === null ? [] : [item("..", parent, true)]),
-    ...(entries as Entry[]).map((e) => item(e.name, e.path, e.directory)));
+    ...(entries as Entry[]).map(listed));
+}
+
+async function remove({ name, path }: Entry, folder: string) {
+  if (!confirm(`Delete ${name} from the server? This cannot be undone.`)) return;
+  await request(`/api/paint?path=${encodeURIComponent(path)}`, { method: "DELETE", headers: { "x-irpaint": "1" } });
+  if (paint.path === path) {
+    paint.serial++;
+    paint.events?.close();
+    paint.path = undefined;
+    pathInput.value = "";
+    sourceLine.textContent = `${name} was deleted. It stays on the car until you open another paint.`;
+    saveLocation();
+  }
+  await browse(folder);
 }
 
 // Address bar
