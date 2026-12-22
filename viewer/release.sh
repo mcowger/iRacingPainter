@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the release files into dist/release: the programs for each platform, the data file and checksums.
+# Build the release files into dist/release: the program for each platform, the data file and checksums.
 set -euo pipefail
 version=${1:?usage: release.sh <tag>}
 cd "$(dirname "$0")"
@@ -15,10 +15,8 @@ for platform in linux-x64 linux-arm64 macos-arm64 windows-x64; do
   dir=$stage/$platform
   mkdir "$dir"
   cp ../LICENSE "$dir"
-  for program in irpaint:src/cli/main.ts irpaint-web:src/web/server.ts; do
-    bun build --compile --target="bun-${platform/macos/darwin}" --define "IRPAINT_VERSION=\"$version\"" \
-      "${program#*:}" --outfile "$dir/${program%:*}"
-  done
+  bun build --compile --target="bun-${platform/macos/darwin}" --define "IRPAINT_VERSION=\"$version\"" \
+    src/cli/main.ts --outfile "$dir/irpaint"
   if [ "$platform" = windows-x64 ]; then
     rm -f "$out/irpaint-$platform.zip"
     (cd "$dir" && zip -q "$out/irpaint-$platform.zip" ./*)

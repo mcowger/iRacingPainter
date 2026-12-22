@@ -1,4 +1,4 @@
-/** The irpaint-web page. */
+/** The page served by irpaint --web. */
 import { type CarEntry, type ViewEntry, unfilter } from "../core/format.ts";
 import type { Rgb } from "../core/rgb.ts";
 import { type Geometry, MAX_ELEVATION, orbitCamera, SOURCES } from "../core/scene.ts";

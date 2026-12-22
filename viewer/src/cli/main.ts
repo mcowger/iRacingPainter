@@ -15,6 +15,7 @@ import { bounds, contactSheet } from "./sheet.ts";
 const HELP = `irpaint - preview iRacing paints on captured cars, without iRacing
 
 Usage:
+  irpaint --web [options]                 live 3D previews in the browser; "irpaint --web --help" for options
   irpaint download                        get the car data file (cars.irpack) from GitHub
   irpaint cars                            list the cars in the data file
   irpaint views --car <car>               list golden-angle presets and captured views
@@ -232,7 +233,9 @@ async function main() {
 }
 
 try {
-  await main();
+  // The web server reads its own options.
+  if (process.argv.includes("--web")) await import("../web/server.ts");
+  else await main();
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
   const usage = error instanceof UsageError;

@@ -9,7 +9,6 @@ import { decodeImage } from "../src/core/image.ts";
 
 const data = join(import.meta.dir, "../../dist/cars.irpack");
 const cli = join(import.meta.dir, "../src/cli/main.ts");
-const server = join(import.meta.dir, "../src/web/server.ts");
 const scratch = mkdtempSync(join(tmpdir(), "irpaint-test-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -123,7 +122,7 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
 
   test("a server without data offers to download it", async () => {
     using host = served();
-    const child = Bun.spawn(["bun", server, "--data", join(scratch, "later", "cars.irpack"), "--port", "0"],
+    const child = Bun.spawn(["bun", cli, "--web", "--data", join(scratch, "later", "cars.irpack"), "--port", "0"],
       { stdout: "pipe", stderr: "inherit", env: { ...process.env, IRPAINT_DATA_URL: `${host.url}cars.irpack` } });
     try {
       const { value } = await child.stdout.getReader().read();
@@ -152,7 +151,7 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
       writeFileSync(join(root, "notes.txt"), "private");
       writeFileSync(join(scratch, "outside.tga"), tga(8, [1, 2, 3]));
       symlinkSync(join(scratch, "outside.tga"), join(root, "link.tga"));
-      child = Bun.spawn(["bun", server, "--root", root, "--data", data, "--detailed-data", data, "--port", "0"],
+      child = Bun.spawn(["bun", cli, "--web", "--root", root, "--data", data, "--detailed-data", data, "--port", "0"],
         { stdout: "pipe", stderr: "inherit" });
       const { value } = await child.stdout.getReader().read();
       origin = new TextDecoder().decode(value).match(/http:\/\/[\d.]+:\d+/)![0];

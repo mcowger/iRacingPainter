@@ -8,21 +8,21 @@ These tools capture what is needed from the Paint Shop once per car. After that,
 
 ## Install
 
-Get the programs for Windows (x64), macOS (Apple silicon) or Linux (x64, arm64) from the [releases page](https://github.com/mcowger/iRacingPainter/releases), unpack them, then fetch the car data (`cars.irpack`, about 38 MB):
+Get `irpaint`, one program for both the command line and the web, for Windows (x64), macOS (Apple silicon) or Linux (x64, arm64) from the [releases page](https://github.com/mcowger/iRacingPainter/releases), unpack it, then fetch the car data (`cars.irpack`, about 38 MB):
 
 ```sh
 ./irpaint download
-./irpaint-web --root ~/Documents/iRacing/paint
+./irpaint --web --root ~/Documents/iRacing/paint
 ```
 
-You can skip `irpaint download` and use the **Download car data** button that `irpaint-web` shows instead. The programs are not signed: on macOS, run `xattr -d com.apple.quarantine irpaint irpaint-web` first.
+You can skip `irpaint download` and use the **Download car data** button on the web page instead. The program is not signed: on macOS, run `xattr -d com.apple.quarantine irpaint` first.
 
 ## Quick start from source
 
 ```sh
 mise install && git lfs install --local && git lfs pull
 cd viewer && bun install && bun run compile && cd ..
-dist/irpaint-web --root ~/Documents/iRacing/paint
+dist/irpaint --web --root ~/Documents/iRacing/paint
 ```
 
 Open the printed address, pick a car and open a paint. This needs neither iRacing nor the private captures. See [Packaged viewer](#packaged-viewer-cli-and-web) for the command line and Docker.
@@ -64,16 +64,16 @@ These are in `capture_tools/`.
 
 ## Packaged viewer: CLI and web
 
-`cd viewer && bun install && bun run compile` makes two programs in `dist/` that need neither Python nor iRacing:
+`cd viewer && bun install && bun run compile` makes `dist/irpaint`, which needs neither Python nor iRacing:
 
-| File | What it is |
+| Command | What it is |
 |---|---|
-| `irpaint` | command-line renderer (no GPU needed) |
-| `irpaint-web` | web server with a live 3D preview (needs WebGL2 in the browser) |
+| `irpaint render` and friends | command-line renderer (no GPU needed) |
+| `irpaint --web` | web server with a live 3D preview (needs WebGL2 in the browser) |
 
 Both read `dist/cars.irpack`. With the captures, `bun run cars` rebuilds it.
 
-The programs look for `cars.irpack` beside themselves; `--data` or `IRPAINT_DATA` points elsewhere. `irpaint download` puts it there: a released program gets the file from its own release, and one built from source gets the latest. `IRPAINT_DATA_URL` downloads from somewhere else.
+The program looks for `cars.irpack` beside itself; `--data` or `IRPAINT_DATA` points elsewhere. `irpaint download` puts it there: a released one gets the file from its own release, and one built from source gets the latest. `IRPAINT_DATA_URL` downloads from somewhere else.
 
 ### Command line
 
@@ -94,7 +94,7 @@ dist/irpaint render livery.png --car 911 --azimuth 30 --elevation 20 --output an
 ### Web
 
 ```sh
-dist/irpaint-web --root ~/Documents/iRacing/paint
+dist/irpaint --web --root ~/Documents/iRacing/paint
 ```
 
 Open the printed address, pick a car, then open a paint from the server's disk or upload one. Drag to rotate and scroll to zoom. The sidebar shows the captured angles as cameras around the car: pick a height in the side view, then a direction in the view from above, to see that exact view. A file opened from disk is reloaded whenever it is saved. `?car=<id>&paint=<path>` links straight to a paint.
@@ -103,7 +103,7 @@ Only paint images under the `--root` folders (default: the current folder) can b
 
 ### Docker
 
-Each release publishes `ghcr.io/mcowger/iracingpainter` for x64 and arm64. It holds only `irpaint-web`; `cars.irpack` and your paints are mounted from outside. The sample expects `cars.irpack` in `dist/` (from the release, or `git lfs pull`). Copy it, set the paint folder in it, and start it:
+Each release publishes `ghcr.io/mcowger/iracingpainter` for x64 and arm64. It runs `irpaint --web`; `cars.irpack` and your paints are mounted from outside. The sample expects `cars.irpack` in `dist/` (from the release, or `git lfs pull`). Copy it, set the paint folder in it, and start it:
 
 ```sh
 cp docker-compose.example.yml docker-compose.yml
@@ -120,7 +120,7 @@ To have the container download the data itself, mount a volume at `/data` instea
 
 ### Releases
 
-Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests, builds the programs with `viewer/release.sh`, pushes the Docker image, and publishes a release with the archives, `cars.irpack` and checksums. A tag with a hyphen, such as `v1.0.0-rc1`, makes a pre-release.
+Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests, builds the program for each platform with `viewer/release.sh`, pushes the Docker image, and publishes a release with the archives, `cars.irpack` and checksums. A tag with a hyphen, such as `v1.0.0-rc1`, makes a pre-release.
 
 ## How it works
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/** irpaint-web: live 3D previews of paint files in the browser. */
+/** irpaint --web: live 3D previews of paint files in the browser. */
 import { type Dirent, type Stats, unwatchFile, watchFile } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
@@ -10,9 +10,9 @@ import { type Car, Pack } from "../core/pack.ts";
 import { presets } from "../core/presets.ts";
 import index from "./index.html";
 
-const HELP = `irpaint-web - live 3D previews of iRacing paints in the browser
+const HELP = `irpaint --web - live 3D previews of iRacing paints in the browser
 
-Usage: irpaint-web [options]
+Usage: irpaint --web [options]
 
   -r, --root <dir>    folder whose paint files may be opened; repeat for several (default: .)
       --data <file>   data file (default: cars.irpack beside the program, or IRPAINT_DATA);
@@ -35,6 +35,7 @@ const WEB_LAYERS: Record<string, string> = { white: "image/webp", black: "image/
 
 const { values } = parseArgs({
   options: {
+    web: { type: "boolean" }, // how irpaint chose this server
     root: { type: "string", short: "r", multiple: true },
     data: { type: "string" },
     "detailed-data": { type: "string" },
@@ -49,7 +50,7 @@ if (values.help) {
 }
 
 const fail = (message: string): never => {
-  console.error(`irpaint-web: ${message}`);
+  console.error(`irpaint: ${message}`);
   process.exit(1);
 };
 const port = Number(values.port);
@@ -77,7 +78,7 @@ try {
   detailedPack = path ? Pack.open(path) : undefined;
 } catch (error) {
   if (values["detailed-data"]) fail((error as Error).message);
-  console.error(`irpaint-web: detailed captures are unavailable: ${(error as Error).message}`);
+  console.error(`irpaint: detailed captures are unavailable: ${(error as Error).message}`);
 }
 
 class HttpError extends Error {
@@ -262,7 +263,7 @@ const server = Bun.serve({
   fetch: () => new Response("not found", { status: 404 }),
 });
 
-console.log(`irpaint-web on http://${host.includes(":") ? `[${host}]` : host}:${server.port}/`);
+console.log(`irpaint web on http://${host.includes(":") ? `[${host}]` : host}:${server.port}/`);
 console.log(`paint files are read from: ${roots.join(", ")}`);
 if (!pack) console.log("no car data yet: open the page to download it, or run \"irpaint download\"");
 if (!LOOPBACK.includes(host))

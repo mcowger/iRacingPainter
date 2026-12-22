@@ -69,10 +69,13 @@ jobs:
           ## Install
 
           1. Download the archive for your system and unpack it.
-          2. Run \`irpaint download\` to get the car data, or use the button on the \`irpaint-web\` page.
-             You can also download \`cars.irpack\` below and put it beside the programs.
+          2. Run \`irpaint download\` to get the car data, or use the button on the web page.
+             You can also download \`cars.irpack\` below and put it beside the program.
 
-          The programs are not signed. On macOS, run \`xattr -d com.apple.quarantine irpaint irpaint-web\`
+          \`irpaint --web\` serves the web interface; \`irpaint render\` works from the command line
+          (\`irpaint --help\`).
+
+          The program is not signed. On macOS, run \`xattr -d com.apple.quarantine irpaint\`
           before the first start. On Windows, SmartScreen may ask you to confirm.
 
           ## Docker
