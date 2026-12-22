@@ -1,6 +1,5 @@
 /** The irpaint-web page. */
 import { type CarEntry, type ViewEntry, unfilter } from "../core/format.ts";
-import { makeTexture } from "../core/render.ts";
 import type { Rgb } from "../core/rgb.ts";
 import { type Geometry, MAX_ELEVATION, orbitCamera, SOURCES } from "../core/scene.ts";
 import { Renderer } from "./gl.ts";
@@ -270,7 +269,7 @@ async function readPixels(response: Response): Promise<Rgb> {
 }
 
 function apply(image: Rgb) {
-  renderer.setPaint(makeTexture(image));
+  renderer.setPaint(image);
   message.hidden = true;
   draw();
 }
@@ -435,7 +434,7 @@ function offerDownload({ url, target }: { url: string; target: string }) {
 
 async function start() {
   renderer = new Renderer(canvas);
-  renderer.setPaint({ width: 1, height: 1, data: new Float32Array([1, 1, 1]) });
+  renderer.setPaint({ width: 1, height: 1, data: new Uint8Array([255, 255, 255]) });
   const listing = await (await request("/api/cars")).json();
   if (listing.missing) return offerDownload(listing.missing);
   ({ cars, detailed: detailedCars } = listing);

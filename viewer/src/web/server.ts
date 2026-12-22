@@ -28,7 +28,7 @@ Link straight to a paint: /?car=<car id>&paint=<file path>`;
 
 const MAX_UPLOAD = 100 * 1024 * 1024;
 const MAX_PAINT_FILE = MAX_UPLOAD;
-const POLL_MS = 400; // polling also notices changes on network shares
+const POLL_MS = 100; // polling also notices changes on network shares
 const HEARTBEAT_MS = 5000;
 const LOOPBACK = ["127.0.0.1", "localhost", "::1"];
 const WEB_LAYERS: Record<string, string> = { white: "image/webp", black: "image/webp", outline: "image/png" };

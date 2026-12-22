@@ -1,9 +1,9 @@
 /** WebGL2 version of core/render.ts: the same steps, run on the GPU. */
 import { NO_PAINT, UV_STEPS, type CarEntry, type ViewEntry } from "../core/format.ts";
-import type { Texture } from "../core/render.ts";
+import type { Rgb } from "../core/rgb.ts";
 import {
   type Camera, type Geometry, GAMMA, SHADOW_BLUR, SHELL_CLEARANCE, SURFACE_TOLERANCE,
-  backdropSources, nearestViews, rankViews, shadowSlope, viewCamera,
+  TEXTURE_BLUR, backdropSources, nearestViews, rankViews, shadowSlope, viewCamera,
 } from "../core/scene.ts";
 
 export interface ViewLayers {
@@ -85,6 +85,26 @@ void main() {
   bool onMesh = mesh.a > 0.0 && (shell.a == 0.0 || (paint.z > 0.5 && mesh.a < shell.a + ${SHELL_CLEARANCE}));
   outPoint = onMesh ? mesh : shell;
   outPaint = vec4(onMesh ? paint.xy : vec2(0.0), onMesh ? 1.0 : 0.0, 0.0);
+}`;
+
+// render.ts makeTexture, one direction per pass: the paint in linear light, blurred slightly.
+const PAINT_FS = `${COMMON}
+uniform sampler2D image;
+uniform vec2 direction;
+uniform float sigma, encoded;
+out vec4 color;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy), across = ivec2(direction), last = textureSize(image, 0) - 1;
+  int radius = max(1, int(ceil(sigma * 3.0)));
+  vec3 total = vec3(0.0);
+  float weights = 0.0;
+  for (int k = -radius; k <= radius; k++) {
+    float w = exp(-float(k * k) / (2.0 * sigma * sigma));
+    vec3 texel = texelFetch(image, clamp(p + across * k, ivec2(0), last), 0).rgb;
+    total += w * (encoded > 0.5 ? toLinear(texel) : texel);
+    weights += w;
+  }
+  color = vec4(total / weights, 1.0);
 }`;
 
 // preview.py: the paint on a captured view.
@@ -279,11 +299,11 @@ interface Program {
 
 type Value = number | number[] | Int32Array | WebGLTexture;
 
-type Format = "rgba8" | "r8" | "r32f" | "rgba16f" | "rgba32f";
+type Format = "rgb8" | "rgba8" | "r8" | "r32f" | "rgba16f" | "rgba32f";
 
 export class Renderer {
   private gl: WebGL2RenderingContext;
-  private programs: Record<"geometry" | "resolve" | "golden" | "source" | "depth" | "shadow" | "blur" | "composite" | "blit", Program>;
+  private programs: Record<"geometry" | "resolve" | "paint" | "golden" | "source" | "depth" | "shadow" | "blur" | "composite" | "blit", Program>;
   private car?: CarEntry;
   private mesh?: Mesh;
   private shell?: Mesh;
@@ -302,6 +322,7 @@ export class Renderer {
     this.programs = {
       geometry: this.link(GEOMETRY_VS, GEOMETRY_FS),
       resolve: this.link(FULL_VS, RESOLVE_FS),
+      paint: this.link(FULL_VS, PAINT_FS),
       golden: this.link(FULL_VS, GOLDEN_FS),
       source: this.link(FULL_VS, SOURCE_FS),
       depth: this.link(FULL_VS, DEPTH_FS),
@@ -360,6 +381,7 @@ export class Renderer {
   private get formats() {
     const gl = this.gl;
     return {
+      rgb8: [gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE],
       rgba8: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE],
       r8: [gl.R8, gl.RED, gl.UNSIGNED_BYTE],
       r32f: [gl.R32F, gl.RED, gl.FLOAT],
@@ -474,18 +496,25 @@ export class Renderer {
   }
 
   /** Takes the livery in linear light, as core/render.ts prepares it. */
-  setPaint({ width, height, data }: Texture) {
+  setPaint({ width, height, data }: Rgb) {
     const limit = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
     if (width > limit || height > limit) throw new Error(`this GPU is limited to ${limit} pixel textures`);
-    const rgba = new Float32Array(width * height * 4);
-    for (let i = 0; i < width * height; i++) {
-      rgba[i * 4] = data[i * 3];
-      rgba[i * 4 + 1] = data[i * 3 + 1];
-      rgba[i * 4 + 2] = data[i * 3 + 2];
-      rgba[i * 4 + 3] = 1;
+    const source = this.texture(width, height, "rgb8", data, "nearest");
+    const across = this.target(width, height, ["rgba16f"], { filter: "nearest" });
+    const blurred = this.target(width, height, ["rgba16f"]);
+    const sigma = (TEXTURE_BLUR * width) / 2048;
+    for (const [target, image, direction, encoded] of [
+      [across, source, [1, 0], 1], [blurred, across.textures[0], [0, 1], 0],
+    ] as const) {
+      this.bind(target);
+      this.use(this.programs.paint, { image, direction: [...direction], sigma, encoded });
+      this.fullscreen();
     }
+    this.gl.deleteTexture(source);
+    this.free(across);
+    this.gl.deleteFramebuffer(blurred.framebuffer);
     if (this.paint) this.gl.deleteTexture(this.paint);
-    this.paint = this.texture(width, height, "rgba16f", rgba);
+    this.paint = blurred.textures[0];
     this.paintVersion++;
   }
 
