@@ -1,0 +1,5 @@
+*
+!viewer/package.json
+!viewer/bun.lock
+!viewer/tsconfig.json
+!viewer/src

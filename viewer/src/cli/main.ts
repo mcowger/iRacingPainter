@@ -1,0 +1,230 @@
+#!/usr/bin/env bun
+/** irpaint: preview iRacing paints on captured cars. */
+import { mkdirSync } from "node:fs";
+import { basename, dirname, extname, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { findDetailedPack, findPack } from "../core/data.ts";
+import { decodeImage, encodeImage, OUTPUT_EXTENSIONS } from "../core/image.ts";
+import { type Car, Pack } from "../core/pack.ts";
+import { findView, presets } from "../core/presets.ts";
+import { makeTexture, renderCamera, renderGolden, type Texture } from "../core/render.ts";
+import type { Rgb } from "../core/rgb.ts";
+import { MAX_ELEVATION, orbitCamera } from "../core/scene.ts";
+import { bounds, contactSheet } from "./sheet.ts";
+
+const HELP = `irpaint - preview iRacing paints on captured cars, without iRacing
+
+Usage:
+  irpaint cars                            list the cars in the data file
+  irpaint views --car <car>               list golden-angle presets and captured views
+  irpaint render <paint> [options]        render a paint (tga, png, jpg, webp, bmp, tiff, gif)
+
+Render options:
+  -c, --car <car>        car id or name (default: the paint's folder name, if it is a car id)
+  -v, --view <name>      golden angle: a preset or captured view; repeat for several
+  -a, --azimuth <deg>    free angle around the car: 0 front, 90 its right side, 180 rear
+  -e, --elevation <deg>  free angle above the horizon, 0 to ${MAX_ELEVATION} (default: 15)
+  -s, --sheet            one contact sheet of several angles (default set, or your --view list)
+  -o, --output <file>    png, jpg or webp (default: preview.png)
+  -w, --width <px>       output width (default: 1900; sheet: 1600)
+
+Common options:
+  -d, --detailed         use the captured pictures, for the best quality. Needs cars-full.irpack beside the
+                         program or in captures/, or IRPAINT_DETAILED_DATA; "irpaint cars" says if it is there
+      --data <file>      data file (default: cars.irpack beside the program, or IRPAINT_DATA)
+      --json             machine-readable output; errors are {"error": "..."} on stderr
+  -h, --help
+
+With neither --view nor --azimuth/--elevation, renders the "default" preset.
+Golden angles place the paint most accurately; free angles are interpolated.
+The car number, glass and tires come from the captures, and spec maps are not applied.
+
+Examples:
+  irpaint render car_123.tga -c porsche963gtp --sheet -o sheet.png
+  irpaint render livery.png -c p217 -v front-right -v rear-left-mid -o shot.png
+  irpaint render livery.png -c 911 -a 30 -e 20 -o angle.jpg`;
+
+const SHEET_VIEWS = ["front", "front-right-mid", "right", "rear-right-mid", "rear", "rear-left-mid", "left", "top"];
+const MAX_WIDTH = 3800;
+
+class UsageError extends Error {}
+
+const parse = () => {
+  try {
+    return parseArgs({
+      allowPositionals: true,
+      options: {
+        car: { type: "string", short: "c" },
+        view: { type: "string", short: "v", multiple: true },
+        azimuth: { type: "string", short: "a" },
+        elevation: { type: "string", short: "e" },
+        sheet: { type: "boolean", short: "s" },
+        output: { type: "string", short: "o" },
+        width: { type: "string", short: "w" },
+        data: { type: "string" },
+        detailed: { type: "boolean", short: "d" },
+        json: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+      },
+    });
+  } catch (error) {
+    throw new UsageError((error as Error).message);
+  }
+};
+
+type Options = ReturnType<typeof parse>["values"];
+
+function number(value: string, name: string, min: number, max: number): number {
+  const parsed = value.trim() === "" ? NaN : Number(value);
+  if (!(parsed >= min && parsed <= max)) throw new UsageError(`--${name} must be a number from ${min} to ${max}`);
+  return parsed;
+}
+
+const rounded = (value: number) => Math.round(value * 10) / 10;
+
+function listCars(pack: Pack, options: Options) {
+  const cars = pack.cars.map((c) => ({ id: c.info.id, name: c.info.name, views: c.info.views.length }));
+  const detailed = findDetailedPack() !== undefined;
+  if (options.json) return console.log(JSON.stringify({ cars, detailed }));
+  for (const car of cars) console.log(`${car.id.padEnd(20)} ${car.name} (${car.views} views)`);
+  console.log(`\ndetailed captures: ${detailed ? "available with --detailed" : "not installed"}`);
+}
+
+function listViews(car: Car, options: Options) {
+  const describe = (v: { name: string; azimuth: number; elevation: number }) =>
+    ({ view: v.name, azimuth: rounded(v.azimuth), elevation: rounded(v.elevation) });
+  const named = presets(car.info).map((p) => ({ preset: p.name, ...describe(p.view) }));
+  const views = car.info.views.map(describe);
+  if (options.json) return console.log(JSON.stringify({ car: car.info.id, presets: named, views }));
+  console.log(`${car.info.name}\n\npresets:`);
+  for (const p of named)
+    console.log(`  ${p.preset.padEnd(18)} ${p.view.padEnd(10)} azimuth ${p.azimuth}  elevation ${p.elevation}`);
+  console.log("\ncaptured views:");
+  for (const v of views) console.log(`  ${v.view.padEnd(10)} azimuth ${v.azimuth}  elevation ${v.elevation}`);
+}
+
+interface Shot {
+  label: string;
+  view?: string; // captured view; absent for free angles
+  azimuth: number;
+  elevation: number;
+  render: (width?: number) => Promise<Rgb>;
+}
+
+function goldenShot(car: Car, paint: Texture, name: string): Shot {
+  const view = findView(car.info, name);
+  return {
+    label: name.toLowerCase(), view: view.name, azimuth: rounded(view.azimuth), elevation: rounded(view.elevation),
+    render: () => renderGolden(car, view, paint),
+  };
+}
+
+async function render(pack: Pack, paintPath: string, options: Options) {
+  const free = options.azimuth !== undefined || options.elevation !== undefined;
+  if (free && (options.view || options.sheet))
+    throw new UsageError("--azimuth/--elevation cannot be combined with --view or --sheet");
+  const output = options.output ?? "preview.png";
+  const extension = extname(output).toLowerCase();
+  if (!OUTPUT_EXTENSIONS.includes(extension))
+    throw new UsageError(`--output must end in ${OUTPUT_EXTENSIONS.join(", ")}`);
+  const width = options.width === undefined ? undefined : Math.round(number(options.width, "width", 64, MAX_WIDTH));
+
+  const folder = basename(dirname(resolve(paintPath))).toLowerCase();
+  const inferred = pack.cars.find((c) => c.info.id === folder);
+  if (!options.car && !inferred)
+    throw new UsageError(`--car is required; choose from: ${pack.cars.map((c) => c.info.id).join(", ")}`);
+  const car = options.car ? pack.car(options.car) : inferred!;
+
+  const file = Bun.file(paintPath);
+  if (!(await file.exists())) throw new Error(`paint not found: ${paintPath}`);
+  const image = await decodeImage(await file.bytes()).catch((error) => {
+    throw new Error(`cannot read ${paintPath}: ${error.message}`);
+  });
+  const warnings: string[] = [];
+  if (image.width !== image.height) warnings.push(`paint is ${image.width}x${image.height}; iRacing paints are square`);
+  const paint = makeTexture(image);
+
+  let shots: Shot[];
+  if (free) {
+    const azimuth = number(options.azimuth ?? "45", "azimuth", -3600, 3600);
+    const elevation = number(options.elevation ?? "15", "elevation", 0, MAX_ELEVATION);
+    shots = [{
+      label: "free", azimuth, elevation,
+      render: async (target) => {
+        const { shell } = await car.geometry();
+        const scale = (target ?? car.info.width) / car.info.width;
+        return renderCamera(car, paint, orbitCamera(car.info, azimuth, elevation, shell.position, scale));
+      },
+    }];
+  } else {
+    const names = options.view ?? (options.sheet ? SHEET_VIEWS : ["default"]);
+    shots = names.map((name) => goldenShot(car, paint, name));
+  }
+
+  mkdirSync(dirname(resolve(output)), { recursive: true });
+  const written: { output: string; view?: string; label: string; azimuth: number; elevation: number }[] = [];
+  const describe = (shot: Shot) =>
+    ({ label: shot.label, view: shot.view, azimuth: shot.azimuth, elevation: shot.elevation });
+  let tiles: object[] | undefined;
+  if (options.sheet) {
+    const images = [];
+    for (const shot of shots)
+      images.push({ image: await shot.render(), crop: bounds((await car.golden(shot.view!)).outline) });
+    const sheet = await contactSheet(images, width ?? 1600);
+    await Bun.write(output, await encodeImage(sheet.image, extension));
+    tiles = shots.map((shot, i) => ({ ...describe(shot), ...sheet.cells[i] }));
+    written.push({ output: resolve(output), label: "sheet", azimuth: shots[0].azimuth, elevation: shots[0].elevation });
+  } else {
+    for (const shot of shots) {
+      const path = shots.length === 1 ? output : `${output.slice(0, -extension.length)}-${shot.label}${extension}`;
+      // Free angles are rendered at the requested size; golden angles are resized.
+      await Bun.write(path, await encodeImage(await shot.render(width), extension, width));
+      written.push({ output: resolve(path), ...describe(shot) });
+    }
+  }
+
+  if (options.json) {
+    const result = tiles ? { car: car.info.id, output: written[0].output, tiles, warnings }
+      : { car: car.info.id, images: written, warnings };
+    console.log(JSON.stringify(result));
+    return;
+  }
+  for (const warning of warnings) console.error(`warning: ${warning}`);
+  if (tiles) {
+    console.log(`wrote ${written[0].output}`);
+    console.log("tiles, left to right then top to bottom:",
+      shots.map((s) => `${s.label} (${s.view})`).join(", "));
+  } else
+    for (const image of written)
+      console.log(`wrote ${image.output} (${image.view ?? "free"}, azimuth ${image.azimuth}, elevation ${image.elevation})`);
+}
+
+async function main() {
+  const { values, positionals } = parse();
+  const [command, ...rest] = positionals;
+  if (values.help || !command) return console.log(HELP);
+  if (!["cars", "views", "render"].includes(command)) throw new UsageError(`unknown command "${command}"`);
+  if (rest.length !== (command === "render" ? 1 : 0))
+    throw new UsageError(command === "render" ? "render takes one paint file" : `${command} takes no arguments`);
+  if (values.detailed && values.data) throw new UsageError("--detailed cannot be combined with --data");
+  const detailed = values.detailed ? findDetailedPack() : undefined;
+  if (values.detailed && !detailed)
+    throw new Error("detailed captures are not installed; leave out --detailed, or set IRPAINT_DETAILED_DATA");
+  const pack = Pack.open(detailed ?? findPack(values.data));
+  if (command === "cars") return listCars(pack, values);
+  if (command === "views") {
+    if (!values.car) throw new UsageError("views needs --car <car>");
+    return listViews(pack.car(values.car), values);
+  }
+  await render(pack, rest[0], values);
+}
+
+try {
+  await main();
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  const usage = error instanceof UsageError;
+  if (process.argv.includes("--json")) console.error(JSON.stringify({ error: message }));
+  else console.error(`irpaint: ${message}${usage ? "\nrun `irpaint --help` for usage" : ""}`);
+  process.exit(usage ? 2 : 1);
+}

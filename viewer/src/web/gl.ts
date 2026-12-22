@@ -1,0 +1,702 @@
+/** WebGL2 version of core/render.ts: the same steps, run on the GPU. */
+import { NO_PAINT, UV_STEPS, type CarEntry, type ViewEntry } from "../core/format.ts";
+import type { Texture } from "../core/render.ts";
+import {
+  type Camera, type Geometry, GAMMA, SHADOW_BLUR, SHELL_CLEARANCE, SURFACE_TOLERANCE,
+  backdropSources, nearestViews, rankViews, shadowSlope, viewCamera,
+} from "../core/scene.ts";
+
+export interface ViewLayers {
+  uv: Uint16Array;
+  white: ImageBitmap;
+  black: ImageBitmap;
+  outline: ImageBitmap;
+}
+
+const NEAR = 0.05;
+const FAR = 100;
+const MAX_CACHED_VIEWS = 16; // about 30 MB of GPU memory each
+const MIP_LEVELS = 12;
+
+const COMMON = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp usampler2D;
+const float GAMMA = ${GAMMA.toFixed(3)};
+vec3 toLinear(vec3 c) { return pow(c, vec3(GAMMA)); }
+vec3 toEncoded(vec3 c) { return pow(max(c, 0.0), vec3(1.0 / GAMMA)); }
+`;
+
+// Row 0 of every render target is the top of the image, so images and targets index alike.
+const PROJECT = `
+uniform mat3 rotation;
+uniform vec3 center;
+uniform float focal;
+uniform vec2 principal;
+uniform vec2 size;
+vec4 project(vec3 position) {
+  vec3 local = rotation * (position - center);
+  const float near = ${NEAR.toFixed(3)}, far = ${FAR.toFixed(1)};
+  return vec4(2.0 * (focal * local.xy + principal * local.z) / size - local.z,
+    ((far + near) * local.z - 2.0 * far * near) / (far - near), local.z);
+}
+`;
+
+const GEOMETRY_VS = `${COMMON}${PROJECT}
+in vec3 position;
+in vec2 uv;
+out vec3 vPosition;
+out vec2 vUv;
+out float vDepth;
+void main() {
+  vPosition = position;
+  vUv = uv;
+  vDepth = (rotation * (position - center)).z;
+  gl_Position = project(position);
+}`;
+
+const GEOMETRY_FS = `${COMMON}
+in vec3 vPosition;
+in vec2 vUv;
+in float vDepth;
+layout(location = 0) out vec4 outPoint;
+layout(location = 1) out vec4 outPaint;
+void main() {
+  outPoint = vec4(vPosition, vDepth);
+  outPaint = vec4(vUv, gl_FrontFacing ? 0.0 : 1.0, 0.0);
+}`;
+
+const FULL_VS = `#version 300 es
+void main() {
+  vec2 corner = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+// Choose the mesh or the shell at each pixel.
+const RESOLVE_FS = `${COMMON}
+uniform sampler2D meshPoint, meshPaint, shellPoint;
+layout(location = 0) out vec4 outPoint;
+layout(location = 1) out vec4 outPaint;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec4 mesh = texelFetch(meshPoint, p, 0);
+  vec4 shell = texelFetch(shellPoint, p, 0);
+  vec4 paint = texelFetch(meshPaint, p, 0);
+  bool onMesh = mesh.a > 0.0 && (shell.a == 0.0 || (paint.z > 0.5 && mesh.a < shell.a + ${SHELL_CLEARANCE}));
+  outPoint = onMesh ? mesh : shell;
+  outPaint = vec4(onMesh ? paint.xy : vec2(0.0), onMesh ? 1.0 : 0.0, 0.0);
+}`;
+
+// preview.py: the paint on a captured view.
+const GOLDEN_FS = `${COMMON}
+uniform sampler2D white, black, paint;
+uniform usampler2D coordinates;
+uniform ivec4 crop;
+out vec4 color;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 lit = texelFetch(white, p, 0).rgb;
+  color = vec4(lit, 1.0);
+  ivec2 q = p - crop.xy;
+  if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, crop.zw))) return;
+  uvec2 uv = texelFetch(coordinates, q, 0).rg;
+  if (uv.x == ${NO_PAINT}u) return;
+  vec3 low = toLinear(texelFetch(black, q, 0).rgb);
+  vec3 tone = textureLod(paint, (vec2(uv) + 0.5) / ${UV_STEPS}.0, 0.0).rgb;
+  color.rgb = toEncoded(low + max(toLinear(lit) - low, 0.0) * tone);
+}`;
+
+// Project one captured view onto the pixels of the car; results from several views are added.
+const SOURCE_FS = `${COMMON}
+uniform sampler2D points, attributes, appearance, white, black, outline, depths;
+uniform usampler2D coordinates;
+uniform ivec4 crop;
+uniform mat3 rotation;
+uniform vec3 center;
+uniform float focal, weight, sharp;
+uniform vec2 principal;
+layout(location = 0) out vec4 light; // rgb, weight of views that show paint here
+layout(location = 1) out vec4 shade; // rgb, weight of views that see the surface
+layout(location = 2) out vec4 other; // rgb, sharpened weight
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec4 point = texelFetch(points, p, 0);
+  if (point.a == 0.0) discard;
+  vec3 local = rotation * (point.xyz - center);
+  if (local.z <= 1e-6) discard;
+  vec2 s = focal * local.xy / local.z + principal;
+  vec2 size = vec2(textureSize(white, 0));
+  if (any(lessThan(s, vec2(0.0))) || any(greaterThanEqual(s, size))) discard;
+  ivec2 at = ivec2(s);
+  if (texelFetch(outline, at, 0).r < 0.5) discard;
+  float seen = texelFetch(depths, at, 0).r;
+  if (abs((seen == 0.0 ? 1e6 : seen) - local.z) >= ${SURFACE_TOLERANCE}) discard;
+  light = vec4(0.0);
+  shade = vec4(0.0, 0.0, 0.0, weight);
+  other = vec4(toLinear(textureLod(appearance, s / size, 0.0).rgb) * sharp, sharp);
+  ivec2 q = at - crop.xy;
+  if (texelFetch(attributes, p, 0).z < 0.5 || any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, crop.zw))) return;
+  if (texelFetch(coordinates, q, 0).r == ${NO_PAINT}u) return;
+  light = vec4(toLinear(textureLod(white, s / size, 0.0).rgb) * weight, weight);
+  // The texture is larger than the crop, so keep the filter inside it.
+  vec2 b = clamp(s - vec2(crop.xy), vec2(0.5), vec2(crop.zw) - 0.5);
+  shade.rgb = toLinear(textureLod(black, b / vec2(textureSize(black, 0)), 0.0).rgb) * weight;
+}`;
+
+const SHADOW_VS = `${COMMON}${PROJECT}
+in vec3 position;
+uniform float ground;
+uniform vec2 slope;
+out float vBelow;
+void main() {
+  float rise = position.z - ground;
+  vBelow = rise > 0.0 ? 0.0 : 1.0;
+  gl_Position = project(vec3(position.xy + rise * slope, ground));
+}`;
+
+const SHADOW_FS = `${COMMON}
+in float vBelow;
+out vec4 color;
+void main() {
+  if (vBelow > 0.0) discard;
+  color = vec4(1.0);
+}`;
+
+const BLUR_FS = `${COMMON}
+uniform sampler2D image;
+uniform vec2 direction;
+uniform float sigma;
+out vec4 color;
+void main() {
+  vec2 size = vec2(textureSize(image, 0));
+  float total = 0.0, weights = 0.0;
+  int radius = int(ceil(sigma * 3.0));
+  for (int k = -radius; k <= radius; k++) {
+    float w = exp(-float(k * k) / (2.0 * sigma * sigma));
+    total += w * texture(image, (gl_FragCoord.xy + direction * float(k)) / size).r;
+    weights += w;
+  }
+  color = vec4(total / weights);
+}`;
+
+const COMPOSITE_FS = `${COMMON}
+uniform sampler2D points, attributes, light, shade, other, paint, shadow, plate0, plate1;
+uniform mat3 rotation, rotation0, rotation1;
+uniform vec3 center, center0, center1, dim;
+uniform float focal, ground;
+uniform vec2 principal, size, share, sourceFocal, sourcePrincipal, plateSize;
+out vec4 color;
+
+vec3 plate(sampler2D image, mat3 turn, vec3 from, float sourceFocalLength, vec3 point, bool sky) {
+  vec3 local = turn * (point - (sky ? vec3(0.0) : from));
+  vec2 s = local.z > 1e-6 ? sourceFocalLength * local.xy / local.z + sourcePrincipal : vec2(0.0);
+  return toLinear(textureLod(image, s / plateSize, 0.0).rgb);
+}
+
+void main() {
+  // The canvas has row 0 at the bottom.
+  vec2 pixel = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
+  ivec2 p = ivec2(pixel);
+  vec2 at = pixel / size;
+  vec4 point = texelFetch(points, p, 0);
+  if (point.a > 0.0) {
+    vec4 surface = texelFetch(attributes, p, 0);
+    float painted = texelFetch(light, p, 0).a;
+    if (surface.z > 0.5 && painted >= texelFetch(shade, p, 0).a / 2.0) {
+      // Where no view saw the paint, coarser levels supply the lighting around the pixel.
+      vec4 high = vec4(0.0);
+      int level = 0;
+      for (; level < ${MIP_LEVELS}; level++) {
+        high = textureLod(light, at, float(level));
+        if (high.a > 0.0) break;
+      }
+      float weight = max(high.a, 1e-9);
+      vec3 low = textureLod(shade, at, float(level)).rgb / weight;
+      vec3 tone = textureLod(paint, surface.xy, 0.0).rgb;
+      color = vec4(toEncoded(low + max(high.rgb / weight - low, 0.0) * tone), 1.0);
+    } else {
+      vec4 found = vec4(0.0);
+      for (int level = 0; level < ${MIP_LEVELS}; level++) {
+        found = textureLod(other, at, float(level));
+        if (found.a > 0.0) break;
+      }
+      color = vec4(toEncoded(found.rgb / max(found.a, 1e-9)), 1.0);
+    }
+    return;
+  }
+  vec3 ray = transpose(rotation) * vec3((pixel - principal) / focal, 1.0);
+  float distance = (ground - center.z) / ray.z;
+  bool sky = !(distance > 0.0 && distance <= 1e4);
+  vec3 target = sky ? ray : center + ray * distance;
+  vec3 scene = plate(plate0, rotation0, center0, sourceFocal.x, target, sky) * share.x;
+  if (share.y > 0.0) scene += plate(plate1, rotation1, center1, sourceFocal.y, target, sky) * share.y;
+  float shaded = sky ? 0.0 : texture(shadow, at).r;
+  color = vec4(toEncoded(scene * (1.0 - shaded * dim)), 1.0);
+}`;
+
+// Keep only the depth, which is in the alpha channel.
+const DEPTH_FS = `${COMMON}
+uniform sampler2D points;
+out vec4 color;
+void main() { color = vec4(texelFetch(points, ivec2(gl_FragCoord.xy), 0).a); }`;
+
+const BLIT_FS = `${COMMON}
+uniform sampler2D image;
+uniform vec2 size;
+out vec4 color;
+void main() {
+  color = texture(image, vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) / size);
+}`;
+
+interface Target {
+  framebuffer: WebGLFramebuffer;
+  textures: WebGLTexture[];
+  depth?: WebGLRenderbuffer;
+  width: number;
+  height: number;
+}
+
+interface Source {
+  white: WebGLTexture;
+  black: WebGLTexture;
+  outline: WebGLTexture;
+  coordinates: WebGLTexture;
+  depths: Target;
+  appearance: Target;
+  paintVersion: number;
+}
+
+interface Mesh {
+  array: WebGLVertexArrayObject;
+  count: number;
+  buffers: WebGLBuffer[];
+}
+
+interface Program {
+  program: WebGLProgram;
+  uniforms: Map<string, { location: WebGLUniformLocation; type: number }>;
+}
+
+type Value = number | number[] | Int32Array | WebGLTexture;
+
+type Format = "rgba8" | "r8" | "r32f" | "rgba16f" | "rgba32f";
+
+export class Renderer {
+  private gl: WebGL2RenderingContext;
+  private programs: Record<"geometry" | "resolve" | "golden" | "source" | "depth" | "shadow" | "blur" | "composite" | "blit", Program>;
+  private car?: CarEntry;
+  private mesh?: Mesh;
+  private shell?: Mesh;
+  private sources = new Map<string, Source>();
+  private plates = new Map<string, WebGLTexture>();
+  private paint?: WebGLTexture;
+  private paintVersion = 0;
+  private frame?: { mesh: Target; shell: Target; surfaces: Target; sum: Target; shadow: Target[] };
+  private native?: { mesh: Target; shell: Target; surfaces: Target };
+
+  constructor(readonly canvas: HTMLCanvasElement) {
+    const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: true });
+    if (!gl) throw new Error("this browser does not support WebGL2");
+    if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("this GPU cannot render to float textures");
+    this.gl = gl;
+    this.programs = {
+      geometry: this.link(GEOMETRY_VS, GEOMETRY_FS),
+      resolve: this.link(FULL_VS, RESOLVE_FS),
+      golden: this.link(FULL_VS, GOLDEN_FS),
+      source: this.link(FULL_VS, SOURCE_FS),
+      depth: this.link(FULL_VS, DEPTH_FS),
+      shadow: this.link(SHADOW_VS, SHADOW_FS),
+      blur: this.link(FULL_VS, BLUR_FS),
+      composite: this.link(FULL_VS, COMPOSITE_FS),
+      blit: this.link(FULL_VS, BLIT_FS),
+    };
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  }
+
+  private link(vertex: string, fragment: string): Program {
+    const gl = this.gl;
+    const program = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
+      const shader = gl.createShader(type)!;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(`shader: ${gl.getShaderInfoLog(shader)}`);
+      gl.attachShader(program, shader);
+    }
+    gl.bindAttribLocation(program, 0, "position");
+    gl.bindAttribLocation(program, 1, "uv");
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`link: ${gl.getProgramInfoLog(program)}`);
+    const uniforms: Program["uniforms"] = new Map();
+    const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number;
+    for (let i = 0; i < count; i++) {
+      const { name, type } = gl.getActiveUniform(program, i)!;
+      uniforms.set(name, { location: gl.getUniformLocation(program, name)!, type });
+    }
+    return { program, uniforms };
+  }
+
+  /** Bind a program and set its uniforms; textures take the units in order. */
+  private use(program: Program, values: Record<string, Value>) {
+    const gl = this.gl;
+    gl.useProgram(program.program);
+    let unit = 0;
+    for (const [name, value] of Object.entries(values)) {
+      const uniform = program.uniforms.get(name);
+      if (!uniform) continue;
+      const { location, type } = uniform;
+      if (value instanceof WebGLTexture) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, value);
+        gl.uniform1i(location, unit++);
+      } else if (value instanceof Int32Array) gl.uniform4iv(location, value);
+      else if (type === gl.FLOAT_MAT3) gl.uniformMatrix3fv(location, true, value as number[]);
+      else if (type === gl.FLOAT_VEC3) gl.uniform3fv(location, value as number[]);
+      else if (type === gl.FLOAT_VEC2) gl.uniform2fv(location, value as number[]);
+      else gl.uniform1f(location, value as number);
+    }
+  }
+
+  private get formats() {
+    const gl = this.gl;
+    return {
+      rgba8: [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE],
+      r8: [gl.R8, gl.RED, gl.UNSIGNED_BYTE],
+      r32f: [gl.R32F, gl.RED, gl.FLOAT],
+      rgba16f: [gl.RGBA16F, gl.RGBA, gl.FLOAT],
+      rgba32f: [gl.RGBA32F, gl.RGBA, gl.FLOAT],
+      rg16ui: [gl.RG16UI, gl.RG_INTEGER, gl.UNSIGNED_SHORT],
+    } satisfies Record<string, [number, number, number]>;
+  }
+
+  private texture(width: number, height: number, format: Format | "rg16ui", data: ArrayBufferView | ImageBitmap | null = null,
+                  filter: "linear" | "nearest" | "mipmap" = "linear"): WebGLTexture {
+    const gl = this.gl;
+    const [internal, layout, type] = this.formats[format];
+    const texture = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    if (data instanceof ImageBitmap) gl.texImage2D(gl.TEXTURE_2D, 0, internal, layout, type, data);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, internal, width, height, 0, layout, type, data);
+    const near = filter === "nearest";
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER,
+      near ? gl.NEAREST : filter === "mipmap" ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, near ? gl.NEAREST : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (filter === "mipmap") gl.generateMipmap(gl.TEXTURE_2D);
+    return texture;
+  }
+
+  private target(width: number, height: number, formats: Format[], options: { depth?: boolean; filter?: "linear" | "nearest" | "mipmap" } = {}): Target {
+    const gl = this.gl;
+    const textures = formats.map((format) => this.texture(width, height, format, null,
+      options.filter ?? (format === "rgba32f" || format === "r32f" ? "nearest" : "linear")));
+    const framebuffer = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    textures.forEach((texture, i) =>
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, texture, 0));
+    gl.drawBuffers(textures.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
+    let depth: WebGLRenderbuffer | undefined;
+    if (options.depth) {
+      depth = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT32F, width, height);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+    }
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("cannot create a render target");
+    return { framebuffer, textures, depth, width, height };
+  }
+
+  private free(target: Target) {
+    target.textures.forEach((t) => this.gl.deleteTexture(t));
+    this.gl.deleteFramebuffer(target.framebuffer);
+    if (target.depth) this.gl.deleteRenderbuffer(target.depth);
+  }
+
+  private bind(target: Target | null, clear = true) {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target?.framebuffer ?? null);
+    gl.viewport(0, 0, target?.width ?? this.canvas.width, target?.height ?? this.canvas.height);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.BLEND);
+    if (clear) {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clearDepth(1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    }
+  }
+
+  private fullscreen() {
+    this.gl.bindVertexArray(null);
+    this.gl.drawArrays(this.gl.TRIANGLES, 0, 3);
+  }
+
+  private upload(position: Float32Array, index: Uint32Array, uv?: Uint16Array): Mesh {
+    const gl = this.gl;
+    const array = gl.createVertexArray();
+    gl.bindVertexArray(array);
+    const buffers: WebGLBuffer[] = [];
+    const buffer = (target: number, data: ArrayBufferView) => {
+      const made = gl.createBuffer();
+      gl.bindBuffer(target, made);
+      gl.bufferData(target, data as ArrayBufferView<ArrayBuffer>, gl.STATIC_DRAW);
+      buffers.push(made);
+    };
+    buffer(gl.ARRAY_BUFFER, position);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+    if (uv) {
+      buffer(gl.ARRAY_BUFFER, uv);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 2, gl.UNSIGNED_SHORT, true, 0, 0);
+    }
+    buffer(gl.ELEMENT_ARRAY_BUFFER, index);
+    gl.bindVertexArray(null);
+    return { array, count: index.length, buffers };
+  }
+
+  setCar(car: CarEntry, geometry: Geometry, plates: Map<string, ImageBitmap>) {
+    const gl = this.gl;
+    for (const mesh of [this.mesh, this.shell]) {
+      if (!mesh) continue;
+      gl.deleteVertexArray(mesh.array);
+      mesh.buffers.forEach((b) => gl.deleteBuffer(b));
+    }
+    for (const source of this.sources.values()) this.dropSource(source);
+    this.sources.clear();
+    for (const plate of this.plates.values()) gl.deleteTexture(plate);
+    this.car = car;
+    this.mesh = this.upload(geometry.mesh.position, geometry.mesh.index, geometry.mesh.uv);
+    this.shell = this.upload(geometry.shell.position, geometry.shell.index);
+    this.plates = new Map([...plates].map(([orbit, image]) => [orbit, this.texture(image.width, image.height, "rgba8", image)]));
+  }
+
+  /** Takes the livery in linear light, as core/render.ts prepares it. */
+  setPaint({ width, height, data }: Texture) {
+    const limit = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
+    if (width > limit || height > limit) throw new Error(`this GPU is limited to ${limit} pixel textures`);
+    const rgba = new Float32Array(width * height * 4);
+    for (let i = 0; i < width * height; i++) {
+      rgba[i * 4] = data[i * 3];
+      rgba[i * 4 + 1] = data[i * 3 + 1];
+      rgba[i * 4 + 2] = data[i * 3 + 2];
+      rgba[i * 4 + 3] = 1;
+    }
+    if (this.paint) this.gl.deleteTexture(this.paint);
+    this.paint = this.texture(width, height, "rgba16f", rgba);
+    this.paintVersion++;
+  }
+
+  /** Which of the `count` views closest to a camera position have not been added, closest first. */
+  missing(center: number[], count: number): ViewEntry[] {
+    return rankViews(this.car!, center).slice(0, count).map((r) => this.car!.views[r.view]).filter((v) => !this.has(v));
+  }
+
+  get empty(): boolean {
+    return !this.sources.size;
+  }
+
+  has(view: ViewEntry): boolean {
+    return this.sources.has(view.name);
+  }
+
+  addView(view: ViewEntry, layers: ViewLayers) {
+    if (this.sources.has(view.name)) return;
+    const car = this.car!;
+    const { width, height } = car;
+    const source = this.slot(width, height);
+    this.overwrite(source.white, "rgba8", layers.white);
+    this.overwrite(source.black, "rgba8", layers.black);
+    this.overwrite(source.outline, "r8", layers.outline);
+    this.overwrite(source.coordinates, "rg16ui", layers.uv, view.crop.width, view.crop.height);
+    source.paintVersion = -1;
+    // What this camera sees of the car never changes, so its depth is rendered once.
+    this.native ??= this.surfaceTargets(width, height);
+    this.surfaces(viewCamera(car, view), this.native);
+    this.bind(source.depths);
+    this.use(this.programs.depth, { points: this.native.surfaces.textures[0] });
+    this.fullscreen();
+    this.sources.set(view.name, source);
+  }
+
+  /** Textures for one view. Once the cache is full, the least recently used view's are reused: allocating stalls. */
+  private slot(width: number, height: number): Source {
+    if (this.sources.size >= MAX_CACHED_VIEWS) {
+      const [name, oldest] = this.sources.entries().next().value!;
+      this.sources.delete(name);
+      return oldest;
+    }
+    return {
+      white: this.texture(width, height, "rgba8"),
+      black: this.texture(width, height, "rgba8"),
+      outline: this.texture(width, height, "r8", null, "nearest"),
+      coordinates: this.texture(width, height, "rg16ui", null, "nearest"),
+      depths: this.target(width, height, ["r32f"]),
+      appearance: this.target(width, height, ["rgba8"]),
+      paintVersion: -1,
+    };
+  }
+
+  /** Replace the top left of a texture. */
+  private overwrite(texture: WebGLTexture, format: keyof typeof this.formats, data: ImageBitmap): void;
+  private overwrite(texture: WebGLTexture, format: keyof typeof this.formats, data: Uint16Array, width: number, height: number): void;
+  private overwrite(texture: WebGLTexture, format: keyof typeof this.formats, data: ImageBitmap | Uint16Array, width = 0, height = 0) {
+    const gl = this.gl;
+    const [, layout, type] = this.formats[format];
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    if (data instanceof ImageBitmap) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, layout, type, data);
+    else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, layout, type, data);
+  }
+
+  private dropSource(source: Source) {
+    for (const texture of [source.white, source.black, source.outline, source.coordinates]) this.gl.deleteTexture(texture);
+    this.free(source.depths);
+    this.free(source.appearance);
+  }
+
+  private surfaceTargets(width: number, height: number) {
+    return {
+      mesh: this.target(width, height, ["rgba32f", "rgba32f"], { depth: true }),
+      shell: this.target(width, height, ["rgba32f", "rgba32f"], { depth: true }),
+      surfaces: this.target(width, height, ["rgba32f", "rgba32f"]),
+    };
+  }
+
+  private cameraUniforms(camera: Camera): Record<string, Value> {
+    return {
+      rotation: camera.rotation.flat(), center: camera.center, focal: camera.focal,
+      principal: camera.principal, size: [camera.width, camera.height],
+    };
+  }
+
+  /** Render which surface each pixel of a camera sees. */
+  private surfaces(camera: Camera, targets: { mesh: Target; shell: Target; surfaces: Target }) {
+    const gl = this.gl;
+    for (const [mesh, target] of [[this.mesh!, targets.mesh], [this.shell!, targets.shell]] as const) {
+      this.bind(target);
+      gl.enable(gl.DEPTH_TEST);
+      this.use(this.programs.geometry, this.cameraUniforms(camera));
+      gl.bindVertexArray(mesh.array);
+      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+    }
+    this.bind(targets.surfaces);
+    this.use(this.programs.resolve, {
+      meshPoint: targets.mesh.textures[0], meshPaint: targets.mesh.textures[1], shellPoint: targets.shell.textures[0],
+    });
+    this.fullscreen();
+  }
+
+  private appearance(view: ViewEntry): Source {
+    const source = this.sources.get(view.name)!;
+    // Keep the most recently used views.
+    this.sources.delete(view.name);
+    this.sources.set(view.name, source);
+    if (source.paintVersion !== this.paintVersion) {
+      const { x, y, width, height } = view.crop;
+      this.bind(source.appearance);
+      this.use(this.programs.golden, {
+        white: source.white, black: source.black, paint: this.paint!, coordinates: source.coordinates,
+        crop: new Int32Array([x, y, width, height]),
+      });
+      this.fullscreen();
+      source.paintVersion = this.paintVersion;
+    }
+    return source;
+  }
+
+  /** A captured angle, exact to the pixel. The view must have been added. */
+  drawGolden(view: ViewEntry) {
+    const source = this.appearance(view);
+    this.resize(this.car!.width, this.car!.height);
+    this.bind(null);
+    this.use(this.programs.blit, { image: source.appearance.textures[0], size: [this.canvas.width, this.canvas.height] });
+    this.fullscreen();
+  }
+
+  private resize(width: number, height: number) {
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
+    }
+  }
+
+  /** Any camera, lit from the closest views added so far. At least one must have been. */
+  draw(camera: Camera) {
+    const gl = this.gl;
+    const car = this.car!;
+    const { width, height } = camera;
+    this.resize(width, height);
+    if (this.frame?.surfaces.width !== width || this.frame.surfaces.height !== height) {
+      if (this.frame) [this.frame.mesh, this.frame.shell, this.frame.surfaces, this.frame.sum, ...this.frame.shadow].forEach((t) => this.free(t));
+      this.frame = {
+        ...this.surfaceTargets(width, height),
+        sum: this.target(width, height, ["rgba16f", "rgba16f", "rgba16f"], { filter: "mipmap" }),
+        shadow: [0, 1].map(() => this.target(width >> 1, height >> 1, ["rgba8"])),
+      };
+    }
+    const frame = this.frame;
+    const weights = nearestViews(car, camera.center, (view) => this.has(view));
+    const views = weights.map((w) => ({ view: car.views[w.view], weight: w.weight }));
+    const sources = views.map(({ view }) => this.appearance(view));
+
+    this.surfaces(camera, frame);
+
+    this.bind(frame.sum);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    const strongest = Math.max(...views.map((v) => v.weight));
+    views.forEach(({ view, weight }, i) => {
+      const source = sources[i];
+      const from = viewCamera(car, view);
+      const { x, y, width: w, height: h } = view.crop;
+      this.use(this.programs.source, {
+        points: frame.surfaces.textures[0], attributes: frame.surfaces.textures[1],
+        appearance: source.appearance.textures[0], white: source.white, black: source.black, outline: source.outline,
+        depths: source.depths.textures[0], coordinates: source.coordinates, crop: new Int32Array([x, y, w, h]),
+        rotation: from.rotation.flat(), center: from.center, focal: from.focal, principal: from.principal,
+        // Half floats cannot hold the fourth power of a tiny weight.
+        weight, sharp: Math.max((weight / strongest) ** 4, 1e-3),
+      });
+      this.fullscreen();
+    });
+    for (const texture of frame.sum.textures) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+
+    const [cast, blurred] = frame.shadow;
+    const half: Camera = { ...camera, focal: camera.focal / 2, principal: camera.principal.map((v) => v / 2), width: cast.width, height: cast.height };
+    this.bind(cast);
+    this.use(this.programs.shadow, { ...this.cameraUniforms(half), ground: car.ground, slope: shadowSlope(car, camera.center) });
+    gl.bindVertexArray(this.shell!.array);
+    gl.drawElements(gl.TRIANGLES, this.shell!.count, gl.UNSIGNED_INT, 0);
+    const sigma = (SHADOW_BLUR * half.width) / car.width;
+    for (const [from, to, direction] of [[cast, blurred, [1, 0]], [blurred, cast, [0, 1]]] as const) {
+      this.bind(to);
+      this.use(this.programs.blur, { image: from.textures[0], direction: [...direction], sigma });
+      this.fullscreen();
+    }
+
+    const backdrops = backdropSources(car, camera.center);
+    const [first, second = first] = backdrops;
+    this.bind(null);
+    this.use(this.programs.composite, {
+      points: frame.surfaces.textures[0], attributes: frame.surfaces.textures[1],
+      light: frame.sum.textures[0], shade: frame.sum.textures[1], other: frame.sum.textures[2],
+      paint: this.paint!, shadow: cast.textures[0],
+      plate0: this.plates.get(first.orbit)!, plate1: this.plates.get(second.orbit)!,
+      ...this.cameraUniforms(camera),
+      rotation0: first.camera.rotation.flat(), center0: first.camera.center,
+      rotation1: second.camera.rotation.flat(), center1: second.camera.center,
+      share: [first.share, backdrops.length > 1 ? second.share : 0],
+      sourceFocal: [first.camera.focal, second.camera.focal], sourcePrincipal: first.camera.principal,
+      plateSize: [car.width, car.height], ground: car.ground,
+      dim: car.shadow.map((v) => 1 - v ** GAMMA),
+    });
+    this.fullscreen();
+  }
+}

@@ -1,0 +1,3 @@
+[submodule "captures"]
+	path = captures
+	url = ../iRacingPainter-captures.git

@@ -1,0 +1,354 @@
+# iRacingPaint capture tools
+
+## Why this exists
+
+iRacing allows custom car paints and provides TGA templates to work from. But as far as we can tell, the only way to see a paint on the car is to copy it to the Windows machine running iRacing, start iRacing, open the Paint Shop, and look at the preview there. iRacing doesn't publish 3D models of the cars either, so there is nothing to render a paint on elsewhere. That makes it slow to iterate on a design, and hard to let AI models be creative with one.
+
+These tools capture what is needed from the Paint Shop once per car. After that, paints can be previewed on any machine, without iRacing.
+
+## Quick start
+
+```sh
+mise install && git lfs install --local && git lfs pull
+cd viewer && bun install && bun run compile && cd ..
+dist/irpaint-web --root ~/Documents/iRacing/paint
+```
+
+Open the printed address, pick a car and open a paint. This needs neither iRacing nor the private captures. See [Packaged viewer](#packaged-viewer-cli-and-web) for the command line and Docker.
+
+### Cars available
+
+| Car | Folder name |
+|---|---|
+| Porsche 963 GTP | `porsche963gtp` |
+| Porsche 911 GT3 R (992) | `porsche992rgt3` |
+| Dallara P217 (LMP2) | `dallarap217` |
+
+Each was captured from 50 angles. For any other car, see [Add a car](#add-a-car).
+
+### What is where
+
+| Path | Contents |
+|---|---|
+| `viewer/` | the command-line renderer and web viewer |
+| `dist/cars.irpack` | the cars, in Git LFS, ready for the viewer. It holds no captured pictures: lighting and trim are averages of all 50 views, laid out on each car's surface |
+| `capture_tools/` | Python scripts that capture cars, model them and build `cars.irpack` |
+| `captures/` | a submodule holding the Paint Shop captures and the models made from them |
+
+The captures are iRacing's artwork, so that submodule is a **private repository**. Everything in [Quick start](#quick-start) works without it. With access to it, run `git submodule update --init` (about 1.6 GB). Without it, `preview.py`, `preview_angle.py` and `bake_pack.py` need cars you captured yourself, in the same layout: `captures/<paint folder>/`, with the model in its `mesh/` folder.
+
+### Which script does what
+
+These are in `capture_tools/`.
+
+| Script | Purpose | Needs the iRacing PC |
+|---|---|---|
+| `preview_angle.py` | Preview a paint from any angle | no |
+| `preview.py` | Preview a paint from one captured angle, more accurately | no |
+| `bake_pack.py`, `bake_lighting.py`, `bake_wheels.py` | Package the cars for the [compiled CLI and web viewer](#packaged-viewer-cli-and-web) | no |
+| `uv_capture.py` | Capture a car from 50 angles | yes |
+| `build_mesh.py` | Turn those captures into a 3D model | no |
+| `uv_patterns.py` | Stripe paint encoding and decoding, used by the scripts above | no |
+| `sweep_capture.py`, `markers.py`, `tire_masks.py` | Earlier marker-based captures for COLMAP; not needed for previews. `uv_capture.py` reuses the Paint Shop control code in `sweep_capture.py` | only `sweep_capture.py` |
+
+## Packaged viewer: CLI and web
+
+`cd viewer && bun install && bun run compile` makes two programs in `dist/` that need neither Python nor iRacing:
+
+| File | What it is |
+|---|---|
+| `irpaint` | command-line renderer (no GPU needed) |
+| `irpaint-web` | web server with a live 3D preview (needs WebGL2 in the browser) |
+
+Both read `dist/cars.irpack`. With the captures, `bun run cars` rebuilds it.
+
+The programs look for `cars.irpack` beside themselves; `--data` or `IRPAINT_DATA` points elsewhere. To run them on another machine, copy the files; for another OS, add `--target` (for example `bun-windows-x64`) to the `bun build` commands in `viewer/package.json`.
+
+### Command line
+
+```sh
+dist/irpaint cars
+dist/irpaint views --car 963
+dist/irpaint render car_123456.tga --car 963 --sheet --output sheet.png
+dist/irpaint render livery.png --car p217 --view front-right --view rear-left-mid --output shot.png
+dist/irpaint render livery.png --car 911 --azimuth 30 --elevation 20 --output angle.jpg
+```
+
+- Paints can be TGA, PNG, JPEG, WebP, BMP, TIFF or GIF. `--car` can be left out if the paint sits in a folder named after the car, as in iRacing's `paint` directory.
+- **Golden angles** (`--view`) are the captured camera positions. Presets are `front`, `front-right`, `right` and so on around the car, each also with `-mid` and `-high`, plus `top` and `default`. A preset is the nearest captured view, so `front` can be some degrees off dead ahead; `irpaint views` lists the real angles.
+- **Free angles** (`--azimuth`, `--elevation`) are interpolated, like `preview_angle.py`.
+- `--sheet` puts several views in one image. `--json` gives machine-readable results and errors. Usage errors exit with 2, other errors with 1.
+
+### Web
+
+```sh
+dist/irpaint-web --root ~/Documents/iRacing/paint
+```
+
+Open the printed address, pick a car, then open a paint from the server's disk or upload one. Drag to rotate and scroll to zoom. A file opened from disk is reloaded whenever it is saved. `?car=<id>&paint=<path>` links straight to a paint.
+
+Only paint images under the `--root` folders (default: the current folder) can be opened. The server listens on this machine only; `--host 0.0.0.0` exposes it to the network, without any login.
+
+### Docker
+
+`Dockerfile` builds an image with only `irpaint-web`; `cars.irpack` and your paints are mounted from outside. Copy the sample, set the paint folder in it, and start it:
+
+```sh
+cp docker-compose.example.yml docker-compose.yml
+docker compose up --build
+```
+
+`git lfs pull` fetches `cars.irpack`. The container runs as user 65532, so that user must be able to read the paint folder; otherwise set `user:` in the compose file.
+
+### Development
+
+`bun run test` and `bun run typecheck`, in `viewer/`. `src/core/render.ts` (software) and `src/web/gl.ts` (WebGL2) implement the same steps as `preview_angle.py`; change them together. After adding or rebuilding a car, run `bun run cars`. `bun run dev` runs the web server from source and reloads it, and the open page, when the code changes.
+
+## How it works
+
+### How the base files were made
+
+1. `uv_capture.py` temporarily replaces the car's paint with a series of colored stripe patterns, plus plain white and plain black, and takes a screenshot of each from the same camera position.
+2. The stripe colors at a screen pixel spell out which point of the paint file appears there. `uv_patterns.py` decodes them into a map from screen pixels to paint coordinates.
+3. The white and black screenshots record the Paint Shop's lighting, along with the parts a paint doesn't cover, such as glass and tires.
+
+### What it enables
+
+`preview.py` combines those files with any paint for the same car and writes a preview image in a few seconds. For the one livery compared with the Paint Shop's own render, the painted areas differed by about 3 levels out of 255 on average.
+
+`preview.py` can show any of the captured camera angles, but nothing in between. `build_mesh.py` turns the 50-view capture into a 3D model of the car, and `preview_angle.py` uses it to show a paint from any direction.
+
+### What the published pack leaves out
+
+`preview.py` and `preview_angle.py` use the captured pictures. `dist/cars.irpack` must not contain any, so `bake_lighting.py` averages all the views into textures on the car's surface, and draws each view's lighting from those. `bake_wheels.py` fits a turned surface to each wheel, so that its views line up and keep the lettering and spokes sharp. Paint lands in the same place, but highlights are softer, trim is blurrier, glass is a dark tint, and thin parts such as antennas are missing. In some views the 911's windscreen is missing too.
+
+With the captures, `bake_pack.py --screenshots` keeps the pictures instead, for the best quality. Do not publish the result:
+
+```sh
+uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/bake_pack.py \
+  viewer/.stage-full --screenshots
+cd viewer && bun pack.ts .stage-full ../captures/cars-full.irpack
+```
+
+The captures repository already has that file, and the viewer finds it there. Turn on **Detailed captures** under the car list in the web page, or use `irpaint render --detailed`. The switch only appears when the file is present; `irpaint cars` also says whether it is. To keep the file elsewhere, set `IRPAINT_DETAILED_DATA`.
+
+### Accuracy between captured angles
+
+To test this, five views were left out of a trial model of each car, then predicted and compared with the Paint Shop's own render of one livery per car. These are average differences over the painted areas, out of 255, so lower is better:
+
+| View left out | 963 | 911 | P217 |
+|---|---|---|---|
+| Front quarter, 23° up (`orbit4_06`) | 9.7 | 11.2 | 5.3 |
+| Front, 51° up (`orbit2_02`) | 6.7 | 7.8 | 5.8 |
+| Rear quarter, 51° up (`orbit2_05`) | 8.2 | 10.4 | 7.5 |
+| Rear, 66° up (`orbit3_05`) | 9.5 | 9.5 | 11.3 |
+| Low rear, 8° up (`orbit0_10`) | 13.5 | 15.7 | 28.0 |
+
+The liveries differ, so compare the cars only roughly. Glass, tires and trim are less accurate, at about 14 to 28. These figures are for `preview_angle.py`, not the published pack. The models in `captures/` use all 50 views.
+
+### Known limits
+
+- Custom spec maps (`car_spec_*.mip`) are not applied, so chrome and matte finishes look wrong.
+- The car number, its panel, glass and tires come from the captures, so they are the same on every paint.
+- Edges are slightly jagged in `preview_angle.py`, and wheel arches and windows are rough.
+- Thin parts can be ragged or missing, such as the 911's wing supports and antennas and the P217's front splitter.
+- The P217 is weakest from low behind, with ragged edges around the rear wing and deck.
+- The 911 shows a pale gap at one edge of the windscreen from some front angles.
+
+## Add a car
+
+The iRacing PC must be awake and unlocked, with nothing covering Paint Shop. Leave its mouse and keyboard alone during step 1. The examples use the 911; use the car's paint folder name for the directories.
+
+1. Capture the car. This takes about half an hour and 500 MB.
+
+   ```sh
+   uv run --no-project --with-requirements capture_tools/requirements.txt --env-file .env python capture_tools/uv_capture.py \
+     --car "Porsche 911 GT3 R (992)" --customer 123456 --output captures/porsche992rgt3
+   ```
+
+   Add `--reference <livery.tga>` to capture a real livery too, so previews can be compared with it. Use the same option if you have to resume.
+
+2. Look through a few views in the output directory. The car should be visible, with no other window over it. Its ends may leave the frame in the higher views; that is expected.
+
+3. Build the model. This takes about two minutes.
+
+   ```sh
+   uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/build_mesh.py \
+     captures/porsche992rgt3 --output captures/porsche992rgt3/mesh
+   ```
+
+   Check that it reports `posed 50 views`, with a mean error of about 0.2 px. The shadow overlap was 64% to 77% for the cars so far. A much lower value suggests bad captures: it was 43% when a window covered two views.
+
+4. Preview a paint from a few angles, and compare with the `reference.png` files if you captured them.
+
+5. Run `bun run cars` in `viewer/` to add it to the [packaged viewer](#packaged-viewer-cli-and-web).
+
+6. Add the car to the table above. Commit the captures and model in the `captures` repository, then `dist/cars.irpack` and the updated submodule here.
+
+### If a capture goes wrong
+
+- **It stopped partway:** run the same command again. Finished views are kept.
+- **"the camera did not move":** a window is probably covering Paint Shop. Close it and run the same command again; the view before it is captured again too.
+- **"did not show the new paint":** Paint Shop did not reload the paint within 30 seconds. Check that it is open and unobstructed, then run the same command again.
+- **A window covers a finished view:** the script only notices windows that block a camera move. In the capture's `metadata.json`, delete that view's entry and every entry after it from `views`, then run the same command again.
+- **"refusing: … .bak already exists":** an earlier run was cut off before it could restore your paint. In `Documents/iRacing/paint/<paint folder>` on the iRacing PC, `car_<customer>.tga.bak` is your original. Rename it back to `car_<customer>.tga`, replacing the stripe paint, and run the command again.
+
+## Fixed-camera sweeps
+
+Fixed-camera capture for iRacing Paint Shop using a coded-target calibration paint. The capture paint contains a 16×16 grid of unique circular ring targets, alternating black/white scale bars, and non-coded dots. `sweep_capture.py` uploads the paint, selects the requested car, resets Paint Shop to its default view, and captures a vertical and a horizontal pointer-drag sweep. `tire_masks.py` then masks the tires for COLMAP.
+
+## Requirements
+
+- `mise install` (Python, `uv`, Bun, `tesseract`, and `git-lfs`; see `mise.toml`)
+- `git lfs install --local && git lfs pull` once per clone, to fetch `cars.irpack`
+
+To capture cars, also:
+
+- a Windows PC with iRacing, OpenSSH server and a VNC server, and a 5120×1440 desktop; the scripts click at fixed positions on it
+- `ssh` and `scp` on PATH, with key login to that PC
+- Python packages from `capture_tools/requirements.txt` (`Pillow`, `vncdotool==2.0.0`, `numpy`, `opencv-python-headless`, `pycolmap`, `scikit-image`, `scipy`)
+- `.env`, copied from `.env.example`, with that PC's SSH name, VNC address and VNC password
+- The iRacing PC awake and unlocked, with the requested car available in Paint Shop
+
+Do not commit `.env` or `.omp/mcp.json`.
+
+## Capture a sweep
+
+Run from the repository root:
+
+```sh
+uv run --no-project --with-requirements capture_tools/requirements.txt --env-file .env python capture_tools/sweep_capture.py \
+  --car "BMW M4 GT3 EVO" --customer 123456 --output capture-output
+```
+
+Defaults:
+
+- car: `Acura ARX-06 GTP`
+- viewport crop: `45 215 1900 735` (x y width height, native VNC pixels on the 5120×1440 desktop)
+- calibration texture: `2048×2048`
+- `3` wheel-down zoom ticks before each sweep for framing margin
+- vertical sweep: one `60` px drag right, then `18` drags down of `10` px (`--v-offset-px`, `--v-steps`, `--v-step-px`)
+- horizontal sweep: `40` drags left of `22` px, about 354° at the measured 8.8° per drag (`--h-steps`, `--h-step-px`)
+- output files: `v00_default.png`, `v00_right_px60.png`, `v01_down_px10.png` … `v18_down_px180.png`, then a reset `h00_default.png`, then `h01_left_px22.png` … `h40_left_px880.png`
+
+### Choosing the car
+
+`--car` accepts either the car's display name in Paint Shop (for example `"BMW M4 GT3 EVO"`) or its paint folder name (for example `bmwm4gt3`). Matching is case-insensitive, with unique substring matching. The mapping lives in `car_paths.json`; add new or renamed cars there, or override the folder with `--paint-dir <folder>`.
+
+The script resolves the paint folder first, then uploads `target_paint.tga` to `Documents/iRacing/paint/<paint folder>/car_<customer>.tga`. It creates the paint folder if missing and removes it at the end if it is still empty. The upload happens before Paint Shop is opened, because enabling Show Custom Paint needs the file present.
+
+After reopening Paint Shop to reset the camera, the script:
+
+1. OCRs the current car name and skips selection if it already matches.
+2. Clicks **Select New Car**.
+3. Clicks the clear-text **X** position inside the search field (this also focuses the search even when empty).
+4. Types the car display name and waits 2 seconds.
+5. OCRs the first result and requires it to match the requested car before clicking it.
+6. Verifies the selected car name again, then ensures **Show Custom Paint** is enabled.
+
+The script writes the generated paint and metadata to the output directory too:
+
+- `target_paint.tga` — RGB RLE coded-target paint
+- `target_metadata.json` — marker IDs, centers, radii, scale bars, and dot locations
+- `metadata.json` — resolved car name and paint folder, capture options, cumulative drag offsets, paint metadata, and reset-image difference
+
+An existing personal paint at `Documents/iRacing/paint/<paint folder>/car_<customer>.tga` is renamed to `car_<customer>.tga.bak` during the sweep, then restored and checked by hash, including after errors. If a `.bak` is already there (for example, after a power loss mid-run), the script stops so you can restore it by hand. It also refuses an output directory that already contains PNG captures. On exit it disables Show Custom Paint, reopens Paint Shop, removes the temporary paint only if its hash still matches, and removes any empty paint folder it created.
+
+### Current framing notes
+
+Measured on the Acura ARX-06 at 5120×1440 with 3 zoom-out ticks and no rightward drag before the vertical sweep:
+
+- Horizontal `40`–`320` px left sweep: all frames fit inside the crop.
+- Vertical sweep with 3 zoom-out ticks: `0`, `40`, and `80` px fit; `120` px and beyond clip the top edge. The camera reaches its overhead stop at about `200` px, so later vertical frames repeat that view.
+- Reopening Paint Shop resets the camera; the reset difference was `0.41` RGB levels.
+- More zoom-out is needed before the overhead view is fully unclipped. Adjust `--zoom-out`, `--v-offset-px`, or the step options for a different car, viewport, or zoom.
+
+## Capture UV stripe paints
+
+```sh
+uv run --no-project --with-requirements capture_tools/requirements.txt --env-file .env python capture_tools/uv_capture.py \
+  --car "Porsche 963 GTP" --customer 123456 --output captures/porsche963gtp
+```
+
+Captures each view with white, black, and six stripe paints, swapping the paint file while Paint Shop stays open. [Add a car](#add-a-car) covers the whole process, including recovery.
+
+The default is 50 views in five rings:
+
+| Ring | Views | Degrees above the horizon |
+|---|---|---|
+| `orbit0` | 16 | about 7 |
+| `orbit1` | 8 | about 36 |
+| `orbit2` | 8 | about 51 |
+| `orbit3` | 6 | about 66 |
+| `orbit4` | 12 | about 23 |
+
+- `--car` works as for a [sweep](#choosing-the-car). `--customer` is the iRacing customer ID in the paint's file name; it is required.
+- If the output directory already has captures, the views in it are kept and only the missing ones are added. It must hold the same car, captured with the same settings and rings.
+- `--reference <livery.tga>` also captures a real livery for comparison.
+- `--orbit DOWN_PX VIEWS LEFT_PX` replaces the default rings, and can be repeated. For just the default view, use `--orbit 0 1 1`.
+- An existing personal paint is set aside and restored as for a sweep.
+
+The output directory holds:
+
+- `orbit<ring>_<view>/`: one folder per view, with `white.png`, `black.png`, `code0.png` … `code5.png`, and `reference.png` if requested. Any of these folders can be passed to `preview.py --captures`.
+- `white.tga`, `black.tga`, `code0.tga` … `code5.tga`: the paints that were shown
+- `metadata.json`: the car, capture settings, and the finished views in order, each with its total drag from the default view
+
+To add angles for every car, append rings to `DEFAULT_ORBITS` in `uv_capture.py`. Changing or reordering the existing ones would stop older captures from being extended.
+
+## Preview a livery
+
+```sh
+uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/preview.py \
+  car_123456.tga --captures captures/porsche963gtp/orbit0_00 --output preview.png
+```
+
+Renders the livery from the captured angle without connecting to the iRacing PC. Glass, tires, and the car number come from the white capture. Custom spec maps (`car_spec_*.mip`) are not applied.
+
+## Build a car mesh
+
+```sh
+uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/build_mesh.py \
+  captures/porsche963gtp --output captures/porsche963gtp/mesh
+```
+
+Runs locally on the CPU, without iRacing, in about two minutes on 16 cores. Z is up; the scale is arbitrary. Writes:
+
+- `mesh.obj`: the painted bodywork, with texture coordinates that match the paint file. Surfaces seen by fewer than two views, or only at steep angles, are left as holes.
+- `shell.obj`: a rougher closed shape of the whole car, including tires and glass
+- `cameras.json`: the camera position of each captured view, the floor height and the shadow direction
+- `outline_*.png` and `backdrop_*.png`: the car's outline in each view, and the scene without the car
+
+## Preview from any angle
+
+```sh
+uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/preview_angle.py \
+  car_123456.tga --model captures/porsche963gtp/mesh --captures captures/porsche963gtp \
+  --azimuth 45 --elevation 15 --output preview.png
+```
+
+`--azimuth` goes around the car: 0 is the front, 90 its right side, 180 the rear. `--elevation` is 0 to 80 degrees above the horizon. Lighting, glass and tires come from the nearest captured views, so they are approximate in between, and most approximate above about 66 degrees, the highest captured view. Use `preview.py` when a captured angle will do; it is more accurate.
+
+## Mask tires
+
+```sh
+uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/tire_masks.py \
+  capture-output --output /tmp/masks --preview /tmp/mask-previews
+```
+
+Pass the mask directory to COLMAP as `ImageReader.mask_path`. Tires are found by their yellow and violet sidewall lettering, so views without visible lettering are left unmasked. Check the previews when using a different car.
+
+## Marker paint only
+
+Generate the calibration TGA without connecting to the iRacing PC:
+
+```sh
+python capture_tools/markers.py --size 2048 2048 \
+  --output /tmp/target_paint.tga --metadata /tmp/target_metadata.json
+```
+
+`markers.py` encodes 256 unique marker IDs in 8-bit annular sectors with an orientation gap. The target pattern is binary black/white so it remains usable under iRacing shading and lighting.
+
+## License
+
+The code is under the [MIT License](LICENSE). It does not cover `dist/cars.irpack`, which is derived from iRacing's artwork. This project is not affiliated with iRacing.

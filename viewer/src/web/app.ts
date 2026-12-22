@@ -1,0 +1,440 @@
+/** The irpaint-web page. */
+import { type CarEntry, type ViewEntry, unfilter } from "../core/format.ts";
+import { makeTexture } from "../core/render.ts";
+import type { Rgb } from "../core/rgb.ts";
+import { type Geometry, MAX_ELEVATION, orbitCamera, SOURCES } from "../core/scene.ts";
+import { Renderer } from "./gl.ts";
+
+type CarInfo = Omit<CarEntry, "blobs"> & { presets: { name: string; view: string }[] };
+
+interface Entry {
+  name: string;
+  path: string;
+  directory: boolean;
+}
+
+const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const carSelect = element<HTMLSelectElement>("car");
+const pathInput = element<HTMLInputElement>("path");
+const azimuthInput = element<HTMLInputElement>("azimuth");
+const elevationInput = element<HTMLInputElement>("elevation");
+const detailedInput = element<HTMLInputElement>("detailed");
+const canvas = element<HTMLCanvasElement>("view");
+const badge = element("badge");
+const message = element("message");
+const sourceLine = element("source");
+
+const MAX_WIDTH = 3800;
+const SETTLE_MS = 180;
+const RETRIES = 5;
+const NEARBY_VIEWS = 10; // kept ready on the GPU around the camera
+const PREFETCH_CONNECTIONS = 2; // browsers allow six in total
+
+const state = {
+  car: undefined as CarInfo | undefined,
+  golden: undefined as ViewEntry | undefined, // set while showing a captured view
+  azimuth: 45,
+  elevation: 15,
+  zoom: 1,
+  moving: false,
+};
+
+let cars: CarInfo[] = [];
+let detailedCars: CarInfo[] = []; // the same cars with their captured pictures, where the server has them
+let renderer: Renderer;
+let geometry: Geometry | undefined;
+let settle: ReturnType<typeof setTimeout>;
+
+function report(error: unknown) {
+  message.textContent = error instanceof Error ? error.message : String(error);
+  message.hidden = false;
+}
+
+async function request(url: string, init?: RequestInit): Promise<Response> {
+  const response = await fetch(url, init);
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.error ?? `${response.status} ${response.statusText}`);
+  }
+  return response;
+}
+
+// Car data
+
+const base = (car: CarInfo) => `/api/${detailedCars.includes(car) ? "detailed" : "car"}/${encodeURIComponent(car.id)}`;
+
+/** The version of a car that the detail switch asks for. */
+const version = (id: string) =>
+  (detailedInput.checked && detailedCars.find((c) => c.id === id)) || cars.find((c) => c.id === id)!;
+
+/** Compressed layers per car and view, kept so that revisiting a view needs no download. */
+const downloads = new Map<string, Promise<{ uv: Blob; delta: number; images: Blob[] }>>();
+
+function download(car: CarInfo, view: ViewEntry) {
+  const key = `${base(car)}/view/${view.name}`;
+  let found = downloads.get(key);
+  if (!found) {
+    found = Promise.all([
+      request(`${key}/uv`).then(async (r) => ({ uv: await r.blob(), delta: Number(r.headers.get("x-delta")) })),
+      Promise.all(["white", "black", "outline"].map((layer) => request(`${key}/${layer}`).then((r) => r.blob()))),
+    ]).then(([packed, images]) => ({ ...packed, images }));
+    found.catch(() => downloads.delete(key));
+    downloads.set(key, found);
+  }
+  return found;
+}
+
+const bitmap = (blob: Blob) => createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+
+async function addView(car: CarInfo, view: ViewEntry) {
+  const { uv: packed, delta, images } = await download(car, view);
+  const [filtered, white, black, outline] = await Promise.all([
+    new Response(packed.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer(),
+    ...images.map(bitmap),
+  ] as [Promise<ArrayBuffer>, ...Promise<ImageBitmap>[]]);
+  const uv = unfilter(new Uint8Array(filtered), "u16", delta) as Uint16Array;
+  if (state.car === car) renderer.addView(view, { uv, white, black, outline });
+  for (const image of [white, black, outline]) image.close();
+}
+
+let nearby: number[] | undefined; // camera position to load views around
+let loading = false;
+
+/** Load the views around a camera in the background, sharpening the picture as they arrive. */
+async function loadNearby(center: number[]) {
+  nearby = center;
+  if (loading) return;
+  loading = true;
+  try {
+    while (state.car && geometry) {
+      const [view] = renderer.missing(nearby, NEARBY_VIEWS);
+      if (!view) break;
+      const used = renderer.missing(nearby, SOURCES).includes(view);
+      await addView(state.car, view);
+      if (used && !state.golden) draw();
+    }
+  } catch (error) {
+    report(error);
+  } finally {
+    loading = false;
+  }
+}
+
+/** Download every view, compressed, so that turning the car never waits for the network. */
+async function prefetch(car: CarInfo) {
+  const queue = [...car.views];
+  await Promise.all(Array.from({ length: PREFETCH_CONNECTIONS }, async () => {
+    for (let view = queue.shift(); view && state.car === car; view = queue.shift())
+      await download(car, view).catch(() => {}); // retried, and reported, when the view is needed
+  }));
+}
+
+async function loadCar(car: CarInfo) {
+  state.car = car;
+  geometry = undefined;
+  state.golden = state.golden && (car.views.find((v) => v.name === state.golden!.name) ?? car.views[0]);
+  carSelect.value = car.id;
+  element("detail").hidden = !detailedCars.some((c) => c.id === car.id);
+  showPresets();
+  badge.textContent = `Loading ${car.name}…`;
+  const orbits = [...new Set(car.views.map((v) => v.name.split("_")[0]))];
+  const [response, plates] = await Promise.all([
+    request(`${base(car)}/geometry`),
+    Promise.all(orbits.map(async (orbit) =>
+      [orbit, await bitmap(await (await request(`${base(car)}/backdrop/${orbit}`)).blob())] as const)),
+  ]);
+  const lengths = response.headers.get("x-lengths")!.split(",").map(Number);
+  const buffer = await response.arrayBuffer();
+  if (state.car !== car) return;
+  let offset = 0;
+  const [meshPosition, meshIndex, meshUv, shellPosition, shellIndex] = lengths.map((length) => {
+    const part = buffer.slice(offset, offset + length);
+    offset += length;
+    return part;
+  });
+  geometry = {
+    mesh: { position: new Float32Array(meshPosition), index: new Uint32Array(meshIndex), uv: new Uint16Array(meshUv) },
+    shell: { position: new Float32Array(shellPosition), index: new Uint32Array(shellIndex) },
+  };
+  renderer.setCar(car as unknown as CarEntry, geometry, new Map(plates));
+  changed();
+  prefetch(car);
+}
+
+// Drawing
+
+let drawing = false;
+let dirty = false;
+
+/** Draw the latest state. Free angles use whichever views are loaded, and are redrawn as closer ones arrive. */
+async function draw() {
+  dirty = true;
+  if (drawing) return;
+  drawing = true;
+  try {
+    while (dirty) {
+      dirty = false;
+      const car = state.car;
+      if (!car || !geometry) continue;
+      await new Promise(requestAnimationFrame);
+      if (state.car !== car || !geometry) continue;
+      if (state.golden) {
+        const view = state.golden;
+        if (!renderer.has(view)) await addView(car, view);
+        if (state.golden === view && state.car === car) {
+          renderer.drawGolden(view);
+          loadNearby(view.center);
+        } else dirty = true;
+      } else {
+        const shown = canvas.getBoundingClientRect().width * devicePixelRatio;
+        // Sharpen with supersampling once the camera rests.
+        const width = Math.round(Math.min(MAX_WIDTH, Math.max(640, shown * (state.moving ? 1 : 2))));
+        const camera = orbitCamera(car as unknown as CarEntry, state.azimuth, state.elevation, geometry.shell.position,
+          width / car.width, state.zoom);
+        if (renderer.empty) {
+          await addView(car, renderer.missing(camera.center, 1)[0]);
+          dirty = true;
+          continue;
+        }
+        renderer.draw(camera);
+        loadNearby(camera.center);
+      }
+      canvas.dataset.drawn = state.golden?.name ?? `${Math.round(state.azimuth)}/${Math.round(state.elevation)}`;
+    }
+  } catch (error) {
+    report(error);
+  } finally {
+    drawing = false;
+  }
+}
+
+function changed() {
+  const { golden } = state;
+  const azimuth = golden ? golden.azimuth : state.azimuth;
+  const elevation = golden ? golden.elevation : state.elevation;
+  azimuthInput.value = String(Math.round(azimuth) % 360);
+  elevationInput.value = String(Math.round(elevation));
+  element("azimuth-value").textContent = `${Math.round(azimuth) % 360}°`;
+  element("elevation-value").textContent = `${Math.round(elevation)}°`;
+  badge.textContent = golden ? `${state.car?.screenshots ? "Exact · captured" : "Captured"} view ${golden.name}` : "Interpolated · free angle";
+  for (const button of element("presets").querySelectorAll("button"))
+    button.setAttribute("aria-pressed", String(button.dataset.view === golden?.name));
+  draw();
+  saveLocation();
+}
+
+/** Leave the captured view, if any, and move the camera. */
+function orbit(azimuth: number, elevation: number) {
+  state.azimuth = ((azimuth % 360) + 360) % 360;
+  state.elevation = Math.max(0, Math.min(MAX_ELEVATION, elevation));
+  state.golden = undefined;
+  state.moving = true;
+  clearTimeout(settle);
+  settle = setTimeout(() => {
+    state.moving = false;
+    draw();
+  }, SETTLE_MS);
+  changed();
+}
+
+const current = () => state.golden ?? { azimuth: state.azimuth, elevation: state.elevation };
+
+function showView(view: ViewEntry) {
+  state.golden = view;
+  state.azimuth = view.azimuth;
+  state.elevation = view.elevation;
+  state.zoom = 1;
+  changed();
+}
+
+function showPresets() {
+  const car = state.car!;
+  element("presets").replaceChildren(...car.presets.map(({ name, view }) => {
+    const button = document.createElement("button");
+    button.textContent = name;
+    button.dataset.view = view;
+    button.onclick = () => showView(car.views.find((v) => v.name === view)!);
+    return button;
+  }));
+}
+
+// Paint
+
+const paint = { path: undefined as string | undefined, label: "", events: undefined as EventSource | undefined, serial: 0 };
+
+async function readPixels(response: Response): Promise<Rgb> {
+  return {
+    width: Number(response.headers.get("x-width")), height: Number(response.headers.get("x-height")),
+    data: new Uint8Array(await response.arrayBuffer()),
+  };
+}
+
+function apply(image: Rgb) {
+  renderer.setPaint(makeTexture(image));
+  message.hidden = true;
+  draw();
+}
+
+/** Read the file from the server; a file caught halfway through being saved is retried. */
+async function reload(serial: number, path: string, attempt = 0): Promise<void> {
+  try {
+    const image = await readPixels(await request(`/api/paint?path=${encodeURIComponent(path)}`));
+    if (serial !== paint.serial) return;
+    apply(image);
+    sourceLine.textContent = `${path} (${image.width}×${image.height}), loaded ${new Date().toLocaleTimeString()}. `
+      + "Watching for changes.";
+  } catch (error) {
+    if (serial !== paint.serial) return;
+    if (attempt < RETRIES) {
+      await new Promise((done) => setTimeout(done, 500));
+      return reload(serial, path, attempt + 1);
+    }
+    report(error);
+  }
+}
+
+function openPath(path: string) {
+  const serial = ++paint.serial;
+  paint.events?.close();
+  paint.path = path;
+  pathInput.value = path;
+  sourceLine.textContent = `Loading ${path}…`;
+  message.hidden = true;
+  reload(serial, path);
+  paint.events = new EventSource(`/api/watch?path=${encodeURIComponent(path)}`);
+  paint.events.addEventListener("change", () => reload(serial, path));
+  for (const button of element("files").querySelectorAll("button"))
+    button.setAttribute("aria-pressed", String(button.dataset.path === path));
+  saveLocation();
+}
+
+async function upload(file: File) {
+  const serial = ++paint.serial;
+  paint.events?.close();
+  paint.path = undefined;
+  pathInput.value = "";
+  sourceLine.textContent = `Loading ${file.name}…`;
+  saveLocation();
+  try {
+    const image = await readPixels(await request("/api/decode", { method: "POST", body: file }));
+    if (serial !== paint.serial) return;
+    apply(image);
+    sourceLine.textContent = `${file.name} (${image.width}×${image.height}), uploaded. `
+      + "Uploads are not watched; open a server path for live reload.";
+  } catch (error) {
+    if (serial === paint.serial) report(error);
+  }
+}
+
+async function browse(folder?: string) {
+  const query = folder ? `?dir=${encodeURIComponent(folder)}` : "";
+  const { dir, parent, entries } = await (await request(`/api/browse${query}`)).json();
+  element("folder").textContent = dir || "Folders";
+  const item = (label: string, path: string, directory: boolean) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = directory ? `📁 ${label}` : label;
+    button.dataset.path = path;
+    button.setAttribute("aria-pressed", String(path === paint.path));
+    button.onclick = () => (directory ? browse(path).catch(report) : openPath(path));
+    const row = document.createElement("li");
+    row.append(button);
+    return row;
+  };
+  element("files").replaceChildren(
+    ...(parent === null ? [] : [item("..", parent, true)]),
+    ...(entries as Entry[]).map((e) => item(e.name, e.path, e.directory)));
+}
+
+// Address bar
+
+function saveLocation() {
+  if (!state.car) return;
+  const query = new URLSearchParams({ car: state.car.id });
+  if (detailedCars.includes(state.car)) query.set("detailed", "1");
+  if (paint.path) query.set("paint", paint.path);
+  if (state.golden) query.set("view", state.golden.name);
+  else {
+    query.set("azimuth", String(Math.round(state.azimuth)));
+    query.set("elevation", String(Math.round(state.elevation)));
+  }
+  history.replaceState(null, "", `?${query}`);
+}
+
+// Input
+
+let dragging: { x: number; y: number; azimuth: number; elevation: number } | undefined;
+
+canvas.addEventListener("pointerdown", (event) => {
+  canvas.setPointerCapture(event.pointerId);
+  const { azimuth, elevation } = current();
+  dragging = { x: event.clientX, y: event.clientY, azimuth, elevation };
+});
+canvas.addEventListener("pointermove", (event) => {
+  if (!dragging) return;
+  const degrees = 360 / canvas.getBoundingClientRect().width;
+  const [dx, dy] = [event.clientX - dragging.x, event.clientY - dragging.y];
+  if (state.golden && Math.hypot(dx, dy) < 3) return;
+  orbit(dragging.azimuth + dx * degrees, dragging.elevation + dy * degrees);
+});
+for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, () => (dragging = undefined));
+canvas.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  const { azimuth, elevation } = current();
+  state.zoom = Math.max(0.5, Math.min(4, state.zoom * Math.exp(-event.deltaY * 0.0012)));
+  orbit(azimuth, elevation);
+}, { passive: false });
+canvas.addEventListener("keydown", (event) => {
+  const step = { ArrowLeft: [5, 0], ArrowRight: [-5, 0], ArrowUp: [0, 3], ArrowDown: [0, -3] }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  const { azimuth, elevation } = current();
+  orbit(azimuth + step[0], elevation + step[1]);
+});
+azimuthInput.addEventListener("input", () => orbit(Number(azimuthInput.value), current().elevation));
+elevationInput.addEventListener("input", () => orbit(current().azimuth, Number(elevationInput.value)));
+new ResizeObserver(() => draw()).observe(canvas);
+
+carSelect.addEventListener("change", () => loadCar(version(carSelect.value)).catch(report));
+detailedInput.addEventListener("change", () => loadCar(version(carSelect.value)).catch(report));
+element<HTMLFormElement>("open").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (pathInput.value.trim()) openPath(pathInput.value.trim());
+});
+element<HTMLInputElement>("upload").addEventListener("change", (event) => {
+  const input = event.target as HTMLInputElement;
+  if (input.files?.[0]) upload(input.files[0]);
+  input.value = "";
+});
+document.addEventListener("dragover", (event) => event.preventDefault());
+document.addEventListener("drop", (event) => {
+  event.preventDefault();
+  const file = event.dataTransfer?.files[0];
+  if (file) upload(file);
+});
+
+async function start() {
+  renderer = new Renderer(canvas);
+  renderer.setPaint({ width: 1, height: 1, data: new Float32Array([1, 1, 1]) });
+  ({ cars, detailed: detailedCars } = await (await request("/api/cars")).json());
+  carSelect.replaceChildren(...cars.map((car) => new Option(car.name, car.id)));
+  const query = new URLSearchParams(location.search);
+  const wanted = query.get("paint");
+  const folder = wanted?.split(/[\\/]/).at(-2);
+  const listed = cars.find((c) => c.id === query.get("car")) ?? cars.find((c) => c.id === folder) ?? cars[0];
+  if (!listed) throw new Error("the data file has no cars");
+  detailedInput.checked = query.get("detailed") === "1";
+  const car = version(listed.id);
+  if (query.has("azimuth") || query.has("elevation")) {
+    state.azimuth = Number(query.get("azimuth")) || 0;
+    state.elevation = Math.max(0, Math.min(MAX_ELEVATION, Number(query.get("elevation")) || 0));
+  } else {
+    const named = car.presets.find((p) => p.name === query.get("view"))?.view ?? query.get("view");
+    state.golden = car.views.find((v) => v.name === named) ?? car.views[0];
+  }
+  browse().catch(report);
+  if (wanted) openPath(wanted);
+  await loadCar(car);
+}
+
+start().catch(report);

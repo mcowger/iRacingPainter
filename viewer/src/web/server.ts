@@ -1,0 +1,246 @@
+#!/usr/bin/env bun
+/** irpaint-web: live 3D previews of paint files in the browser. */
+import { type Dirent, type Stats, unwatchFile, watchFile } from "node:fs";
+import { readdir, realpath, stat } from "node:fs/promises";
+import { dirname, extname, join, resolve, sep } from "node:path";
+import { parseArgs } from "node:util";
+import { findDetailedPack, findPack } from "../core/data.ts";
+import { decodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
+import { type Car, Pack } from "../core/pack.ts";
+import { presets } from "../core/presets.ts";
+import index from "./index.html";
+
+const HELP = `irpaint-web - live 3D previews of iRacing paints in the browser
+
+Usage: irpaint-web [options]
+
+  -r, --root <dir>    folder whose paint files may be opened; repeat for several (default: .)
+      --data <file>   data file (default: cars.irpack beside the program, or IRPAINT_DATA)
+      --detailed-data <file>
+                      optional data file with the captured pictures, which the page can switch to
+                      (default: cars-full.irpack beside the program or in captures/, or IRPAINT_DETAILED_DATA)
+  -p, --port <port>   default: 3000
+      --host <addr>   default: 127.0.0.1; use 0.0.0.0 to reach it from other machines
+  -h, --help
+
+Link straight to a paint: /?car=<car id>&paint=<file path>`;
+
+const MAX_UPLOAD = 100 * 1024 * 1024;
+const MAX_PAINT_FILE = MAX_UPLOAD;
+const POLL_MS = 400; // polling also notices changes on network shares
+const HEARTBEAT_MS = 5000;
+const LOOPBACK = ["127.0.0.1", "localhost", "::1"];
+const WEB_LAYERS: Record<string, string> = { white: "image/webp", black: "image/webp", outline: "image/png" };
+
+const { values } = parseArgs({
+  options: {
+    root: { type: "string", short: "r", multiple: true },
+    data: { type: "string" },
+    "detailed-data": { type: "string" },
+    port: { type: "string", short: "p", default: "3000" },
+    host: { type: "string", default: "127.0.0.1" },
+    help: { type: "boolean", short: "h" },
+  },
+});
+if (values.help) {
+  console.log(HELP);
+  process.exit(0);
+}
+
+const fail = (message: string): never => {
+  console.error(`irpaint-web: ${message}`);
+  process.exit(1);
+};
+const port = Number(values.port);
+if (!Number.isInteger(port) || port < 0 || port > 65535) fail("--port must be a number from 0 to 65535");
+const host = values.host!;
+const roots = await Promise.all((values.root ?? ["."]).map((r) => realpath(r).catch(() => fail(`no such folder: ${r}`))));
+let pack: Pack;
+try {
+  pack = Pack.open(findPack(values.data));
+} catch (error) {
+  fail((error as Error).message);
+}
+let detailedPack: Pack | undefined;
+try {
+  const path = findDetailedPack(values["detailed-data"]);
+  detailedPack = path ? Pack.open(path) : undefined;
+} catch (error) {
+  if (values["detailed-data"]) fail((error as Error).message);
+  console.error(`irpaint-web: detailed captures are unavailable: ${(error as Error).message}`);
+}
+
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+const inside = (path: string) => roots.some((root) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep));
+
+/** Resolve a client-supplied path, following links, and keep it inside the roots. */
+async function allowed(path: string | null): Promise<{ path: string; info: Stats }> {
+  if (!path) throw new HttpError(400, "missing path");
+  const real = await realpath(resolve(roots[0], path)).catch(() => undefined);
+  // Outside the roots, do not reveal whether something exists.
+  if (!real || !inside(real)) throw new HttpError(404, "not found, or outside the folders given with --root");
+  return { path: real, info: await stat(real) };
+}
+
+const isPaint = (name: string) => PAINT_EXTENSIONS.includes(extname(name).toLowerCase());
+
+async function paintFile(path: string | null) {
+  const found = await allowed(path);
+  if (!found.info.isFile() || !isPaint(found.path)) throw new HttpError(400, "not a paint image");
+  if (found.info.size > MAX_PAINT_FILE) throw new HttpError(413, "file is too large");
+  return found;
+}
+
+function car(id: string, from: Pack | undefined): Car {
+  const found = from?.cars.find((c) => c.info.id === id);
+  if (!found) throw new HttpError(404, `unknown car ${id}`);
+  return found;
+}
+
+function compressed(bytes: Uint8Array, headers: Record<string, string> = {}): Response {
+  return new Response(Bun.gzipSync(bytes as Uint8Array<ArrayBuffer>, { level: 1 }), {
+    headers: { "content-type": "application/octet-stream", "content-encoding": "gzip", ...headers },
+  });
+}
+
+/** Decode a paint to plain RGB, so the browser needs no TGA or TIFF support. */
+async function pixels(bytes: Uint8Array): Promise<Response> {
+  const image = await decodeImage(bytes).catch((error) => {
+    throw new HttpError(422, `cannot read image: ${error.message}`);
+  });
+  return compressed(image.data, { "x-width": String(image.width), "x-height": String(image.height) });
+}
+
+async function browse(url: URL): Promise<Response> {
+  const requested = url.searchParams.get("dir");
+  if (!requested && roots.length > 1)
+    return Response.json({ dir: "", parent: null, entries: roots.map((r) => ({ name: r, path: r, directory: true })) });
+  const { path, info } = await allowed(requested ?? roots[0]);
+  if (!info.isDirectory()) throw new HttpError(400, "not a folder");
+  const found: Dirent[] = await readdir(path, { withFileTypes: true }).catch(() => {
+    throw new HttpError(403, "cannot read this folder");
+  });
+  const entries = found
+    .filter((e) => !e.name.startsWith(".") && (e.isDirectory() || (e.isFile() && isPaint(e.name))))
+    .map((e) => ({ name: e.name, path: join(path, e.name), directory: e.isDirectory() }))
+    .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
+  const up = dirname(path);
+  const parent = up !== path && inside(up) ? up : roots.length > 1 ? "" : null;
+  return Response.json({ dir: path, parent, entries });
+}
+
+/** Server-sent events: one "change" each time the file has been rewritten and has settled. */
+async function watch(request: Request, url: URL): Promise<Response> {
+  const { path, info } = await paintFile(url.searchParams.get("path"));
+  let stop = () => {};
+  const stream = new ReadableStream({
+    start(controller) {
+      const send = (text: string) => controller.enqueue(text);
+      const version = (s: Stats) => `${s.mtimeMs}:${s.size}`;
+      let reported = version(info);
+      let settling: Timer | undefined;
+      const changed = (now: Stats) => {
+        clearTimeout(settling);
+        if (!now.size || version(now) === reported) return; // missing while being replaced, or unchanged
+        settling = setTimeout(async () => {
+          const later = await stat(path).catch(() => undefined);
+          if (!later) return;
+          if (version(later) !== version(now)) return changed(later);
+          reported = version(later);
+          send(`event: change\ndata: ${reported}\n\n`);
+        }, POLL_MS);
+      };
+      watchFile(path, { interval: POLL_MS }, changed);
+      const heartbeat = setInterval(() => send(": keep-alive\n\n"), HEARTBEAT_MS);
+      send("retry: 1000\n\n");
+      stop = () => {
+        unwatchFile(path, changed);
+        clearInterval(heartbeat);
+        clearTimeout(settling);
+      };
+      request.signal.addEventListener("abort", stop);
+    },
+    cancel: () => stop(),
+  });
+  return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
+}
+
+function carList(from: Pack | undefined) {
+  return (from?.cars ?? []).map((c) => {
+    const { blobs: _, ...info } = c.info;
+    return { ...info, presets: presets(c.info).map((p) => ({ name: p.name, view: p.view.name })) };
+  });
+}
+
+async function api(request: Request, url: URL): Promise<Response> {
+  const parts = url.pathname.split("/").slice(2).map(decodeURIComponent);
+  if (request.method === "POST" && parts[0] === "decode") return pixels(await request.bytes());
+  if (request.method !== "GET") throw new HttpError(405, "method not allowed");
+  if (parts[0] === "cars") return Response.json({ cars: carList(pack), detailed: carList(detailedPack), roots });
+  if (parts[0] === "browse") return browse(url);
+  if (parts[0] === "watch") return watch(request, url);
+  if (parts[0] === "paint") return pixels(await Bun.file((await paintFile(url.searchParams.get("path"))).path).bytes());
+  if (parts[0] === "car" || parts[0] === "detailed") {
+    const [, id, kind, name, layer] = parts;
+    const found = car(id, parts[0] === "car" ? pack : detailedPack);
+    const cache = { "cache-control": "no-cache" };
+    if (kind === "geometry") {
+      const keys = ["mesh/position", "mesh/index", "mesh/uv", "shell/position", "shell/index"];
+      const arrays = keys.map((key) => found.array(key));
+      const bytes = arrays.map((a) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength));
+      return compressed(Buffer.concat(bytes), { "x-lengths": bytes.map((b) => b.length).join(","), ...cache });
+    }
+    if (kind === "backdrop" && found.info.blobs[`backdrop/${name}`])
+      return new Response(found.array(`backdrop/${name}`) as Uint8Array<ArrayBuffer>, { headers: { "content-type": "image/webp" } });
+    if (kind === "view" && found.info.views.some((v) => v.name === name)) {
+      if (layer === "uv") {
+        // Left gzipped for the page to unpack when it needs the view, so that it can hold every view.
+        const { bytes, entry } = found.filtered(`golden/${name}/uv`);
+        return new Response(Bun.gzipSync(bytes as Uint8Array<ArrayBuffer>, { level: 1 }),
+          { headers: { "content-type": "application/gzip", "x-delta": String(entry.delta), ...cache } });
+      }
+      if (Object.hasOwn(WEB_LAYERS, layer))
+        return new Response(found.array(`golden/${name}/${layer}`) as Uint8Array<ArrayBuffer>,
+          { headers: { "content-type": WEB_LAYERS[layer], ...cache } });
+    }
+  }
+  throw new HttpError(404, "not found");
+}
+
+const server = Bun.serve({
+  hostname: host,
+  port,
+  idleTimeout: 60,
+  maxRequestBodySize: MAX_UPLOAD,
+  // Under --watch, also rebuild and reload the page when its files change. Host names are limited as for the API below.
+  development: process.execArgv.includes("--watch") && { allowedHosts: LOOPBACK.includes(host) ? [] : true },
+  routes: {
+    "/": index,
+    "/api/*": async (request) => {
+      const url = new URL(request.url);
+      try {
+        // A web page elsewhere must not reach a local server through a DNS name it controls.
+        // Names under .localhost, as reverse proxies use, can only mean this machine.
+        const name = url.hostname.replace(/^\[|\]$/g, "");
+        if (LOOPBACK.includes(host) && !LOOPBACK.includes(name) && !name.endsWith(".localhost"))
+          throw new HttpError(403, "unexpected Host header");
+        return await api(request, url);
+      } catch (error) {
+        const status = error instanceof HttpError ? error.status : 500;
+        if (status === 500) console.error(error);
+        return Response.json({ error: (error as Error).message }, { status });
+      }
+    },
+  },
+  fetch: () => new Response("not found", { status: 404 }),
+});
+
+console.log(`irpaint-web on http://${host.includes(":") ? `[${host}]` : host}:${server.port}/`);
+console.log(`paint files are read from: ${roots.join(", ")}`);
+if (!LOOPBACK.includes(host))
+  console.log("warning: anyone who can reach this port can view the images under those folders");

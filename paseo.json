@@ -1,0 +1,20 @@
+{
+  "worktree": {
+    "setup": [
+      "bash -c 'cd viewer && bun install --frozen-lockfile'",
+      "bash -c 'git lfs pull'"
+    ]
+  },
+  "scripts": {
+    "web": {
+      "type": "service",
+      "command": "bash -c 'exec bun --watch viewer/src/web/server.ts --data dist/cars.irpack --root \"${IRPAINT_ROOT:-.}\" --host \"${HOST:-127.0.0.1}\" --port \"$PASEO_PORT\"'"
+    },
+    "build": {
+      "command": "bash -c 'cd viewer && bun run compile'"
+    },
+    "test": {
+      "command": "bash -c 'cd viewer && bun run test && bun run typecheck'"
+    }
+  }
+}

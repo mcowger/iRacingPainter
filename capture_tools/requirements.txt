@@ -1,0 +1,7 @@
+Pillow>=10.1
+vncdotool==2.0.0
+numpy
+opencv-python-headless
+pycolmap==4.2.1
+scikit-image
+scipy

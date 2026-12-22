@@ -1,0 +1,22 @@
+{
+  "name": "irpaint",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/web/server.ts --data ../dist/cars.irpack --root ..",
+    "bake": "cd .. && uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/bake_pack.py viewer/.stage",
+    "pack": "bun pack.ts .stage ../dist/cars.irpack",
+    "compile": "bun build --compile src/cli/main.ts --outfile ../dist/irpaint && bun build --compile src/web/server.ts --outfile ../dist/irpaint-web",
+    "cars": "bun run bake && bun run pack",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@lunapaint/tga-codec": "^0.2.0",
+    "fast-png": "^8.0.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  }
+}

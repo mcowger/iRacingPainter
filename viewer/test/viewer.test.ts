@@ -1,0 +1,169 @@
+/** Tests that need dist/cars.irpack are skipped without it. */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { encode } from "fast-png";
+import { filter, unfilter } from "../src/core/format.ts";
+import { decodeImage } from "../src/core/image.ts";
+
+const data = join(import.meta.dir, "../../dist/cars.irpack");
+const cli = join(import.meta.dir, "../src/cli/main.ts");
+const server = join(import.meta.dir, "../src/web/server.ts");
+const scratch = mkdtempSync(join(tmpdir(), "irpaint-test-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+/** An uncompressed 24-bit TGA of one color, stored bottom row first. */
+function tga(size: number, [r, g, b]: number[]): Uint8Array {
+  const bytes = new Uint8Array(18 + size * size * 3);
+  bytes[2] = 2;
+  new DataView(bytes.buffer).setUint16(12, size, true);
+  new DataView(bytes.buffer).setUint16(14, size, true);
+  bytes[16] = 24;
+  for (let i = 0; i < size * size; i++) bytes.set([b, g, r], 18 + i * 3);
+  return bytes;
+}
+
+test("filtering round-trips", () => {
+  const values = new Uint16Array([1, 65535, 3, 2, 500, 40000, 0, 9]);
+  for (const delta of [0, 1, 2]) {
+    const stored = filter(new Uint8Array(values.buffer), "u16", delta);
+    expect(unfilter(stored, "u16", delta)).toEqual(values);
+  }
+});
+
+test("TGA and PNG decode to the same RGB, dropping alpha", async () => {
+  const png = encode({ width: 4, height: 4, channels: 4, depth: 8, data: new Uint8Array(64).map((_, i) => [200, 100, 50, 0][i % 4]) });
+  const fromTga = await decodeImage(tga(4, [200, 100, 50]));
+  expect(fromTga).toEqual(await decodeImage(png));
+  expect([...fromTga.data.slice(0, 3)]).toEqual([200, 100, 50]);
+});
+
+describe.skipIf(!existsSync(data))("with the data file", () => {
+  const paint = join(scratch, "porsche963gtp", "car_1.tga");
+  beforeAll(() => {
+    mkdirSync(join(scratch, "porsche963gtp"));
+    writeFileSync(paint, tga(64, [220, 30, 30]));
+  });
+
+  const spawn = async (args: string[], env: Record<string, string> = {}) => {
+    const child = Bun.spawn(["bun", cli, ...args], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    return { stdout, stderr, code };
+  };
+  const run = (...args: string[]) => spawn([...args, "--data", data]);
+
+  test("--detailed reads the detailed data file, and fails without it", async () => {
+    // Any data file will do: this checks which one is opened.
+    const found = await spawn(["views", "-c", "963", "--detailed", "--json"], { IRPAINT_DATA: "/missing", IRPAINT_DETAILED_DATA: data });
+    expect(found.code).toBe(0);
+    const missing = await spawn(["views", "-c", "963", "--detailed", "--json"], { IRPAINT_DATA: data, IRPAINT_DETAILED_DATA: "/missing" });
+    expect(missing.code).toBe(1);
+    expect((await run("cars", "--detailed")).code).toBe(2);
+  }, 30_000);
+
+  test("renders several golden views, inferring the car from the folder", async () => {
+    const out = join(scratch, "shot.jpg");
+    const { stdout, code } = await run("render", paint, "-v", "front", "-v", "rear", "-o", out, "-w", "380", "--json");
+    expect(code).toBe(0);
+    const result = JSON.parse(stdout);
+    expect(result.car).toBe("porsche963gtp");
+    expect(result.images.map((i: { output: string }) => i.output))
+      .toEqual([join(scratch, "shot-front.jpg"), join(scratch, "shot-rear.jpg")]);
+    const image = await decodeImage(await Bun.file(result.images[0].output).bytes());
+    expect([image.width, image.height]).toEqual([380, 147]);
+    let red = 0;
+    for (let i = 0; i < image.data.length; i += 3)
+      if (image.data[i] > 100 && image.data[i + 1] < 60) red++;
+    expect(red).toBeGreaterThan(1000);
+  }, 30_000);
+
+  test("renders a contact sheet", async () => {
+    const out = join(scratch, "sheet.png");
+    const { stdout, code } = await run("render", paint, "--sheet", "-w", "600", "-o", out, "--json");
+    expect(code).toBe(0);
+    expect(JSON.parse(stdout).tiles).toHaveLength(8);
+    const image = await decodeImage(await Bun.file(out).bytes());
+    expect([image.width, image.height]).toEqual([600, 606]);
+  }, 60_000);
+
+  test("renders a free angle", async () => {
+    const out = join(scratch, "free.png");
+    const { code } = await run("render", paint, "-a", "30", "-e", "20", "-w", "475", "-o", out);
+    expect(code).toBe(0);
+    expect((await decodeImage(await Bun.file(out).bytes())).width).toBe(475);
+  }, 60_000);
+
+  test("reports usage errors with exit code 2 and others with 1", async () => {
+    expect((await run("render", paint, "-a", "10", "-v", "front")).code).toBe(2);
+    expect((await run("render", paint, "-e", "95")).code).toBe(2);
+    const unknown = await run("render", paint, "-c", "porsche", "--json");
+    expect(unknown.code).toBe(1);
+    expect(JSON.parse(unknown.stderr).error).toContain("ambiguous car");
+  }, 30_000);
+
+  describe("server", () => {
+    let child: Bun.Subprocess<"ignore", "pipe", "inherit">;
+    let origin: string;
+    const root = join(scratch, "root");
+
+    beforeAll(async () => {
+      mkdirSync(root);
+      writeFileSync(join(root, "ok.tga"), tga(8, [1, 2, 3]));
+      writeFileSync(join(root, "notes.txt"), "private");
+      writeFileSync(join(scratch, "outside.tga"), tga(8, [1, 2, 3]));
+      symlinkSync(join(scratch, "outside.tga"), join(root, "link.tga"));
+      child = Bun.spawn(["bun", server, "--root", root, "--data", data, "--detailed-data", data, "--port", "0"],
+        { stdout: "pipe", stderr: "inherit" });
+      const { value } = await child.stdout.getReader().read();
+      origin = new TextDecoder().decode(value).match(/http:\/\/[\d.]+:\d+/)![0];
+    });
+    afterAll(() => child.kill());
+
+    const paintStatus = async (path: string) =>
+      (await fetch(`${origin}/api/paint?path=${encodeURIComponent(path)}`)).status;
+
+    test("serves paints inside the root only", async () => {
+      expect(await paintStatus(join(root, "ok.tga"))).toBe(200);
+      expect(await paintStatus("ok.tga")).toBe(200);
+      expect(await paintStatus("../outside.tga")).toBe(404);
+      expect(await paintStatus(join(scratch, "outside.tga"))).toBe(404);
+      expect(await paintStatus(join(root, "link.tga"))).toBe(404);
+      expect(await paintStatus(join(root, "notes.txt"))).toBe(400);
+      expect((await fetch(`${origin}/api/browse?dir=${encodeURIComponent(scratch)}`)).status).toBe(404);
+    });
+
+    test("serves the detailed cars separately", async () => {
+      const { cars, detailed } = await (await fetch(`${origin}/api/cars`)).json();
+      expect(detailed).toEqual(cars);
+      expect((await fetch(`${origin}/api/detailed/${cars[0].id}/geometry`)).status).toBe(200);
+      expect((await fetch(`${origin}/api/detailed/nothing/geometry`)).status).toBe(404);
+    });
+
+    test("rejects other Host names while bound to loopback", async () => {
+      const response = await fetch(`${origin}/api/cars`, { headers: { host: "attacker.example" } });
+      expect(response.status).toBe(403);
+      expect((await fetch(`${origin}/api/cars`, { headers: { host: "web--main--app.localhost" } })).status).toBe(200);
+    });
+
+    test("decodes uploads and refuses bad ones", async () => {
+      const good = await fetch(`${origin}/api/decode`, { method: "POST", body: tga(8, [9, 8, 7]) as Uint8Array<ArrayBuffer> });
+      expect(good.headers.get("x-width")).toBe("8");
+      expect([...new Uint8Array(await good.arrayBuffer()).slice(0, 3)]).toEqual([9, 8, 7]);
+      expect((await fetch(`${origin}/api/decode`, { method: "POST", body: "not an image" })).status).toBe(422);
+    });
+
+    test("announces that a watched file changed", async () => {
+      const path = join(root, "ok.tga");
+      const abort = new AbortController();
+      const response = await fetch(`${origin}/api/watch?path=${encodeURIComponent(path)}`, { signal: abort.signal });
+      const reader = response.body!.getReader();
+      await reader.read();
+      writeFileSync(path, tga(16, [4, 5, 6]));
+      let received = "";
+      while (!received.includes("event: change")) received += new TextDecoder().decode((await reader.read()).value);
+      abort.abort();
+    }, 15_000);
+  });
+});

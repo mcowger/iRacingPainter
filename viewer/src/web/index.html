@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>irpaint</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <aside>
+    <h1>irpaint</h1>
+    <label for="car">Car</label>
+    <select id="car"></select>
+    <label id="detail" class="check" hidden><input id="detailed" type="checkbox">Detailed captures</label>
+
+    <h2>Paint</h2>
+    <form id="open">
+      <input id="path" type="text" placeholder="Path on the server" aria-label="Paint path on the server" spellcheck="false">
+      <button>Open</button>
+    </form>
+    <div class="row">
+      <label class="button">Upload file<input id="upload" type="file" accept=".tga,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.gif" hidden></label>
+      <span class="hint">or drop one on the car</span>
+    </div>
+    <p id="source" role="status">No paint loaded: showing white.</p>
+    <div id="browser">
+      <div id="folder"></div>
+      <ul id="files"></ul>
+    </div>
+
+    <h2>Golden angles</h2>
+    <p class="hint">The camera angles the cars were captured from.</p>
+    <div id="presets"></div>
+
+    <h2>Free angle</h2>
+    <label for="azimuth">Azimuth <output id="azimuth-value"></output></label>
+    <input id="azimuth" type="range" min="0" max="359" step="1">
+    <label for="elevation">Elevation <output id="elevation-value"></output></label>
+    <input id="elevation" type="range" min="0" max="80" step="1">
+    <p class="hint">Drag the car to rotate, scroll to zoom.</p>
+  </aside>
+  <main>
+    <div id="stage">
+      <canvas id="view" width="1900" height="735" tabindex="0" aria-label="Car preview. Arrow keys rotate."></canvas>
+      <div id="badge"></div>
+      <div id="message" role="alert" hidden></div>
+    </div>
+  </main>
+  <script type="module" src="./app.ts"></script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+services:
+  irpaint:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      # This machine only. Use "3000:3000" to share it on the network; there is no login.
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - type: bind
+        source: ./dist/cars.irpack
+        target: /data/cars.irpack
+        read_only: true
+        bind:
+          create_host_path: false
+      # Mount the folder, not single files, so saves that replace a file are noticed.
+      - type: bind
+        source: /path/to/iRacing/paint # change this
+        target: /paints
+        read_only: true
+        bind:
+          create_host_path: false
