@@ -1,8 +1,8 @@
 /** Tests that need dist/cars.irpack are skipped without it. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { encode } from "fast-png";
 import { filter, unfilter } from "../src/core/format.ts";
 import { decodeImage } from "../src/core/image.ts";
@@ -140,6 +140,26 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     }
   }, 30_000);
 
+  test("a separate uploads folder can be browsed and opened", async () => {
+    const [root, kept] = [join(scratch, "read"), join(scratch, "kept")];
+    mkdirSync(root);
+    const child = Bun.spawn(["bun", cli, "--web", "--root", root, "--uploads", kept, "--data", data, "--port", "0"],
+      { stdout: "pipe", stderr: "inherit" });
+    try {
+      const { value } = await child.stdout.getReader().read();
+      const origin = new TextDecoder().decode(value).match(/http:\/\/[\d.]+:\d+/)![0];
+      const saved = await fetch(`${origin}/api/save?car=porsche963gtp&name=mine.tga`,
+        { method: "POST", headers: { "x-irpaint": "1" }, body: tga(8, [1, 2, 3]) as Uint8Array<ArrayBuffer> });
+      const { path } = await saved.json();
+      expect(path).toBe(join(realpathSync(kept), "porsche963gtp", "mine.tga"));
+      expect((await fetch(`${origin}/api/paint?path=${encodeURIComponent(path)}`)).status).toBe(200);
+      const { entries } = await (await fetch(`${origin}/api/browse`)).json();
+      expect(entries.map((e: { path: string }) => e.path)).toEqual([realpathSync(root), realpathSync(kept)]);
+    } finally {
+      child.kill();
+    }
+  }, 30_000);
+
   describe("server", () => {
     let child: Bun.Subprocess<"ignore", "pipe", "inherit">;
     let origin: string;
@@ -189,6 +209,39 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
       expect(good.headers.get("x-width")).toBe("8");
       expect([...new Uint8Array(await good.arrayBuffer()).slice(0, 3)]).toEqual([9, 8, 7]);
       expect((await fetch(`${origin}/api/decode`, { method: "POST", body: "not an image" })).status).toBe(422);
+    });
+
+    const post = (query: Record<string, string>, body: Uint8Array | string, headers: Record<string, string> = { "x-irpaint": "1" }) =>
+      fetch(`${origin}/api/save?${new URLSearchParams(query)}`, { method: "POST", headers, body: body as Uint8Array<ArrayBuffer> });
+    const saving = { car: "porsche963gtp", name: "mine.tga" };
+
+    test("saves an upload, and replaces it only when asked", async () => {
+      const first = tga(8, [10, 20, 30]);
+      expect((await post(saving, first, {})).status).toBe(403);
+      const saved = await post(saving, first);
+      expect(saved.status).toBe(200);
+      const { path } = await saved.json();
+      expect(path).toBe(join(realpathSync(root), "uploads", "porsche963gtp", "mine.tga"));
+      expect(await paintStatus(path)).toBe(200);
+      const second = tga(8, [40, 50, 60]);
+      expect((await post(saving, second)).status).toBe(409);
+      expect(await Bun.file(path).bytes()).toEqual(first as Uint8Array<ArrayBuffer>);
+      expect((await post({ ...saving, replace: "1" }, second)).status).toBe(200);
+      expect(await Bun.file(path).bytes()).toEqual(second as Uint8Array<ArrayBuffer>);
+      expect(readdirSync(dirname(path))).toEqual(["mine.tga"]);
+    });
+
+    test("refuses to save outside the uploads folder, or what is not a paint", async () => {
+      const paint = tga(8, [1, 1, 1]);
+      for (const name of ["../escape.tga", "a/b.tga", ".hidden.tga", "notes.txt", ""])
+        expect((await post({ ...saving, name }, paint)).status).toBe(400);
+      expect((await post({ ...saving, car: ".." }, paint)).status).toBe(404);
+      expect((await post(saving, "not an image")).status).toBe(422);
+      mkdirSync(join(scratch, "elsewhere"));
+      mkdirSync(join(root, "uploads"), { recursive: true });
+      symlinkSync(join(scratch, "elsewhere"), join(root, "uploads", "dallarap217"));
+      expect((await post({ ...saving, car: "dallarap217" }, paint)).status).toBe(403);
+      expect(readdirSync(join(scratch, "elsewhere"))).toEqual([]);
     });
 
     test("announces that a watched file changed", async () => {

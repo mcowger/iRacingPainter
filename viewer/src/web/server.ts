@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /** irpaint --web: live 3D previews of paint files in the browser. */
 import { type Dirent, type Stats, unwatchFile, watchFile } from "node:fs";
-import { readdir, realpath, stat } from "node:fs/promises";
+import { mkdir, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { dataUrl, downloadData, downloadTarget, findDetailedPack, findPack, MissingDataError } from "../core/data.ts";
@@ -20,6 +20,8 @@ Usage: irpaint --web [options]
       --detailed-data <file>
                       optional data file with the captured pictures, which the page can switch to
                       (default: cars-full.irpack beside the program or in captures/, or IRPAINT_DETAILED_DATA)
+      --uploads <dir> where uploaded paints are saved on request
+                      (default: uploads/ in the first root, or IRPAINT_UPLOADS)
   -p, --port <port>   default: 3000
       --host <addr>   default: 127.0.0.1; use 0.0.0.0 to reach it from other machines
   -h, --help
@@ -39,6 +41,7 @@ const { values } = parseArgs({
     root: { type: "string", short: "r", multiple: true },
     data: { type: "string" },
     "detailed-data": { type: "string" },
+    uploads: { type: "string" },
     port: { type: "string", short: "p", default: "3000" },
     host: { type: "string", default: "127.0.0.1" },
     help: { type: "boolean", short: "h" },
@@ -89,6 +92,15 @@ class HttpError extends Error {
 
 const inside = (path: string) => roots.some((root) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep));
 
+const chosenUploads = values.uploads || process.env.IRPAINT_UPLOADS;
+const uploads = resolve(chosenUploads || join(roots[0], "uploads"));
+if (chosenUploads) {
+  // Saved paints have to be openable, so a folder of their own counts as a root.
+  const real = await mkdir(uploads, { recursive: true }).then(() => realpath(uploads))
+    .catch((error) => fail(`cannot use ${uploads} for uploads: ${error.message}`));
+  if (!inside(real)) roots.push(real);
+}
+
 /** Resolve a client-supplied path, following links, and keep it inside the roots. */
 async function allowed(path: string | null): Promise<{ path: string; info: Stats }> {
   if (!path) throw new HttpError(400, "missing path");
@@ -125,6 +137,41 @@ async function pixels(bytes: Uint8Array): Promise<Response> {
     throw new HttpError(422, `cannot read image: ${error.message}`);
   });
   return compressed(image.data, { "x-width": String(image.width), "x-height": String(image.height) });
+}
+
+/** Keep an uploaded paint, in a folder per car as iRacing lays out its own. */
+async function save(request: Request, url: URL): Promise<Response> {
+  const { id } = car(url.searchParams.get("car") ?? "", pack).info;
+  const name = (url.searchParams.get("name") ?? "").replace(/[<>:"|?*\x00-\x1f]/g, "_");
+  if (/[\\/]/.test(name) || name.startsWith(".") || !isPaint(name)) throw new HttpError(400, "not a paint file name");
+  const bytes = await request.bytes();
+  await decodeImage(bytes).catch((error) => {
+    throw new HttpError(422, `cannot read image: ${error.message}`);
+  });
+
+  const cannot = (error: Error): never => {
+    throw new HttpError(500, `cannot save in ${uploads}: ${error.message}`);
+  };
+  const folder = await mkdir(join(uploads, id), { recursive: true }).then(() => realpath(join(uploads, id))).catch(cannot);
+  if (!inside(folder)) throw new HttpError(403, "the uploads folder leads outside the folders given with --root");
+  const path = join(folder, name);
+  if (url.searchParams.has("replace")) {
+    // Renamed into place, so that nothing sees half a file and a link is not written through.
+    const partial = join(folder, `.${crypto.randomUUID()}.part`);
+    try {
+      await writeFile(partial, bytes);
+      await rename(partial, path);
+    } catch (error) {
+      cannot(error as Error);
+    } finally {
+      await rm(partial, { force: true });
+    }
+  } else
+    await writeFile(path, bytes, { flag: "wx" }).catch((error) => {
+      if (error.code === "EEXIST") throw new HttpError(409, `${name} is already saved for this car`);
+      cannot(error);
+    });
+  return Response.json({ path });
 }
 
 async function browse(url: URL): Promise<Response> {
@@ -191,9 +238,16 @@ function carList(from: Pack | undefined) {
 async function api(request: Request, url: URL): Promise<Response> {
   const parts = url.pathname.split("/").slice(2).map(decodeURIComponent);
   if (request.method === "POST" && parts[0] === "decode") return pixels(await request.bytes());
-  if (request.method === "POST" && parts[0] === "download") {
-    // Other sites cannot send this header without permission, which is never given.
+  // What changes files on the server needs a header that other sites cannot send without permission, never given.
+  const writes = () => {
     if (!request.headers.has("x-irpaint")) throw new HttpError(403, "missing x-irpaint header");
+  };
+  if (request.method === "POST" && parts[0] === "save") {
+    writes();
+    return save(request, url);
+  }
+  if (request.method === "POST" && parts[0] === "download") {
+    writes();
     server.timeout(request, 0);
     if (!pack) await fetchData().catch((error) => {
       throw new HttpError(502, error.message);
@@ -265,6 +319,7 @@ const server = Bun.serve({
 
 console.log(`irpaint web on http://${host.includes(":") ? `[${host}]` : host}:${server.port}/`);
 console.log(`paint files are read from: ${roots.join(", ")}`);
+console.log(`uploaded paints can be saved to: ${uploads}`);
 if (!pack) console.log("no car data yet: open the page to download it, or run \"irpaint download\"");
 if (!LOOPBACK.includes(host))
-  console.log("warning: anyone who can reach this port can view the images under those folders");
+  console.log("warning: anyone who can reach this port can view the images under those folders, and save paints");

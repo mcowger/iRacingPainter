@@ -21,3 +21,8 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # Uploads saved from the web page.
+      - irpaint-uploads:/uploads
+
+volumes:
+  irpaint-uploads:

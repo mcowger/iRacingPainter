@@ -23,6 +23,7 @@ const canvas = element<HTMLCanvasElement>("view");
 const badge = element("badge");
 const message = element("message");
 const sourceLine = element("source");
+const saveButton = element<HTMLButtonElement>("save");
 const svg = (id: string) => document.getElementById(id) as Element as SVGSVGElement;
 const cameras = cameraMap(svg("heights"), svg("cameras"), element("angle"), showView);
 
@@ -283,7 +284,42 @@ async function reload(serial: number, path: string, attempt = 0): Promise<void> 
   }
 }
 
+let unsaved: File | undefined; // the upload being shown, until it is saved
+
+function offerSave(file?: File) {
+  unsaved = file;
+  saveButton.hidden = !file;
+}
+
+/** Keep the uploaded paint on the server, then show it from there, where it is watched. */
+async function save() {
+  const file = unsaved;
+  const car = state.car;
+  if (!file || !car) return;
+  const query = new URLSearchParams({ car: car.id, name: file.name });
+  const send = () => fetch(`/api/save?${query}`, { method: "POST", headers: { "x-irpaint": "1" }, body: file });
+  saveButton.disabled = true;
+  try {
+    let response = await send();
+    if (response.status === 409) {
+      if (!confirm(`${file.name} is already saved for ${car.name}. Replace it?`)) return;
+      query.set("replace", "1");
+      response = await send();
+    }
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error);
+    if (unsaved !== file) return; // another paint was chosen meanwhile
+    openPath(body.path);
+    await browse(body.path.replace(/[\\/][^\\/]*$/, ""));
+  } catch (error) {
+    report(error);
+  } finally {
+    saveButton.disabled = false;
+  }
+}
+
 function openPath(path: string) {
+  offerSave();
   const serial = ++paint.serial;
   paint.events?.close();
   paint.path = path;
@@ -299,6 +335,7 @@ function openPath(path: string) {
 }
 
 async function upload(file: File) {
+  offerSave();
   const serial = ++paint.serial;
   paint.events?.close();
   paint.path = undefined;
@@ -310,7 +347,8 @@ async function upload(file: File) {
     if (serial !== paint.serial) return;
     apply(image);
     sourceLine.textContent = `${file.name} (${image.width}×${image.height}), uploaded. `
-      + "Uploads are not watched; open a server path for live reload.";
+      + "Not kept on the server: save it to reopen it later and reload it on changes.";
+    offerSave(file);
   } catch (error) {
     if (serial === paint.serial) report(error);
   }
@@ -391,6 +429,7 @@ element<HTMLFormElement>("open").addEventListener("submit", (event) => {
   event.preventDefault();
   if (pathInput.value.trim()) openPath(pathInput.value.trim());
 });
+saveButton.addEventListener("click", save);
 element<HTMLInputElement>("upload").addEventListener("change", (event) => {
   const input = event.target as HTMLInputElement;
   if (input.files?.[0]) upload(input.files[0]);

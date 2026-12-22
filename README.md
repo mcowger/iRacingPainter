@@ -99,7 +99,9 @@ dist/irpaint --web --root ~/Documents/iRacing/paint
 
 Open the printed address, pick a car, then open a paint from the server's disk or upload one. Drag to rotate and scroll to zoom. The sidebar shows the captured angles as cameras around the car: pick a height in the side view, then a direction in the view from above, to see that exact view. A file opened from disk is reloaded whenever it is saved. `?car=<id>&paint=<path>` links straight to a paint.
 
-Only paint images under the `--root` folders (default: the current folder) can be opened. The server listens on this machine only; `--host 0.0.0.0` exposes it to the network, without any login.
+An upload is only shown, unless you press **Save to server**. That keeps the file in `uploads/<car>/` inside the first `--root` folder (`--uploads` or `IRPAINT_UPLOADS` chooses another folder), where it is listed and reloaded like any other paint. An existing file is replaced only after you confirm.
+
+Only paint images under the `--root` and uploads folders (default root: the current folder) can be opened. The server listens on this machine only; `--host 0.0.0.0` exposes it to the network, without any login, so anyone who can reach it can see those paints and save uploads.
 
 ### Docker
 
@@ -111,6 +113,8 @@ docker compose up
 ```
 
 `git lfs pull` fetches `cars.irpack`. The container runs as user 65532, so that user must be able to read the paint folder; otherwise set `user:` in the compose file.
+
+Saved uploads are kept in the `/uploads` volume.
 
 To have the container download the data itself, mount a volume at `/data` instead of the file (in Compose, `- irpaint-data:/data`, with `irpaint-data:` under a top-level `volumes:`), then use the button on the page.
 

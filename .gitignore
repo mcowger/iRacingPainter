@@ -8,3 +8,4 @@ dist/*
 !dist/cars.irpack
 viewer/node_modules/
 viewer/.stage*/
+/uploads/
