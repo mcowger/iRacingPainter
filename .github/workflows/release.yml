@@ -1,0 +1,88 @@
+# Pushing a v* tag publishes a release: programs, the data file and a multi-platform Docker image.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.x
+
+      - name: Test
+        working-directory: viewer
+        run: |
+          bun install --frozen-lockfile
+          bun run test
+          bun run typecheck
+
+      - name: Build the release files
+        run: viewer/release.sh "$GITHUB_REF_NAME"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Name the image
+        id: image
+        run: |
+          name=ghcr.io/${GITHUB_REPOSITORY,,}
+          {
+            echo "name=$name"
+            echo "tags<<END"
+            echo "$name:$GITHUB_REF_NAME"
+            # A tag like v1.0.0-rc1 is a pre-release, which does not become "latest".
+            [[ $GITHUB_REF_NAME == *-* ]] || echo "$name:latest"
+            echo END
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.image.outputs.tags }}
+          build-args: VERSION=${{ github.ref_name }}
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          cat > notes.md <<END
+          ## Install
+
+          1. Download the archive for your system and unpack it.
+          2. Run \`irpaint download\` to get the car data, or use the button on the \`irpaint-web\` page.
+             You can also download \`cars.irpack\` below and put it beside the programs.
+
+          The programs are not signed. On macOS, run \`xattr -d com.apple.quarantine irpaint irpaint-web\`
+          before the first start. On Windows, SmartScreen may ask you to confirm.
+
+          ## Docker
+
+          \`docker pull $IMAGE:$GITHUB_REF_NAME\` (linux/amd64 and linux/arm64).
+          See [docker-compose.example.yml]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docker-compose.example.yml).
+
+          \`cars.irpack\` is derived from iRacing's artwork and is not covered by the MIT license.
+          END
+          flags=()
+          [[ $GITHUB_REF_NAME != *-* ]] || flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/release/* --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file notes.md --generate-notes "${flags[@]}"

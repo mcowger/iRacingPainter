@@ -1,6 +1,7 @@
 services:
   irpaint:
-    build: .
+    image: ghcr.io/mcowger/iracingpainter:latest
+    build: . # used if the image cannot be pulled, or with --build
     init: true
     restart: unless-stopped
     ports:
