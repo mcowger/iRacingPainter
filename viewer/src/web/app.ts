@@ -413,10 +413,32 @@ document.addEventListener("drop", (event) => {
   if (file) upload(file);
 });
 
+/** Without a data file there is nothing to show but a way to get it. */
+function offerDownload({ url, target }: { url: string; target: string }) {
+  const button = element<HTMLButtonElement>("download");
+  element("setup-detail").textContent = `From ${url} to ${target} on the server.`;
+  element("setup").hidden = false;
+  button.onclick = async () => {
+    button.disabled = true;
+    button.textContent = "Downloading…";
+    message.hidden = true;
+    try {
+      await request("/api/download", { method: "POST", headers: { "x-irpaint": "1" } });
+      location.reload();
+    } catch (error) {
+      report(error);
+      button.disabled = false;
+      button.textContent = "Download car data";
+    }
+  };
+}
+
 async function start() {
   renderer = new Renderer(canvas);
   renderer.setPaint({ width: 1, height: 1, data: new Float32Array([1, 1, 1]) });
-  ({ cars, detailed: detailedCars } = await (await request("/api/cars")).json());
+  const listing = await (await request("/api/cars")).json();
+  if (listing.missing) return offerDownload(listing.missing);
+  ({ cars, detailed: detailedCars } = listing);
   carSelect.replaceChildren(...cars.map((car) => new Option(car.name, car.id)));
   const query = new URLSearchParams(location.search);
   const wanted = query.get("paint");

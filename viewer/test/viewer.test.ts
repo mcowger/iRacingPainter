@@ -1,6 +1,6 @@
 /** Tests that need dist/cars.irpack are skipped without it. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encode } from "fast-png";
@@ -101,6 +101,44 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     const unknown = await run("render", paint, "-c", "porsche", "--json");
     expect(unknown.code).toBe(1);
     expect(JSON.parse(unknown.stderr).error).toContain("ambiguous car");
+  }, 30_000);
+
+  const served = () => Bun.serve({
+    port: 0,
+    fetch: (request) => new Response(request.url.endsWith("/cars.irpack") ? Bun.file(data) : "not a data file"),
+  });
+
+  test("download writes the data file, and keeps nothing else", async () => {
+    using host = served();
+    const good = join(scratch, "downloaded", "cars.irpack");
+    const env = { IRPAINT_DATA_URL: `${host.url}cars.irpack` };
+    expect((await spawn(["download", "--data", good], env)).code).toBe(0);
+    expect(Bun.file(good).size).toBe(Bun.file(data).size);
+    const bad = join(scratch, "bad", "cars.irpack");
+    const failed = await spawn(["download", "--data", bad], { IRPAINT_DATA_URL: `${host.url}other` });
+    expect(failed.code).toBe(1);
+    expect(failed.stderr).toContain("not an .irpack file");
+    expect(readdirSync(join(scratch, "bad"))).toEqual([]);
+  }, 30_000);
+
+  test("a server without data offers to download it", async () => {
+    using host = served();
+    const child = Bun.spawn(["bun", server, "--data", join(scratch, "later", "cars.irpack"), "--port", "0"],
+      { stdout: "pipe", stderr: "inherit", env: { ...process.env, IRPAINT_DATA_URL: `${host.url}cars.irpack` } });
+    try {
+      const { value } = await child.stdout.getReader().read();
+      const origin = new TextDecoder().decode(value).match(/http:\/\/[\d.]+:\d+/)![0];
+      const listing = async () => (await fetch(`${origin}/api/cars`)).json();
+      expect((await listing()).missing.url).toBe(`${host.url}cars.irpack`);
+      expect((await fetch(`${origin}/api/download`, { method: "POST" })).status).toBe(403);
+      const done = await fetch(`${origin}/api/download`, { method: "POST", headers: { "x-irpaint": "1" } });
+      expect(done.status).toBe(200);
+      const after = await listing();
+      expect(after.missing).toBeUndefined();
+      expect(after.cars.length).toBeGreaterThan(0);
+    } finally {
+      child.kill();
+    }
   }, 30_000);
 
   describe("server", () => {

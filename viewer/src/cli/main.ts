@@ -3,7 +3,7 @@
 import { mkdirSync } from "node:fs";
 import { basename, dirname, extname, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { findDetailedPack, findPack } from "../core/data.ts";
+import { downloadData, downloadTarget, findDetailedPack, findPack } from "../core/data.ts";
 import { decodeImage, encodeImage, OUTPUT_EXTENSIONS } from "../core/image.ts";
 import { type Car, Pack } from "../core/pack.ts";
 import { findView, presets } from "../core/presets.ts";
@@ -15,6 +15,7 @@ import { bounds, contactSheet } from "./sheet.ts";
 const HELP = `irpaint - preview iRacing paints on captured cars, without iRacing
 
 Usage:
+  irpaint download                        get the car data file (cars.irpack) from GitHub
   irpaint cars                            list the cars in the data file
   irpaint views --car <car>               list golden-angle presets and captured views
   irpaint render <paint> [options]        render a paint (tga, png, jpg, webp, bmp, tiff, gif)
@@ -199,13 +200,24 @@ async function render(pack: Pack, paintPath: string, options: Options) {
       console.log(`wrote ${image.output} (${image.view ?? "free"}, azimuth ${image.azimuth}, elevation ${image.elevation})`);
 }
 
+async function download(options: Options) {
+  const target = downloadTarget(options.data);
+  if (!options.json) console.log("downloading the car data…");
+  await downloadData(target);
+  console.log(options.json ? JSON.stringify({ data: target }) : `wrote ${target}`);
+}
+
 async function main() {
   const { values, positionals } = parse();
   const [command, ...rest] = positionals;
   if (values.help || !command) return console.log(HELP);
-  if (!["cars", "views", "render"].includes(command)) throw new UsageError(`unknown command "${command}"`);
+  if (!["download", "cars", "views", "render"].includes(command)) throw new UsageError(`unknown command "${command}"`);
   if (rest.length !== (command === "render" ? 1 : 0))
     throw new UsageError(command === "render" ? "render takes one paint file" : `${command} takes no arguments`);
+  if (command === "download") {
+    if (values.detailed) throw new UsageError("the detailed data file cannot be downloaded");
+    return download(values);
+  }
   if (values.detailed && values.data) throw new UsageError("--detailed cannot be combined with --data");
   const detailed = values.detailed ? findDetailedPack() : undefined;
   if (values.detailed && !detailed)

@@ -4,7 +4,7 @@ import { type Dirent, type Stats, unwatchFile, watchFile } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { findDetailedPack, findPack } from "../core/data.ts";
+import { dataUrl, downloadData, downloadTarget, findDetailedPack, findPack, MissingDataError } from "../core/data.ts";
 import { decodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
 import { type Car, Pack } from "../core/pack.ts";
 import { presets } from "../core/presets.ts";
@@ -15,7 +15,8 @@ const HELP = `irpaint-web - live 3D previews of iRacing paints in the browser
 Usage: irpaint-web [options]
 
   -r, --root <dir>    folder whose paint files may be opened; repeat for several (default: .)
-      --data <file>   data file (default: cars.irpack beside the program, or IRPAINT_DATA)
+      --data <file>   data file (default: cars.irpack beside the program, or IRPAINT_DATA);
+                      if it is not there, the page offers to download it
       --detailed-data <file>
                       optional data file with the captured pictures, which the page can switch to
                       (default: cars-full.irpack beside the program or in captures/, or IRPAINT_DETAILED_DATA)
@@ -55,11 +56,20 @@ const port = Number(values.port);
 if (!Number.isInteger(port) || port < 0 || port > 65535) fail("--port must be a number from 0 to 65535");
 const host = values.host!;
 const roots = await Promise.all((values.root ?? ["."]).map((r) => realpath(r).catch(() => fail(`no such folder: ${r}`))));
-let pack: Pack;
+let pack: Pack | undefined; // absent until downloaded
 try {
   pack = Pack.open(findPack(values.data));
 } catch (error) {
-  fail((error as Error).message);
+  if (!(error instanceof MissingDataError)) fail((error as Error).message);
+}
+let downloading: Promise<void> | undefined;
+
+function fetchData(): Promise<void> {
+  const target = downloadTarget(values.data);
+  downloading ??= downloadData(target)
+    .then(() => void (pack = Pack.open(target)))
+    .finally(() => (downloading = undefined));
+  return downloading;
 }
 let detailedPack: Pack | undefined;
 try {
@@ -180,8 +190,20 @@ function carList(from: Pack | undefined) {
 async function api(request: Request, url: URL): Promise<Response> {
   const parts = url.pathname.split("/").slice(2).map(decodeURIComponent);
   if (request.method === "POST" && parts[0] === "decode") return pixels(await request.bytes());
+  if (request.method === "POST" && parts[0] === "download") {
+    // Other sites cannot send this header without permission, which is never given.
+    if (!request.headers.has("x-irpaint")) throw new HttpError(403, "missing x-irpaint header");
+    server.timeout(request, 0);
+    if (!pack) await fetchData().catch((error) => {
+      throw new HttpError(502, error.message);
+    });
+    return Response.json({});
+  }
   if (request.method !== "GET") throw new HttpError(405, "method not allowed");
-  if (parts[0] === "cars") return Response.json({ cars: carList(pack), detailed: carList(detailedPack), roots });
+  if (parts[0] === "cars") {
+    const missing = pack ? undefined : { url: dataUrl(), target: downloadTarget(values.data) };
+    return Response.json({ cars: carList(pack), detailed: carList(detailedPack), roots, missing });
+  }
   if (parts[0] === "browse") return browse(url);
   if (parts[0] === "watch") return watch(request, url);
   if (parts[0] === "paint") return pixels(await Bun.file((await paintFile(url.searchParams.get("path"))).path).bytes());
@@ -242,5 +264,6 @@ const server = Bun.serve({
 
 console.log(`irpaint-web on http://${host.includes(":") ? `[${host}]` : host}:${server.port}/`);
 console.log(`paint files are read from: ${roots.join(", ")}`);
+if (!pack) console.log("no car data yet: open the page to download it, or run \"irpaint download\"");
 if (!LOOPBACK.includes(host))
   console.log("warning: anyone who can reach this port can view the images under those folders");

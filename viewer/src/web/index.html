@@ -45,6 +45,11 @@
       <canvas id="view" width="1900" height="735" tabindex="0" aria-label="Car preview. Arrow keys rotate."></canvas>
       <div id="badge"></div>
       <div id="message" role="alert" hidden></div>
+      <div id="setup" hidden>
+        <p>The car data (<code>cars.irpack</code>) is not installed yet.</p>
+        <button id="download">Download car data</button>
+        <p id="setup-detail" class="hint"></p>
+      </div>
     </div>
   </main>
   <script type="module" src="./app.ts"></script>

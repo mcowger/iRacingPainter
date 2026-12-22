@@ -101,6 +101,10 @@ export class Pack {
     return new Pack(fd, HEADER_BYTES + length, size, index);
   }
 
+  close() {
+    closeSync(this.fd);
+  }
+
   read(offset: number, length: number): Uint8Array<ArrayBuffer> {
     if (this.start + offset + length > this.size) throw new Error("the pack file is truncated");
     const bytes = new Uint8Array(length);
