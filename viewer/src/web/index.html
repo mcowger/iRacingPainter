@@ -30,8 +30,10 @@
     </div>
 
     <h2>Golden angles</h2>
-    <p class="hint">The camera angles the cars were captured from.</p>
-    <div id="presets"></div>
+    <p class="hint">The cameras the car was captured from. Pick a height, then a direction.</p>
+    <svg id="heights" class="map" viewBox="0 -18 300 192" role="group" aria-label="Camera height"></svg>
+    <svg id="cameras" class="map" viewBox="-150 -150 300 300" role="group" aria-label="Camera direction"></svg>
+    <p id="angle" class="hint"></p>
 
     <h2>Free angle</h2>
     <label for="azimuth">Azimuth <output id="azimuth-value"></output></label>

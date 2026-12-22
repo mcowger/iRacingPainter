@@ -2,6 +2,7 @@
 import { type CarEntry, type ViewEntry, unfilter } from "../core/format.ts";
 import type { Rgb } from "../core/rgb.ts";
 import { type Geometry, MAX_ELEVATION, orbitCamera, SOURCES } from "../core/scene.ts";
+import { cameraMap } from "./cameras.ts";
 import { Renderer } from "./gl.ts";
 
 type CarInfo = Omit<CarEntry, "blobs"> & { presets: { name: string; view: string }[] };
@@ -22,6 +23,8 @@ const canvas = element<HTMLCanvasElement>("view");
 const badge = element("badge");
 const message = element("message");
 const sourceLine = element("source");
+const svg = (id: string) => document.getElementById(id) as Element as SVGSVGElement;
+const cameras = cameraMap(svg("heights"), svg("cameras"), element("angle"), showView);
 
 const MAX_WIDTH = 3800;
 const SETTLE_MS = 180;
@@ -134,7 +137,7 @@ async function loadCar(car: CarInfo) {
   state.golden = state.golden && (car.views.find((v) => v.name === state.golden!.name) ?? car.views[0]);
   carSelect.value = car.id;
   element("detail").hidden = !detailedCars.some((c) => c.id === car.id);
-  showPresets();
+  cameras.show(car);
   badge.textContent = `Loading ${car.name}…`;
   const orbits = [...new Set(car.views.map((v) => v.name.split("_")[0]))];
   const [response, plates] = await Promise.all([
@@ -216,8 +219,7 @@ function changed() {
   element("azimuth-value").textContent = `${Math.round(azimuth) % 360}°`;
   element("elevation-value").textContent = `${Math.round(elevation)}°`;
   badge.textContent = golden ? `${state.car?.screenshots ? "Exact · captured" : "Captured"} view ${golden.name}` : "Interpolated · free angle";
-  for (const button of element("presets").querySelectorAll("button"))
-    button.setAttribute("aria-pressed", String(button.dataset.view === golden?.name));
+  cameras.update(golden, state.azimuth, state.elevation);
   draw();
   saveLocation();
 }
@@ -244,17 +246,6 @@ function showView(view: ViewEntry) {
   state.elevation = view.elevation;
   state.zoom = 1;
   changed();
-}
-
-function showPresets() {
-  const car = state.car!;
-  element("presets").replaceChildren(...car.presets.map(({ name, view }) => {
-    const button = document.createElement("button");
-    button.textContent = name;
-    button.dataset.view = view;
-    button.onclick = () => showView(car.views.find((v) => v.name === view)!);
-    return button;
-  }));
 }
 
 // Paint

@@ -97,7 +97,7 @@ dist/irpaint render livery.png --car 911 --azimuth 30 --elevation 20 --output an
 dist/irpaint-web --root ~/Documents/iRacing/paint
 ```
 
-Open the printed address, pick a car, then open a paint from the server's disk or upload one. Drag to rotate and scroll to zoom. A file opened from disk is reloaded whenever it is saved. `?car=<id>&paint=<path>` links straight to a paint.
+Open the printed address, pick a car, then open a paint from the server's disk or upload one. Drag to rotate and scroll to zoom. The sidebar shows the captured angles as cameras around the car: pick a height in the side view, then a direction in the view from above, to see that exact view. A file opened from disk is reloaded whenever it is saved. `?car=<id>&paint=<path>` links straight to a paint.
 
 Only paint images under the `--root` folders (default: the current folder) can be opened. The server listens on this machine only; `--host 0.0.0.0` exposes it to the network, without any login.
 

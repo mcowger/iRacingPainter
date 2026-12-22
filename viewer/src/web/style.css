@@ -35,8 +35,20 @@ form, .row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
 #files button { width: 100%; border: 0; border-radius: 0; background: none; text-align: left; overflow-wrap: anywhere; }
 #files button:hover { background: #2b2f37; }
 #files button[aria-pressed="true"] { background: #2f6feb; }
-#presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
-#presets button { font-size: 12px; padding: 4px 6px; }
+.map { display: block; width: 100%; max-width: 250px; margin: 0 auto; }
+.map .ring, .map .ground { fill: none; stroke: #31353d; }
+.map text { fill: #6b727d; font-size: 11px; letter-spacing: 0.08em; text-anchor: middle; }
+.map .body { fill: #9aa1ab; }
+.map .wheels, .map .cockpit { fill: #4a505b; }
+.map .camera { fill: #8a919c; cursor: pointer; outline: none; }
+.map .camera:hover { fill: #fff; }
+.map .camera[aria-pressed="true"] { fill: #4c8dff; }
+.map .hit { fill: transparent; }
+.map .camera:focus-visible .hit { stroke: #4c8dff; }
+.map .sight { stroke: #4c8dff; stroke-dasharray: 3 3; pointer-events: none; }
+.map .free { fill: #4c8dff; stroke: #fff; pointer-events: none; }
+#cameras { margin-top: 14px; }
+#angle { min-height: 2.8em; }
 main { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; container-type: size; }
 #stage { position: relative; width: min(100cqw, 100cqh * 1900 / 735); aspect-ratio: 1900 / 735; }
 canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
