@@ -4,6 +4,7 @@ import { type CarEntry, type ViewEntry, unfilter } from "../core/format.ts";
 import { adjacentView, closestView } from "../core/presets.ts";
 import type { Rgb } from "../core/rgb.ts";
 import { type Geometry, MAX_ELEVATION, orbitCamera, SOURCES } from "../core/scene.ts";
+import type { SpecMap } from "../core/spec.ts";
 import { cameraMap } from "./cameras.ts";
 import { Renderer } from "./gl.ts";
 
@@ -365,7 +366,72 @@ async function save() {
   }
 }
 
+// Spec map
+
+const spec = { path: undefined as string | undefined, events: undefined as EventSource | undefined, serial: 0 };
+const specLine = element("spec-source");
+const clearSpecButton = element<HTMLButtonElement>("clear-spec");
+function markFiles() {
+  for (const button of element("files").querySelectorAll<HTMLButtonElement>("button[data-path]"))
+    button.setAttribute("aria-pressed", String(button.dataset.path === paint.path || button.dataset.path === spec.path));
+}
+
+/** Forget the current spec map, and return the number of the one that replaces it. */
+function newSpec(path?: string) {
+  spec.events?.close();
+  spec.events = undefined;
+  spec.path = path;
+  markFiles();
+  saveLocation();
+  return ++spec.serial;
+}
+
+async function loadSpec(serial: number, name: string, send: () => Promise<Response>, attempt = 0): Promise<void> {
+  try {
+    const response = await send();
+    const image: SpecMap = await readPixels(response);
+    if (serial !== spec.serial) return;
+    renderer.setSpec(image);
+    draw();
+    specLine.textContent = `Spec map: ${name} · ${image.width}×${image.height}`;
+    clearSpecButton.hidden = false;
+  } catch (error) {
+    if (serial !== spec.serial) return;
+    // A file may be caught halfway through being saved.
+    if (spec.path && attempt < RETRIES) {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, 500);
+      await promise;
+      return loadSpec(serial, name, send, attempt + 1);
+    }
+    specLine.textContent = (error as Error).message;
+  }
+}
+
+function openSpec(path: string) {
+  const serial = newSpec(path);
+  const send = () => request(`/api/spec?path=${encodeURIComponent(path)}`);
+  const load = () => loadSpec(serial, fileName(path)!, send);
+  load();
+  spec.events = new EventSource(`/api/watch?path=${encodeURIComponent(path)}`);
+  spec.events.addEventListener("change", load);
+}
+
+function uploadSpec(file: File) {
+  loadSpec(newSpec(), file.name, () => request("/api/spec", { method: "POST", body: file }));
+}
+
+function clearSpec() {
+  newSpec();
+  renderer.setSpec();
+  draw();
+  specLine.textContent = "";
+  clearSpecButton.hidden = true;
+}
+
 function openPath(path: string) {
+  // iRacing names a paint's spec map car_spec_<customer>.tga.
+  if (/^car_spec_.*\.tga$/i.test(fileName(path)!)) return openSpec(path);
   offerSave();
   const serial = ++paint.serial;
   paint.events?.close();
@@ -376,8 +442,7 @@ function openPath(path: string) {
   reload(serial, path);
   paint.events = new EventSource(`/api/watch?path=${encodeURIComponent(path)}`);
   paint.events.addEventListener("change", () => reload(serial, path));
-  for (const button of element("files").querySelectorAll<HTMLButtonElement>("button[data-path]"))
-    button.setAttribute("aria-pressed", String(button.dataset.path === path));
+  markFiles();
   saveLocation();
 }
 
@@ -435,7 +500,7 @@ async function browse(folder?: string) {
     button.type = "button";
     button.textContent = directory ? `📁 ${label}` : label;
     button.dataset.path = path;
-    button.setAttribute("aria-pressed", String(path === paint.path));
+    button.setAttribute("aria-pressed", String(path === paint.path || path === spec.path));
     button.onclick = () => (directory ? browse(path).catch(report) : openPath(path));
     const row = document.createElement("li");
     row.append(button);
@@ -462,6 +527,7 @@ async function browse(folder?: string) {
 async function remove({ name, path }: Entry, folder: string) {
   if (!confirm(`Delete ${name} from the server? This cannot be undone.`)) return;
   await request(`/api/paint?path=${encodeURIComponent(path)}`, { method: "DELETE", headers: { "x-irpaint": "1" } });
+  if (spec.path === path) clearSpec();
   if (paint.path === path) {
     paint.serial++;
     paint.events?.close();
@@ -480,6 +546,7 @@ function saveLocation() {
   const query = new URLSearchParams({ car: state.car.id });
   if (!detailedInput.checked) query.set("detailed", "0");
   if (paint.path) query.set("paint", paint.path);
+  if (spec.path) query.set("spec", spec.path);
   if (backgroundSelect.value) query.set("background", backgroundSelect.value);
   if (lockInput.checked) query.set("lock", "1");
   if (state.golden) query.set("view", state.golden.name);
@@ -572,6 +639,12 @@ element<HTMLInputElement>("upload").addEventListener("change", (event) => {
 });
 element<HTMLInputElement>("spec").addEventListener("change", (event) => {
   const input = event.target as HTMLInputElement;
+  if (input.files?.[0]) uploadSpec(input.files[0]);
+  input.value = "";
+});
+clearSpecButton.addEventListener("click", clearSpec);
+element<HTMLInputElement>("spec-mip").addEventListener("change", (event) => {
+  const input = event.target as HTMLInputElement;
   if (input.files?.[0]) convertSpec(input.files[0]);
   input.value = "";
 });
@@ -648,7 +721,9 @@ async function start() {
   browse().catch(report);
   backgroundSelect.append(...BACKGROUNDS.map((b) => new Option(b.name, b.id)));
   chooseBackground(query.get("background") ?? "").catch(report);
+  const wantedSpec = query.get("spec"); // read before opening anything rewrites the address
   if (wanted) openPath(wanted);
+  if (wantedSpec) openSpec(wantedSpec);
   await loadCar(car);
   lock();
 }

@@ -7,12 +7,13 @@ import { BACKGROUND_FILES } from "../core/background-files.ts";
 import { BACKGROUNDS, findBackground } from "../core/background.ts";
 import { detailedTarget, downloadData, downloadDetailed, downloadTarget, findDetailedPack, findPack } from "../core/data.ts";
 import { decodeImage, encodeImage, OUTPUT_EXTENSIONS } from "../core/image.ts";
-import { specToMip } from "../core/mip.ts";
+import { decodeSpec, specToMip } from "../core/mip.ts";
 import { type Car, Pack } from "../core/pack.ts";
 import { findView, presets } from "../core/presets.ts";
 import { makeTexture, renderCamera, renderGolden, type Scene, type Texture } from "../core/render.ts";
 import type { Rgb } from "../core/rgb.ts";
 import { MAX_ELEVATION, orbitCamera } from "../core/scene.ts";
+import type { SpecMap } from "../core/spec.ts";
 import { bounds, contactSheet } from "./sheet.ts";
 
 const HELP = `irpaint - preview iRacing paints on captured cars, without iRacing
@@ -35,6 +36,7 @@ Render options:
   -s, --sheet            one contact sheet of several angles (default set, or your --view list)
   -b, --background <id>  put the car in a location: ${BACKGROUNDS.map((b) => b.id).join(", ")}
                          (default: Paint Shop's backdrop)
+      --spec <spec.tga>  show the paint with this spec map (1024 or 2048 pixel TGA)
   -o, --output <file>    png, jpg or webp (default: preview.png)
   -w, --width <px>       output width (default: 1900; sheet: 1600)
 
@@ -49,7 +51,7 @@ Common options:
 
 With neither --view nor --azimuth/--elevation, renders the "default" preset.
 Golden angles place the paint most accurately; free angles are interpolated.
-The car number, glass and tires come from the captures, and spec maps are not applied.
+The car number, glass and tires come from the captures. A spec map's effect is an approximation.
 
 Examples:
   irpaint render car_123.tga -c porsche963gtp --sheet -o sheet.png
@@ -72,6 +74,7 @@ const parse = () => {
         elevation: { type: "string", short: "e" },
         sheet: { type: "boolean", short: "s" },
         background: { type: "string", short: "b" },
+        spec: { type: "string" },
         output: { type: "string", short: "o" },
         width: { type: "string", short: "w" },
         data: { type: "string" },
@@ -147,11 +150,11 @@ async function loadScene(id: string): Promise<Scene> {
   return { background, image: await decodeImage(await Bun.file(BACKGROUND_FILES[background.id]).bytes()) };
 }
 
-function goldenShot(car: Car, paint: Texture, name: string, scene?: Scene): Shot {
+function goldenShot(car: Car, paint: Texture, name: string, scene?: Scene, spec?: SpecMap): Shot {
   const view = findView(car.info, name);
   return {
     label: name.toLowerCase(), view: view.name, azimuth: rounded(view.azimuth), elevation: rounded(view.elevation),
-    render: () => renderGolden(car, view, paint, scene),
+    render: () => renderGolden(car, view, paint, scene, spec),
   };
 }
 
@@ -180,6 +183,7 @@ async function render(pack: Pack, paintPath: string, options: Options) {
   if (image.width !== image.height) warnings.push(`paint is ${image.width}x${image.height}; iRacing paints are square`);
   const paint = makeTexture(image);
   const scene = options.background === undefined ? undefined : await loadScene(options.background);
+  const spec = options.spec === undefined ? undefined : await loadSpec(options.spec);
 
   let shots: Shot[];
   if (free) {
@@ -190,12 +194,13 @@ async function render(pack: Pack, paintPath: string, options: Options) {
       render: async (target) => {
         const { shell } = await car.geometry();
         const scale = (target ?? car.info.width) / car.info.width;
-        return renderCamera(car, paint, orbitCamera(car.info, azimuth, elevation, shell.position, scale), undefined, scene);
+        const camera = orbitCamera(car.info, azimuth, elevation, shell.position, scale);
+        return renderCamera(car, paint, camera, undefined, scene, spec);
       },
     }];
   } else {
     const names = options.view ?? (options.sheet ? SHEET_VIEWS : ["default"]);
-    shots = names.map((name) => goldenShot(car, paint, name, scene));
+    shots = names.map((name) => goldenShot(car, paint, name, scene, spec));
   }
 
   mkdirSync(dirname(resolve(output)), { recursive: true });
@@ -234,6 +239,14 @@ async function render(pack: Pack, paintPath: string, options: Options) {
   } else
     for (const image of written)
       console.log(`wrote ${image.output} (${image.view ?? "free"}, azimuth ${image.azimuth}, elevation ${image.elevation})`);
+}
+
+async function loadSpec(path: string): Promise<SpecMap> {
+  const file = Bun.file(path);
+  if (!(await file.exists())) throw new Error(`spec map not found: ${path}`);
+  return decodeSpec(await file.bytes()).catch((error) => {
+    throw new Error(`cannot read ${path}: ${error.message}`);
+  });
 }
 
 async function spec2mip(path: string, options: Options) {

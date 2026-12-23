@@ -51,7 +51,12 @@
         <button id="get-detailed" type="button" hidden></button>
         <button id="update" type="button" hidden>Update car data</button>
       </div>
-      <label class="button" title="Downloads the .mip file iRacing reads. The preview does not show spec maps.">Spec map TGA to .mip<input id="spec" type="file" accept=".tga" hidden></label>
+      <div class="row">
+        <label class="button" title="Show the paint with a spec map TGA. A car_spec file picked from the list does the same.">Apply spec map<input id="spec" type="file" accept=".tga" hidden></label>
+        <button id="clear-spec" type="button" hidden>Remove spec map</button>
+      </div>
+      <p id="spec-source" class="hint" role="status"></p>
+      <label class="button" title="Downloads the .mip file iRacing reads.">Spec map TGA to .mip<input id="spec-mip" type="file" accept=".tga" hidden></label>
       <p id="spec-status" class="hint" role="status"></p>
     </details>
   </aside>

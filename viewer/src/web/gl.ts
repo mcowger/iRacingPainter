@@ -6,6 +6,7 @@ import {
   type Camera, type Geometry, GAMMA, SHADOW_BLUR, SHELL_CLEARANCE, SURFACE_TOLERANCE,
   TEXTURE_BLUR, backdropSources, nearestViews, rankViews, shadowSlope, viewCamera,
 } from "../core/scene.ts";
+import { LAYERS, type SpecMap, vertexNormals } from "../core/spec.ts";
 
 export interface ViewLayers {
   uv: Uint16Array;
@@ -46,12 +47,15 @@ vec4 project(vec3 position) {
 const GEOMETRY_VS = `${COMMON}${PROJECT}
 in vec3 position;
 in vec2 uv;
+in vec3 normal;
 out vec3 vPosition;
 out vec2 vUv;
+out vec3 vNormal;
 out float vDepth;
 void main() {
   vPosition = position;
   vUv = uv;
+  vNormal = normal;
   vDepth = (rotation * (position - center)).z;
   gl_Position = project(position);
 }`;
@@ -59,12 +63,15 @@ void main() {
 const GEOMETRY_FS = `${COMMON}
 in vec3 vPosition;
 in vec2 vUv;
+in vec3 vNormal;
 in float vDepth;
 layout(location = 0) out vec4 outPoint;
 layout(location = 1) out vec4 outPaint;
+layout(location = 2) out vec4 outNormal;
 void main() {
   outPoint = vec4(vPosition, vDepth);
   outPaint = vec4(vUv, gl_FrontFacing ? 0.0 : 1.0, 0.0);
+  outNormal = vec4(vNormal, 0.0);
 }`;
 
 const FULL_VS = `#version 300 es
@@ -75,9 +82,10 @@ void main() {
 
 // Choose the mesh or the shell at each pixel.
 const RESOLVE_FS = `${COMMON}
-uniform sampler2D meshPoint, meshPaint, shellPoint;
+uniform sampler2D meshPoint, meshPaint, meshNormal, shellPoint;
 layout(location = 0) out vec4 outPoint;
 layout(location = 1) out vec4 outPaint;
+layout(location = 2) out vec4 outNormal;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec4 mesh = texelFetch(meshPoint, p, 0);
@@ -86,7 +94,48 @@ void main() {
   bool onMesh = mesh.a > 0.0 && (shell.a == 0.0 || (paint.z > 0.5 && mesh.a < shell.a + ${SHELL_CLEARANCE}));
   outPoint = onMesh ? mesh : shell;
   outPaint = vec4(onMesh ? paint.xy : vec2(0.0), onMesh ? 1.0 : 0.0, 0.0);
+  outNormal = onMesh ? texelFetch(meshNormal, p, 0) : vec4(0.0);
 }`;
+
+/** One layer of the network in core/spec.ts, its weights four outputs to a texel. */
+const layer = (l: number, from: string, to: string) => {
+  const { inputs, outputs } = LAYERS[l];
+  const texels = outputs / 4;
+  return `
+  vec4 ${to}[${texels}];
+  for (int j = 0; j < ${texels}; j++) ${to}[j] = texelFetch(weights${l}, ivec2(j, ${inputs}), 0);
+  for (int i = 0; i < ${inputs}; i++) {
+    float value = ${from};
+    for (int j = 0; j < ${texels}; j++) ${to}[j] += value * texelFetch(weights${l}, ivec2(j, i), 0);
+  }`;
+};
+
+// core/spec.ts shadeSpec.
+const SPEC = `
+uniform sampler2D specMap, weights0, weights1, weights2;
+uniform float glossy;
+void shadeSpec(inout vec3 light, inout vec3 shade, vec3 normal, vec3 ray, vec2 forward, vec2 uv) {
+  vec2 f = normalize(forward);
+  vec3 d = normalize(ray);
+  vec3 n = dot(normal, normal) > 0.0 ? normalize(normal) : -d;
+  float facing = -dot(n, d);
+  if (facing < 0.0) n = -n;
+  facing = abs(facing);
+  vec3 r = d + 2.0 * facing * n;
+  vec3 white = toEncoded(light), black = toEncoded(shade);
+  vec4 spec = textureLod(specMap, uv, 0.0);
+  float x[${LAYERS[0].inputs}] = float[](white.r, white.g, white.b, black.r, black.g, black.b,
+    n.x * f.y - n.y * f.x, n.x * f.x + n.y * f.y, n.z, r.x * f.y - r.y * f.x, r.x * f.x + r.y * f.y, r.z,
+    facing, spec.r, spec.g, spec.b, spec.b > 0.5 / 255.0 ? 1.0 : 0.0, spec.a);
+  ${layer(0, "x[i]", "a")}
+  for (int j = 0; j < a.length(); j++) a[j] = max(a[j], 0.0);
+  ${layer(1, "a[i / 4][i % 4]", "b")}
+  for (int j = 0; j < b.length(); j++) b[j] = max(b[j], 0.0);
+  ${layer(2, "b[i / 4][i % 4]", "c")}
+  light = toLinear(clamp(white + c[0].xyz, 0.0, 1.0));
+  shade = toLinear(clamp(black + vec3(c[0].w, c[1].xy), 0.0, 1.0));
+}
+`;
 
 // render.ts makeTexture, one direction per pass: the paint in linear light, blurred slightly.
 const PAINT_FS = `${COMMON}
@@ -109,10 +158,13 @@ void main() {
 }`;
 
 // preview.py: the paint on a captured view.
-const GOLDEN_FS = `${COMMON}
-uniform sampler2D white, black, paint;
+const GOLDEN_FS = `${COMMON}${SPEC}
+uniform sampler2D white, black, paint, normals;
 uniform usampler2D coordinates;
 uniform ivec4 crop;
+uniform mat3 rotation;
+uniform float focal;
+uniform vec2 principal;
 out vec4 color;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
@@ -123,8 +175,15 @@ void main() {
   uvec2 uv = texelFetch(coordinates, q, 0).rg;
   if (uv.x == ${NO_PAINT}u) return;
   vec3 low = toLinear(texelFetch(black, q, 0).rgb);
-  vec3 tone = textureLod(paint, (vec2(uv) + 0.5) / ${UV_STEPS}.0, 0.0).rgb;
-  color.rgb = toEncoded(low + max(toLinear(lit) - low, 0.0) * tone);
+  vec3 high = toLinear(lit);
+  vec2 at = (vec2(uv) + 0.5) / ${UV_STEPS}.0;
+  if (glossy > 0.5) {
+    vec3 ray = transpose(rotation) * vec3((vec2(p) + 0.5 - principal) / focal, 1.0);
+    vec3 forward = transpose(rotation) * vec3(0.0, 0.0, 1.0);
+    shadeSpec(high, low, texelFetch(normals, p, 0).xyz, ray, forward.xy, at);
+  }
+  vec3 tone = textureLod(paint, at, 0.0).rgb;
+  color.rgb = toEncoded(low + max(high - low, 0.0) * tone);
 }`;
 
 // Project one captured view onto the pixels of the car; results from several views are added.
@@ -227,8 +286,8 @@ vec3 scenery(vec3 from, vec3 ray) {
 }
 `;
 
-const COMPOSITE_FS = `${COMMON}${SCENERY}
-uniform sampler2D points, attributes, light, shade, other, paint, shadow, plate0, plate1;
+const COMPOSITE_FS = `${COMMON}${SCENERY}${SPEC}
+uniform sampler2D points, attributes, normals, light, shade, other, paint, shadow, plate0, plate1;
 uniform mat3 rotation, rotation0, rotation1;
 uniform vec3 center, center0, center1, dim;
 uniform float focal, scene;
@@ -260,8 +319,13 @@ void main() {
       }
       float weight = max(high.a, 1e-9);
       vec3 low = textureLod(shade, at, float(level)).rgb / weight;
+      vec3 lit = high.rgb / weight;
+      if (glossy > 0.5) {
+        vec3 forward = transpose(rotation) * vec3(0.0, 0.0, 1.0);
+        shadeSpec(lit, low, texelFetch(normals, p, 0).xyz, point.xyz - center, forward.xy, surface.xy);
+      }
       vec3 tone = textureLod(paint, surface.xy, 0.0).rgb;
-      color = vec4(toEncoded(low + max(high.rgb / weight - low, 0.0) * tone), 1.0);
+      color = vec4(toEncoded(low + max(lit - low, 0.0) * tone), 1.0);
     } else {
       vec4 found = vec4(0.0);
       for (int level = 0; level < ${MIP_LEVELS}; level++) {
@@ -369,6 +433,8 @@ export class Renderer {
   private plates = new Map<string, WebGLTexture>();
   private paint?: WebGLTexture;
   private paintVersion = 0;
+  private spec?: WebGLTexture;
+  private weights: WebGLTexture[];
   private frame?: { mesh: Target; shell: Target; surfaces: Target; sum: Target; shadow: Target[] };
   private native?: { mesh: Target; shell: Target; surfaces: Target };
 
@@ -391,6 +457,22 @@ export class Renderer {
       blit: this.link(FULL_VS, BLIT_FS),
     };
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    this.weights = LAYERS.map((l) => this.texture(l.outputs / 4, l.inputs + 1, "rgba32f", l.weights, "nearest"));
+  }
+
+  /** The spec map to show the paint with, or none. */
+  setSpec(spec?: SpecMap) {
+    const limit = this.maxTextureSize;
+    if (spec && spec.width > limit) throw new Error(`this GPU is limited to ${limit} pixel textures`);
+    if (this.spec) this.gl.deleteTexture(this.spec);
+    this.spec = spec && this.texture(spec.width, spec.height, "rgba8", spec.data);
+    this.paintVersion++;
+  }
+
+  private specUniforms(): Record<string, Value> {
+    if (!this.spec) return { glossy: 0 };
+    const [weights0, weights1, weights2] = this.weights;
+    return { glossy: 1, specMap: this.spec, weights0, weights1, weights2 };
   }
 
   private link(vertex: string, fragment: string): Program {
@@ -405,6 +487,7 @@ export class Renderer {
     }
     gl.bindAttribLocation(program, 0, "position");
     gl.bindAttribLocation(program, 1, "uv");
+    gl.bindAttribLocation(program, 2, "normal");
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`link: ${gl.getProgramInfoLog(program)}`);
     const uniforms: Program["uniforms"] = new Map();
@@ -515,7 +598,7 @@ export class Renderer {
     this.gl.drawArrays(this.gl.TRIANGLES, 0, 3);
   }
 
-  private upload(position: Float32Array, index: Uint32Array, uv?: Uint16Array): Mesh {
+  private upload(position: Float32Array, index: Uint32Array, uv?: Uint16Array, normals?: Float32Array): Mesh {
     const gl = this.gl;
     const array = gl.createVertexArray();
     gl.bindVertexArray(array);
@@ -534,6 +617,11 @@ export class Renderer {
       gl.enableVertexAttribArray(1);
       gl.vertexAttribPointer(1, 2, gl.UNSIGNED_SHORT, true, 0, 0);
     }
+    if (normals) {
+      buffer(gl.ARRAY_BUFFER, normals);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 0, 0);
+    }
     buffer(gl.ELEMENT_ARRAY_BUFFER, index);
     gl.bindVertexArray(null);
     return { array, count: index.length, buffers };
@@ -551,7 +639,8 @@ export class Renderer {
     for (const plate of this.plates.values()) gl.deleteTexture(plate);
     this.car = car;
     this.points = geometry.shell.position;
-    this.mesh = this.upload(geometry.mesh.position, geometry.mesh.index, geometry.mesh.uv);
+    this.mesh = this.upload(geometry.mesh.position, geometry.mesh.index, geometry.mesh.uv,
+      vertexNormals(geometry.mesh.position, geometry.mesh.index));
     this.shell = this.upload(geometry.shell.position, geometry.shell.index);
     this.plates = new Map([...plates].map(([orbit, image]) => [orbit, this.texture(image.width, image.height, "rgba8", image)]));
     this.place();
@@ -680,9 +769,9 @@ export class Renderer {
 
   private surfaceTargets(width: number, height: number) {
     return {
-      mesh: this.target(width, height, ["rgba32f", "rgba32f"], { depth: true }),
-      shell: this.target(width, height, ["rgba32f", "rgba32f"], { depth: true }),
-      surfaces: this.target(width, height, ["rgba32f", "rgba32f"]),
+      mesh: this.target(width, height, ["rgba32f", "rgba32f", "rgba32f"], { depth: true }),
+      shell: this.target(width, height, ["rgba32f", "rgba32f", "rgba32f"], { depth: true }),
+      surfaces: this.target(width, height, ["rgba32f", "rgba32f", "rgba32f"]),
     };
   }
 
@@ -705,7 +794,8 @@ export class Renderer {
     }
     this.bind(targets.surfaces);
     this.use(this.programs.resolve, {
-      meshPoint: targets.mesh.textures[0], meshPaint: targets.mesh.textures[1], shellPoint: targets.shell.textures[0],
+      meshPoint: targets.mesh.textures[0], meshPaint: targets.mesh.textures[1], meshNormal: targets.mesh.textures[2],
+      shellPoint: targets.shell.textures[0],
     });
     this.fullscreen();
   }
@@ -717,10 +807,15 @@ export class Renderer {
     this.sources.set(view.name, source);
     if (source.paintVersion !== this.paintVersion) {
       const { x, y, width, height } = view.crop;
+      const camera = viewCamera(this.car!, view);
+      // Relighting needs to know which way each pixel's surface faces.
+      if (this.spec) this.surfaces(camera, this.native!);
       this.bind(source.appearance);
       this.use(this.programs.golden, {
         white: source.white, black: source.black, paint: this.paint!, coordinates: source.coordinates,
         crop: new Int32Array([x, y, width, height]),
+        ...(this.spec && { normals: this.native!.surfaces.textures[2], ...this.cameraUniforms(camera) }),
+        ...this.specUniforms(),
       });
       this.fullscreen();
       source.paintVersion = this.paintVersion;
@@ -814,8 +909,9 @@ export class Renderer {
     const dim = car.shadow.map((v) => 1 - v ** GAMMA);
     this.bind(null);
     this.use(this.programs.composite, {
-      points: frame.surfaces.textures[0], attributes: frame.surfaces.textures[1],
+      points: frame.surfaces.textures[0], attributes: frame.surfaces.textures[1], normals: frame.surfaces.textures[2],
       light: frame.sum.textures[0], shade: frame.sum.textures[1], other: frame.sum.textures[2],
+      ...this.specUniforms(),
       paint: this.paint!, shadow: cast.textures[0],
       plate0: this.plates.get(first.orbit)!, plate1: this.plates.get(second.orbit)!,
       ...this.cameraUniforms(camera),

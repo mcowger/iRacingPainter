@@ -4,29 +4,28 @@
  */
 import { deflateRawSync } from "node:zlib";
 import { decodeTga } from "@lunapaint/tga-codec";
+import type { SpecMap } from "./spec.ts";
 
 export const SPEC_SIZES = [1024, 2048];
-
-interface Rgba {
-  width: number;
-  height: number;
-  data: Uint8Array;
-}
 
 const DEFLATE = 0x0b;
 const BC2 = 0x0b;
 
-export async function specToMip(tga: Uint8Array): Promise<Uint8Array> {
+export async function decodeSpec(tga: Uint8Array): Promise<SpecMap> {
   const width = tga[12] | (tga[13] << 8);
   const height = tga[14] | (tga[15] << 8);
   // Checked before decoding, so that a huge file is not expanded in memory.
   if (tga.length <= 18 || width !== height || !SPEC_SIZES.includes(width))
     throw new Error(`a spec map must be a ${SPEC_SIZES.join(" or ")} pixel square TGA`);
   const { image } = await decodeTga(tga);
-  return encodeMip({ width, height, data: image.data as Uint8Array });
+  return { width, height, data: image.data as Uint8Array };
 }
 
-function encodeMip(image: Rgba): Uint8Array {
+export async function specToMip(tga: Uint8Array): Promise<Uint8Array> {
+  return encodeMip(await decodeSpec(tga));
+}
+
+function encodeMip(image: SpecMap): Uint8Array {
   const levels = [image];
   while (levels[0].width > 1) levels.unshift(halve(levels[0]));
 
@@ -44,7 +43,7 @@ function encodeMip(image: Rgba): Uint8Array {
   return Buffer.concat([header, ...levels.map(chunk)]);
 }
 
-function chunk(level: Rgba): Buffer {
+function chunk(level: SpecMap): Buffer {
   const data = deflateRawSync(compressBc2(level));
   const padded = (data.length + 3) & ~3;
   const out = Buffer.alloc(12 + 40 + padded, " ");
@@ -67,7 +66,7 @@ function chunk(level: Rgba): Buffer {
 }
 
 /** Box filter to half the size. */
-function halve({ width, data }: Rgba): Rgba {
+function halve({ width, data }: SpecMap): SpecMap {
   const size = width / 2;
   const out = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++)
@@ -80,7 +79,7 @@ function halve({ width, data }: Rgba): Rgba {
   return { width: size, height: size, data: out };
 }
 
-function compressBc2({ width, height, data }: Rgba): Uint8Array {
+function compressBc2({ width, height, data }: SpecMap): Uint8Array {
   const across = Math.ceil(width / 4);
   const out = new Uint8Array(across * Math.ceil(height / 4) * 16);
   const block = new Uint8Array(64);

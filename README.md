@@ -68,6 +68,8 @@ These are in `capture_tools/`.
 | `uv_capture.py` | Capture a car from 50 angles | yes |
 | `build_mesh.py` | Turn those captures into a 3D model | no |
 | `uv_patterns.py` | Stripe paint encoding and decoding, used by the scripts above | no |
+| `spec_capture.py` | Capture a car under test spec maps | yes |
+| `spec_fit.py` | Fit the viewer's spec map shading to those captures | no |
 | `sweep_capture.py`, `markers.py`, `tire_masks.py` | Earlier marker-based captures for COLMAP; not needed for previews. `uv_capture.py` reuses the Paint Shop control code in `sweep_capture.py` | only `sweep_capture.py` |
 
 ## Packaged viewer: CLI and web
@@ -105,15 +107,23 @@ dist/irpaint render livery.png --car 911 --background hangar --output hangar.jpg
 
 ### Spec maps
 
-iRacing reads spec maps as `car_spec_<customer>.mip`, which it normally makes itself from a `.tga` of the same name. `irpaint` can make it without iRacing:
+To see a paint with a spec map, give its TGA to `irpaint render --spec`, or in the web viewer press **Apply spec map**, or pick a `car_spec_<customer>.tga` from the file list (it is reloaded when saved, and `&spec=<path>` links to it). The TGA must be 1024 or 2048 pixels square: red is metallic, green roughness, blue clear coat and alpha the specular mask ([iRacing's description](https://www.iracing.com/custom-paint-textures/)).
+
+```sh
+dist/irpaint render car_123456.tga --car 911 --spec car_spec_123456.tga --output shiny.png
+```
+
+The effect is an approximation, fitted to Paint Shop's renders of the 911 under uniform spec maps (`spec_capture.py`, then `spec_fit.py`). On a camera angle left out of the fit it was off by about 2 levels out of 255, and about 6 on spec values left out, mostly half-metallic ones. It cannot show sharp reflections of the surroundings in mirror-like finishes. Without a spec map, previews are unchanged.
+
+iRacing itself reads spec maps as `car_spec_<customer>.mip`, which it normally makes from the `.tga`. `irpaint` can make it without iRacing:
 
 ```sh
 dist/irpaint spec2mip car_spec_123456.tga
 ```
 
-The `.mip` is written beside the TGA, or to `--output`. In the web viewer, **Convert TGA to .mip** does the same and downloads the file. The TGA must be 1024 or 2048 pixels square: red is metallic, green roughness, blue clear coat and alpha the specular mask ([iRacing's description](https://www.iracing.com/custom-paint-textures/)).
+The `.mip` is written beside the TGA, or to `--output`. In the web viewer, **Spec map TGA to .mip** does the same and downloads the file.
 
-Copy the `.mip` to the car's folder in `Documents/iRacing/paint`. Remove any `car_spec_<customer>.tga` there, or iRacing may replace your file with one made from it. The preview does not show spec maps.
+Copy the `.mip` to the car's folder in `Documents/iRacing/paint`. Remove any `car_spec_<customer>.tga` there, or iRacing may replace your file with one made from it.
 
 ### Web
 
@@ -198,7 +208,7 @@ The liveries differ, so compare the cars only roughly. Glass, tires and trim are
 
 ### Known limits
 
-- Custom spec maps (`car_spec_*.mip`) are not applied, so chrome and matte finishes look wrong.
+- The Python previews do not apply spec maps. Some cars were captured with their owner's spec map in place, which tints their previews, with or without a spec map.
 - The car number, its panel, glass and tires come from the captures, so they are the same on every paint.
 - Edges are slightly jagged in `preview_angle.py`, and wheel arches and windows are rough.
 - Thin parts can be ragged or missing, such as the 911's wing supports and antennas and the P217's front splitter.

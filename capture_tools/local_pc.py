@@ -237,13 +237,14 @@ def digest(path: Path) -> str:
 
 
 @contextmanager
-def temporary_paint(paint: Path, paint_dir: str, customer: int, root: Path | None = None):
+def temporary_paint(paint: Path, paint_dir: str, customer: int, root: Path | None = None,
+                    name: str = "car_{}.tga"):
     """sweep_capture.temporary_paint for paint files on this PC."""
     root = root or Windows().documents() / "iRacing" / "paint"
     if not root.is_dir():
         raise SystemExit(f"{root} does not exist; is iRacing installed for this Windows user?")
     directory = root / paint_dir
-    target = directory / f"car_{customer}.tga"
+    target = directory / name.format(customer)
     backup = target.with_name(f"{target.name}.bak")
     staged = target.with_name(f".{target.name}.irpaint")
     if backup.exists():

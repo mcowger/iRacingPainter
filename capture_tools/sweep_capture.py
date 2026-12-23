@@ -64,18 +64,18 @@ def remote(command: str) -> str:
 
 
 @contextmanager
-def temporary_paint(paint: Path, paint_dir: str, customer: int):
+def temporary_paint(paint: Path, paint_dir: str, customer: int, name: str = "car_{}.tga"):
     """Install paint on the iRacing PC, setting any existing paint aside as .bak meanwhile.
 
     Yields a function that replaces the installed paint with another file.
     """
     if LOCAL:
         import local_pc
-        with local_pc.temporary_paint(paint, paint_dir, customer) as install:
+        with local_pc.temporary_paint(paint, paint_dir, customer, name=name) as install:
             yield install
         return
     directory = f"$HOME/Documents/iRacing/paint/{paint_dir}"
-    target = f"{directory}/car_{customer}.tga"
+    target = f"{directory}/{name.format(customer)}"
     backup = f"{target}.bak"
     upload = f"$HOME/.iracing-painter-{os.getpid()}-{time.time_ns()}.tga"
     digests = []

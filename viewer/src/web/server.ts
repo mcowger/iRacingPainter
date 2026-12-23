@@ -11,7 +11,7 @@ import {
   findPack, latestDataUrl, MissingDataError,
 } from "../core/data.ts";
 import { decodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
-import { specToMip } from "../core/mip.ts";
+import { decodeSpec, specToMip } from "../core/mip.ts";
 import { type Car, Pack } from "../core/pack.ts";
 import { presets } from "../core/presets.ts";
 import index from "./index.html";
@@ -202,6 +202,14 @@ async function pixels(bytes: Uint8Array): Promise<Response> {
   return compressed(image.data, { "x-width": String(image.width), "x-height": String(image.height) });
 }
 
+/** Decode a spec map to plain RGBA. */
+async function specPixels(bytes: Uint8Array): Promise<Response> {
+  const spec = await decodeSpec(bytes).catch((error) => {
+    throw new HttpError(422, `cannot read spec map: ${error.message}`);
+  });
+  return compressed(spec.data, { "x-width": String(spec.width), "x-height": String(spec.height) });
+}
+
 /** Keep an uploaded paint, in a folder per car as iRacing lays out its own. */
 async function save(request: Request, url: URL): Promise<Response> {
   const { id } = car(url.searchParams.get("car") ?? "", data.pack).info;
@@ -327,6 +335,7 @@ function carList(from: Pack | undefined) {
 async function api(request: Request, url: URL): Promise<Response> {
   const parts = url.pathname.split("/").slice(2).map(decodeURIComponent);
   if (request.method === "POST" && parts[0] === "decode") return pixels(await request.bytes());
+  if (request.method === "POST" && parts[0] === "spec") return specPixels(await request.bytes());
   if (request.method === "POST" && parts[0] === "spec2mip") {
     const mip = await specToMip(await request.bytes()).catch((error) => {
       throw new HttpError(422, `cannot convert spec map: ${error.message}`);
@@ -369,6 +378,8 @@ async function api(request: Request, url: URL): Promise<Response> {
   if (parts[0] === "browse") return browse(url);
   if (parts[0] === "watch") return watch(request, url);
   if (parts[0] === "paint") return pixels(await Bun.file((await paintFile(url.searchParams.get("path"))).path).bytes());
+  if (parts[0] === "spec")
+    return specPixels(await Bun.file((await paintFile(url.searchParams.get("path"))).path).bytes());
   if (parts[0] === "car" || parts[0] === "detailed") {
     const [, id, kind, name, layer] = parts;
     const found = car(id, parts[0] === "car" ? data.pack : detailed.pack);
