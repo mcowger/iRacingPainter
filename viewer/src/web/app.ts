@@ -400,6 +400,23 @@ async function upload(file: File) {
   }
 }
 
+/** Turn a spec map TGA into a .mip of the same name, as a download. */
+async function convertSpec(file: File) {
+  const status = element("spec-status");
+  status.textContent = `Converting ${file.name}…`;
+  try {
+    const mip = await (await request("/api/spec2mip", { method: "POST", body: file })).blob();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(mip);
+    link.download = file.name.replace(/\.tga$/i, "") + ".mip";
+    link.click();
+    URL.revokeObjectURL(link.href);
+    status.textContent = `Downloaded ${link.download}.`;
+  } catch (error) {
+    status.textContent = (error as Error).message;
+  }
+}
+
 let shownFolder = "";
 let browseSerial = 0;
 
@@ -550,6 +567,11 @@ saveButton.addEventListener("click", save);
 element<HTMLInputElement>("upload").addEventListener("change", (event) => {
   const input = event.target as HTMLInputElement;
   if (input.files?.[0]) upload(input.files[0]);
+  input.value = "";
+});
+element<HTMLInputElement>("spec").addEventListener("change", (event) => {
+  const input = event.target as HTMLInputElement;
+  if (input.files?.[0]) convertSpec(input.files[0]);
   input.value = "";
 });
 document.addEventListener("dragover", (event) => event.preventDefault());
