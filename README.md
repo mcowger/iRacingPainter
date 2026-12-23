@@ -34,6 +34,10 @@ Open the printed address, pick a car and open a paint. This needs neither iRacin
 | Porsche 963 GTP | `porsche963gtp` |
 | Porsche 911 GT3 R (992) | `porsche992rgt3` |
 | Dallara P217 (LMP2) | `dallarap217` |
+| Acura NSX GT3 EVO 22 | `acuransxevo22gt3` |
+| BMW M4 GT3 EVO | `bmwm4gt3` |
+| Ferrari 296 GT3 | `ferrari296gt3` |
+| Mercedes-AMG GT3 2020 | `mercedesamgevogt3` |
 
 Each was captured from 50 angles. For any other car, see [Add a car](#add-a-car).
 
@@ -46,7 +50,7 @@ Each was captured from 50 angles. For any other car, see [Add a car](#add-a-car)
 | `capture_tools/` | Python scripts that capture cars, model them and build `cars.irpack` |
 | `captures/` | a submodule holding the Paint Shop captures and the models made from them |
 
-The captures are iRacing's artwork, so that submodule is a **private repository**. Everything in [Quick start](#quick-start) works without it. With access to it, run `git submodule update --init` (about 1.6 GB). Without it, `preview.py`, `preview_angle.py` and `bake_pack.py` need cars you captured yourself, in the same layout: `captures/<paint folder>/`, with the model in its `mesh/` folder.
+The captures are iRacing's artwork, so that submodule is a **private repository**. Everything in [Quick start](#quick-start) works without it. With access to it, run `git submodule update --init` (about 3.9 GB). Without it, `preview.py`, `preview_angle.py` and `bake_pack.py` need cars you captured yourself, in the same layout: `captures/<paint folder>/`, with the model in its `mesh/` folder.
 
 ### Which script does what
 
@@ -199,7 +203,7 @@ The iRacing PC must be awake and unlocked, with nothing covering Paint Shop. Lea
      captures/porsche992rgt3 --output captures/porsche992rgt3/mesh
    ```
 
-   Check that it reports `posed 50 views`, with a mean error of about 0.2 px. The shadow overlap was 64% to 77% for the cars so far. A much lower value suggests bad captures: it was 43% when a window covered two views.
+   Check that it reports `posed 50 views`, with a mean error of about 0.2 px. The shadow overlap was 64% to 80% for the cars so far. A much lower value suggests bad captures: it was 43% when a window covered two views.
 
 4. Preview a paint from a few angles, and compare with the `reference.png` files if you captured them.
 
