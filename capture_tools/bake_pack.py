@@ -5,9 +5,15 @@ Geometry comes from the mesh and shell. Each captured view is reduced to the pai
 coordinates of its pixels, the car's outline and its lighting, which preview.py needs
 for that angle and preview_angle.py projects onto the geometry. The lighting is drawn
 from averages of all the views, unless --screenshots keeps the captured pictures.
+
+A car is skipped if its staged output was finished from the same captures, model,
+bake code and options; --force bakes it anyway.
 """
 import argparse
+import hashlib
 import json
+import shutil
+import sys
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -25,6 +31,7 @@ UV_STEPS = 4096  # half a texel on a 2048 paint
 NO_PAINT = 65535
 MODEL = "mesh"  # subdirectory of a car's captures that holds build_mesh.py's output
 WEBP = {"quality": 92, "method": 6}
+STAMP = "bake.stamp"  # in a car's staged directory once it is complete
 
 
 def bake_view(captures: Path, model_dir: Path, golden: Path, lighting: LightingBaker | None, name: str) -> None:
@@ -46,6 +53,31 @@ def bake_view(captures: Path, model_dir: Path, golden: Path, lighting: LightingB
     with Image.open(model_dir / f"outline_{name}.png") as image:
         outline = cv2.erode(np.array(image).astype(np.uint8), np.ones((3, 3), np.uint8))
     Image.fromarray(outline * 255).save(golden / f"{name}.outline.png", optimize=True)
+
+
+def code_digest() -> str:
+    """Hash this script and the modules beside it that it has imported."""
+    here = Path(__file__).resolve().parent
+    sources = {Path(file).resolve() for module in list(sys.modules.values())
+               if (file := getattr(module, "__file__", None))}
+    digest = hashlib.sha256()
+    for path in sorted(source for source in sources if source.parent == here):
+        digest.update(f"{path.name}\0".encode())
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def signature(captures: Path, code: str, screenshots: bool) -> str:
+    """Identify everything a car's staged output is made from; inputs by size and modification time."""
+    model_dir = captures / MODEL
+    views = json.loads((model_dir / "cameras.json").read_text())["views"]
+    inputs = [captures / "metadata.json", *sorted(model_dir.iterdir()),
+              *(captures / name / f"{paint}.png" for name in views for paint in paint_names())]
+    digest = hashlib.sha256(f"{code}\0{screenshots}".encode())
+    for path in inputs:
+        status = path.stat()
+        digest.update(f"\0{path.relative_to(captures)}\0{status.st_size}\0{status.st_mtime_ns}".encode())
+    return digest.hexdigest()
 
 
 def bake(captures: Path, output: Path, screenshots: bool) -> None:
@@ -79,13 +111,31 @@ def main() -> int:
                         help="directory with one subdirectory per car")
     parser.add_argument("--screenshots", action="store_true",
                         help="keep the captured white and black pictures; do not publish the result")
+    parser.add_argument("--force", action="store_true", help="bake every car, even if its staged output is current")
     args = parser.parse_args()
     cars = [path.parents[1] for path in sorted(args.captures.glob(f"*/{MODEL}/cameras.json"))]
     if not cars:
         parser.error(f"no cars with a model in {args.captures}; is the captures submodule checked out?")
+    names = {captures.name for captures in cars}
+    for staged in args.output.glob("*"):
+        # Only directories this script wrote, in case the output is not a staging directory.
+        if staged.name not in names and ((staged / "car.json").is_file() or (staged / "golden").is_dir()):
+            print(f"removing {staged.name}", flush=True)
+            shutil.rmtree(staged)
+    code = code_digest()
     for captures in cars:
+        output = args.output / captures.name
+        stamp = output / STAMP
+        current = signature(captures, code, args.screenshots)
+        if not args.force and stamp.is_file() and stamp.read_text() == current:
+            print(f"skipping {captures.name}: up to date", flush=True)
+            continue
         print(f"baking {captures.name}", flush=True)
-        bake(captures, args.output / captures.name, args.screenshots)
+        if output.exists():
+            stamp.unlink(missing_ok=True)  # first, so a partly removed directory is not current
+            shutil.rmtree(output)
+        bake(captures, output, args.screenshots)
+        stamp.write_text(current)
     return 0
 
 

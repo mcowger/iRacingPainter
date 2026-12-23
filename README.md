@@ -124,7 +124,7 @@ To have the container download the data itself, mount a volume at `/data` instea
 
 ### Development
 
-`bun run test` and `bun run typecheck`, in `viewer/`. `src/core/render.ts` (software) and `src/web/gl.ts` (WebGL2) implement the same steps as `preview_angle.py`; change them together. After adding or rebuilding a car, run `bun run cars`. `bun run dev` runs the web server from source and reloads it, and the open page, when the code changes.
+`bun run test` and `bun run typecheck`, in `viewer/`. `src/core/render.ts` (software) and `src/web/gl.ts` (WebGL2) implement the same steps as `preview_angle.py`; change them together. After adding or rebuilding a car, run `bun run cars`. It bakes only cars whose captures, model, bake code or options changed since they were last baked; `bun run bake --force && bun run pack` bakes them all again. `bun run dev` runs the web server from source and reloads it, and the open page, when the code changes.
 
 ### Releases
 
