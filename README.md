@@ -50,7 +50,7 @@ Each was captured from 50 angles. For any other car, see [Add a car](#add-a-car)
 | `capture_tools/` | Python scripts that capture cars, model them and build `cars.irpack` |
 | `captures/` | a submodule holding the Paint Shop captures and the models made from them |
 
-The captures are iRacing's artwork, so that submodule is a **private repository**. Everything in [Quick start](#quick-start) works without it. With access to it, run `git submodule update --init` (about 3.9 GB). Without it, `preview.py`, `preview_angle.py` and `bake_pack.py` need cars you captured yourself, in the same layout: `captures/<paint folder>/`, with the model in its `mesh/` folder.
+The captures are iRacing's artwork, so that submodule is a **private repository**. Everything in [Quick start](#quick-start) works without it. With access to it, run `git submodule update --init` (about 3.9 GB). In a `git worktree`, run `capture_tools/setup_worktree.sh` instead (Paseo does this itself): it shares the main checkout's captures rather than downloading them again. Without the captures, `preview.py`, `preview_angle.py` and `bake_pack.py` need cars you captured yourself, in the same layout: `captures/<paint folder>/`, with the model in its `mesh/` folder.
 
 ### Which script does what
 
