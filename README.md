@@ -38,6 +38,9 @@ Open the printed address, pick a car and open a paint. This needs neither iRacin
 | BMW M4 GT3 EVO | `bmwm4gt3` |
 | Ferrari 296 GT3 | `ferrari296gt3` |
 | Mercedes-AMG GT3 2020 | `mercedesamgevogt3` |
+| BMW M Hybrid V8 | `bmwlmdh` |
+| Cadillac CTS-V Racecar | `cadillacctsvr` |
+| Dallara F3 | `dallaraf3` |
 
 Each was captured from 50 angles. For any other car, see [Add a car](#add-a-car).
 
