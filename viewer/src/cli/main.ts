@@ -7,6 +7,7 @@ import { BACKGROUND_FILES } from "../core/background-files.ts";
 import { BACKGROUNDS, findBackground } from "../core/background.ts";
 import { downloadData, downloadTarget, findDetailedPack, findPack } from "../core/data.ts";
 import { decodeImage, encodeImage, OUTPUT_EXTENSIONS } from "../core/image.ts";
+import { specToMip } from "../core/mip.ts";
 import { type Car, Pack } from "../core/pack.ts";
 import { findView, presets } from "../core/presets.ts";
 import { makeTexture, renderCamera, renderGolden, type Scene, type Texture } from "../core/render.ts";
@@ -22,6 +23,8 @@ Usage:
   irpaint cars                            list the cars in the data file
   irpaint views --car <car>               list golden-angle presets and captured views
   irpaint render <paint> [options]        render a paint (tga, png, jpg, webp, bmp, tiff, gif)
+  irpaint spec2mip <spec.tga> [options]   make iRacing's .mip spec map from a 1024 or 2048 pixel TGA;
+                                          written beside it, or to -o <file.mip>
 
 Render options:
   -c, --car <car>        car id or name (default: the paint's folder name, if it is a car id)
@@ -214,6 +217,19 @@ async function render(pack: Pack, paintPath: string, options: Options) {
       console.log(`wrote ${image.output} (${image.view ?? "free"}, azimuth ${image.azimuth}, elevation ${image.elevation})`);
 }
 
+async function spec2mip(path: string, options: Options) {
+  const output = options.output ?? path.slice(0, path.length - extname(path).length) + ".mip";
+  if (extname(output).toLowerCase() !== ".mip") throw new UsageError("--output must end in .mip");
+  const file = Bun.file(path);
+  if (!(await file.exists())) throw new Error(`spec map not found: ${path}`);
+  const mip = await specToMip(await file.bytes()).catch((error) => {
+    throw new Error(`cannot convert ${path}: ${error.message}`);
+  });
+  mkdirSync(dirname(resolve(output)), { recursive: true });
+  await Bun.write(output, mip);
+  console.log(options.json ? JSON.stringify({ output: resolve(output) }) : `wrote ${resolve(output)}`);
+}
+
 async function download(options: Options) {
   const target = downloadTarget(options.data);
   if (!options.json) console.log("downloading the car data…");
@@ -225,9 +241,12 @@ async function main() {
   const { values, positionals } = parse();
   const [command, ...rest] = positionals;
   if (values.help || !command) return console.log(HELP);
-  if (!["download", "cars", "views", "render"].includes(command)) throw new UsageError(`unknown command "${command}"`);
-  if (rest.length !== (command === "render" ? 1 : 0))
-    throw new UsageError(command === "render" ? "render takes one paint file" : `${command} takes no arguments`);
+  if (!["download", "cars", "views", "render", "spec2mip"].includes(command))
+    throw new UsageError(`unknown command "${command}"`);
+  const takesFile = command === "render" || command === "spec2mip";
+  if (rest.length !== (takesFile ? 1 : 0))
+    throw new UsageError(takesFile ? `${command} takes one file` : `${command} takes no arguments`);
+  if (command === "spec2mip") return spec2mip(rest[0], values);
   if (command === "download") {
     if (values.detailed) throw new UsageError("the detailed data file cannot be downloaded");
     return download(values);
