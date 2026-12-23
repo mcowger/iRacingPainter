@@ -207,6 +207,19 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
       expect((await fetch(`${origin}/api/browse?dir=${encodeURIComponent(scratch)}`)).status).toBe(404);
     });
 
+    test("narrows car folders to the selected car", async () => {
+      const paints = join(root, "paints");
+      for (const name of ["audir18", "porsche963gtp", "custom"]) mkdirSync(join(paints, name), { recursive: true });
+      const names = async (query: Record<string, string>) =>
+        (await (await fetch(`${origin}/api/browse?${new URLSearchParams(query)}`)).json()).entries.map((e: { name: string }) => e.name);
+      expect(await names({ dir: paints, car: "porsche963gtp" })).toEqual(["porsche963gtp"]);
+      expect(await names({ dir: paints })).toEqual(["audir18", "custom", "porsche963gtp"]);
+      // A folder with no car folders in it is never narrowed.
+      mkdirSync(join(paints, "custom", "drafts"));
+      expect(await names({ dir: join(paints, "custom"), car: "porsche963gtp" })).toEqual(["drafts"]);
+      rmSync(paints, { recursive: true });
+    });
+
     test("serves background panoramas", async () => {
       const found = await fetch(`${origin}/api/background/garage`);
       expect(found.headers.get("content-type")).toBe("image/jpeg");

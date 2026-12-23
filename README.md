@@ -107,6 +107,8 @@ Open the printed address, pick a car, then open a paint from the server's disk o
 
 **Background** puts the car in a [location](#backgrounds) (`&background=<id>` in the address), and **Download image** saves the picture on screen as a PNG.
 
+In a folder of car paint folders, the file list shows only the selected car's folder (and the uploads folder); tick **Show all car folders** to see the rest.
+
 An upload is only shown, unless you press **Save to server**. That keeps the file in `uploads/<car>/` inside the first `--root` folder (`--uploads` or `IRPAINT_UPLOADS` chooses another folder), where it is listed and reloaded like any other paint. An existing file is replaced only after you confirm. The **✕** beside a saved paint deletes it; files outside the uploads folder cannot be deleted from the page.
 
 Only paint images under the `--root` and uploads folders (default root: the current folder) can be opened. The server listens on this machine only; `--host 0.0.0.0` exposes it to the network, without any login, so anyone who can reach it can see those paints, and save and delete uploads.
