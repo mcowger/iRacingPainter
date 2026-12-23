@@ -35,7 +35,9 @@ const svg = (id: string) => document.getElementById(id) as Element as SVGSVGElem
 const cameras = cameraMap(svg("heights"), svg("cameras"), element("angle"), showView);
 
 const MAX_WIDTH = 3800;
+const MAX_DENSITY = 4; // rendered pixels per CSS pixel, beyond which phones run out of GPU memory
 const SETTLE_MS = 180;
+const ADDRESS_MS = 300; // Safari throws after 100 address changes in 10 seconds
 const RETRIES = 5;
 const NEARBY_VIEWS = 10; // kept ready on the GPU around the camera
 const PREFETCH_CONNECTIONS = 2; // browsers allow six in total
@@ -57,6 +59,7 @@ let geometry: Geometry | undefined;
 let settle: ReturnType<typeof setTimeout>;
 
 function report(error: unknown) {
+  console.error(error);
   message.textContent = error instanceof Error ? error.message : String(error);
   message.hidden = false;
 }
@@ -238,7 +241,8 @@ async function draw() {
       } else {
         const shown = canvas.getBoundingClientRect().width * devicePixelRatio;
         // Sharpen with supersampling once the camera rests.
-        const width = Math.round(Math.min(MAX_WIDTH, Math.max(640, shown * (state.moving ? 1 : 2))));
+        const sharpening = Math.min(2, MAX_DENSITY / devicePixelRatio);
+        const width = Math.round(Math.min(MAX_WIDTH, Math.max(640, shown * (state.moving ? 1 : sharpening))));
         const camera = orbitCamera(car as unknown as CarEntry, state.azimuth, state.elevation, geometry.shell.position,
           width / car.width, state.zoom);
         if (renderer.empty) {
@@ -332,33 +336,39 @@ async function reload(serial: number, path: string, attempt = 0): Promise<void> 
   }
 }
 
-let unsaved: File | undefined; // the upload being shown, until it is saved
+// iRacing names a paint's spec map car_spec_<customer>.tga; liveries not yet numbered use car_spec.tga.
+const isSpec = (name: string) => /^car_spec(_.*)?\.tga$/i.test(name);
 
-function offerSave(file?: File) {
-  unsaved = file;
-  saveButton.hidden = !file;
+const unsaved: { paint?: File; spec?: File } = {}; // the uploads being shown, until they are saved
+
+function offerSave(kind: keyof typeof unsaved, file?: File) {
+  unsaved[kind] = file;
+  saveButton.hidden = !unsaved.paint && !unsaved.spec;
 }
 
-/** Keep the uploaded paint on the server, then show it from there, where it is watched. */
+/** Keep the uploads on the server, then show them from there, where they are watched. */
 async function save() {
-  const file = unsaved;
   const car = state.car;
-  if (!file || !car) return;
-  const query = new URLSearchParams({ car: car.id, name: file.name });
-  const send = () => fetch(`/api/save?${query}`, { method: "POST", headers: { "x-irpaint": "1" }, body: file });
+  if (!car) return;
   saveButton.disabled = true;
   try {
-    let response = await send();
-    if (response.status === 409) {
-      if (!confirm(`${file.name} is already saved for ${car.name}. Replace it?`)) return;
-      query.set("replace", "1");
-      response = await send();
+    for (const kind of ["paint", "spec"] as const) {
+      const file = unsaved[kind];
+      if (!file) continue;
+      const query = new URLSearchParams({ car: car.id, name: file.name });
+      const send = () => fetch(`/api/save?${query}`, { method: "POST", headers: { "x-irpaint": "1" }, body: file });
+      let response = await send();
+      if (response.status === 409) {
+        if (!confirm(`${file.name} is already saved for ${car.name}. Replace it?`)) continue;
+        query.set("replace", "1");
+        response = await send();
+      }
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error);
+      if (unsaved[kind] !== file) continue; // another file was chosen meanwhile
+      openPath(body.path);
+      await browse(body.path.replace(/[\\/][^\\/]*$/, ""));
     }
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.error);
-    if (unsaved !== file) return; // another paint was chosen meanwhile
-    openPath(body.path);
-    await browse(body.path.replace(/[\\/][^\\/]*$/, ""));
   } catch (error) {
     report(error);
   } finally {
@@ -370,7 +380,13 @@ async function save() {
 
 const spec = { path: undefined as string | undefined, events: undefined as EventSource | undefined, serial: 0 };
 const specLine = element("spec-source");
-const clearSpecButton = element<HTMLButtonElement>("clear-spec");
+const specRow = element("spec-row");
+
+function showSpecLine(text: string) {
+  specLine.textContent = text;
+  specRow.hidden = !text;
+}
+
 function markFiles() {
   for (const button of element("files").querySelectorAll<HTMLButtonElement>("button[data-path]"))
     button.setAttribute("aria-pressed", String(button.dataset.path === paint.path || button.dataset.path === spec.path));
@@ -381,20 +397,21 @@ function newSpec(path?: string) {
   spec.events?.close();
   spec.events = undefined;
   spec.path = path;
+  offerSave("spec");
   markFiles();
   saveLocation();
   return ++spec.serial;
 }
 
-async function loadSpec(serial: number, name: string, send: () => Promise<Response>, attempt = 0): Promise<void> {
+async function loadSpec(serial: number, name: string, send: () => Promise<Response>, upload?: File, attempt = 0): Promise<void> {
   try {
     const response = await send();
     const image: SpecMap = await readPixels(response);
     if (serial !== spec.serial) return;
     renderer.setSpec(image);
     draw();
-    specLine.textContent = `Spec map: ${name} · ${image.width}×${image.height}`;
-    clearSpecButton.hidden = false;
+    showSpecLine(`${name} · ${image.width}×${image.height} · ${upload ? "not saved" : new Date().toLocaleTimeString()}`);
+    offerSave("spec", upload);
   } catch (error) {
     if (serial !== spec.serial) return;
     // A file may be caught halfway through being saved.
@@ -402,14 +419,15 @@ async function loadSpec(serial: number, name: string, send: () => Promise<Respon
       const { promise, resolve } = Promise.withResolvers<void>();
       setTimeout(resolve, 500);
       await promise;
-      return loadSpec(serial, name, send, attempt + 1);
+      return loadSpec(serial, name, send, upload, attempt + 1);
     }
-    specLine.textContent = (error as Error).message;
+    showSpecLine((error as Error).message);
   }
 }
 
 function openSpec(path: string) {
   const serial = newSpec(path);
+  showSpecLine(`Loading ${fileName(path)}…`);
   const send = () => request(`/api/spec?path=${encodeURIComponent(path)}`);
   const load = () => loadSpec(serial, fileName(path)!, send);
   load();
@@ -418,21 +436,21 @@ function openSpec(path: string) {
 }
 
 function uploadSpec(file: File) {
-  loadSpec(newSpec(), file.name, () => request("/api/spec", { method: "POST", body: file }));
+  const serial = newSpec();
+  showSpecLine(`Loading ${file.name}…`);
+  loadSpec(serial, file.name, () => request("/api/spec", { method: "POST", body: file }), file);
 }
 
 function clearSpec() {
   newSpec();
   renderer.setSpec();
   draw();
-  specLine.textContent = "";
-  clearSpecButton.hidden = true;
+  showSpecLine("");
 }
 
 function openPath(path: string) {
-  // iRacing names a paint's spec map car_spec_<customer>.tga.
-  if (/^car_spec_.*\.tga$/i.test(fileName(path)!)) return openSpec(path);
-  offerSave();
+  if (isSpec(fileName(path)!)) return openSpec(path);
+  offerSave("paint");
   const serial = ++paint.serial;
   paint.events?.close();
   paint.path = path;
@@ -447,7 +465,8 @@ function openPath(path: string) {
 }
 
 async function upload(file: File) {
-  offerSave();
+  if (isSpec(file.name)) return uploadSpec(file);
+  offerSave("paint");
   const serial = ++paint.serial;
   paint.events?.close();
   paint.path = undefined;
@@ -459,7 +478,7 @@ async function upload(file: File) {
     if (serial !== paint.serial) return;
     apply(image);
     sourceLine.textContent = `${file.name} · ${image.width}×${image.height} · not saved`;
-    offerSave(file);
+    offerSave("paint", file);
   } catch (error) {
     if (serial === paint.serial) report(error);
   }
@@ -541,7 +560,14 @@ async function remove({ name, path }: Entry, folder: string) {
 
 // Address bar
 
+let addressTimer: ReturnType<typeof setTimeout>;
+
 function saveLocation() {
+  clearTimeout(addressTimer);
+  addressTimer = setTimeout(writeLocation, ADDRESS_MS);
+}
+
+function writeLocation() {
   if (!state.car) return;
   const query = new URLSearchParams({ car: state.car.id });
   if (!detailedInput.checked) query.set("detailed", "0");
@@ -637,12 +663,7 @@ element<HTMLInputElement>("upload").addEventListener("change", (event) => {
   if (input.files?.[0]) upload(input.files[0]);
   input.value = "";
 });
-element<HTMLInputElement>("spec").addEventListener("change", (event) => {
-  const input = event.target as HTMLInputElement;
-  if (input.files?.[0]) uploadSpec(input.files[0]);
-  input.value = "";
-});
-clearSpecButton.addEventListener("click", clearSpec);
+element("clear-spec").addEventListener("click", clearSpec);
 element<HTMLInputElement>("spec-mip").addEventListener("change", (event) => {
   const input = event.target as HTMLInputElement;
   if (input.files?.[0]) convertSpec(input.files[0]);

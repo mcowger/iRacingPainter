@@ -34,6 +34,8 @@ form, .row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
 .toggle:has(:focus-visible) { outline: 2px solid #4c8dff; }
 .hint { margin: 4px 0; color: #9aa1ab; font-size: 12px; }
 #source { margin: 6px 0; overflow-wrap: anywhere; }
+#spec-row[hidden] { display: none; }
+#spec-source { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 #source:empty, .hint:empty { display: none; }
 #save { margin-bottom: 8px; }
 #browser { margin-top: 8px; border: 1px solid #31353d; border-radius: 6px; overflow: hidden; }
@@ -83,7 +85,7 @@ canvas:active { cursor: grabbing; }
   aside > * { flex: none; }
   aside > .row { order: 0; }
   #angles { order: 1; margin: 0 0 8px; }
-  #source, #save { order: 2; }
+  #source, #spec-row, #save { order: 2; }
   #browser { order: 3; margin: 0; }
   details { order: 4; }
   #maps { display: grid; grid-template-columns: 2fr 3fr; gap: 8px; align-items: center; }

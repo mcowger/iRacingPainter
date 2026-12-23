@@ -769,9 +769,10 @@ export class Renderer {
 
   private surfaceTargets(width: number, height: number) {
     return {
-      mesh: this.target(width, height, ["rgba32f", "rgba32f", "rgba32f"], { depth: true }),
-      shell: this.target(width, height, ["rgba32f", "rgba32f", "rgba32f"], { depth: true }),
-      surfaces: this.target(width, height, ["rgba32f", "rgba32f", "rgba32f"]),
+      // Point, paint coordinates, normal. Only the point of the shell is read.
+      mesh: this.target(width, height, ["rgba32f", "rgba32f", "rgba16f"], { depth: true }),
+      shell: this.target(width, height, ["rgba32f"], { depth: true }),
+      surfaces: this.target(width, height, ["rgba32f", "rgba32f", "rgba16f"]),
     };
   }
 

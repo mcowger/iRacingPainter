@@ -107,7 +107,7 @@ dist/irpaint render livery.png --car 911 --background hangar --output hangar.jpg
 
 ### Spec maps
 
-To see a paint with a spec map, give its TGA to `irpaint render --spec`, or in the web viewer press **Apply spec map**, or pick a `car_spec_<customer>.tga` from the file list (it is reloaded when saved, and `&spec=<path>` links to it). The TGA must be 1024 or 2048 pixels square: red is metallic, green roughness, blue clear coat and alpha the specular mask ([iRacing's description](https://www.iracing.com/custom-paint-textures/)).
+To see a paint with a spec map, give its TGA to `irpaint render --spec`, or in the web viewer open a `car_spec.tga` or `car_spec_<customer>.tga` as you would a paint: pick it from the file list (it is reloaded when saved, and `&spec=<path>` links to it), or upload or drop it, and save it to the server. The TGA must be 1024 or 2048 pixels square: red is metallic, green roughness, blue clear coat and alpha the specular mask ([iRacing's description](https://www.iracing.com/custom-paint-textures/)).
 
 ```sh
 dist/irpaint render car_123456.tga --car 911 --spec car_spec_123456.tga --output shiny.png
