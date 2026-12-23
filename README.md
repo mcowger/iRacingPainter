@@ -156,7 +156,7 @@ To have the container download the data itself, mount a volume at `/data` instea
 
 ### Releases
 
-Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests, builds the program for each platform with `viewer/release.sh`, pushes the Docker image, and publishes a release with the archives, `cars.irpack` and checksums. A tag with a hyphen, such as `v1.0.0-rc1`, makes a pre-release.
+Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests, builds the program for each platform with `viewer/release.sh`, pushes the Docker image, and publishes a release with the archives, `irpaint-capture.exe`, `cars.irpack` and checksums. A tag with a hyphen, such as `v1.0.0-rc1`, makes a pre-release.
 
 ## How it works
 
@@ -241,7 +241,7 @@ The iRacing PC must be awake and unlocked, with nothing covering Paint Shop. Lea
 
 ### Cars captured by others
 
-Someone who owns a car can capture it on their own iRacing PC with `irpaint-capture.exe`, built by the [`capture`](.github/workflows/capture.yml) workflow. It is a single file with Python and Tesseract inside, so nothing has to be installed, and it needs no second machine, `.env`, VNC or SSH. Instructions to send them:
+Someone who owns a car can capture it on their own iRacing PC with `irpaint-capture.exe`, attached to each [release](https://github.com/mcowger/iRacingPainter/releases) and built by the [`capture`](.github/workflows/capture.yml) workflow. It is a single file with Python and Tesseract inside, so nothing has to be installed, and it needs no second machine, `.env`, VNC or SSH. Instructions to send them:
 
 1. Use a main screen of at least 1920×1080 with Windows display scaling at 100%.
 2. Start the iRacing UI, on its main page.

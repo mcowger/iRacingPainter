@@ -10,7 +10,11 @@ permissions:
   packages: write
 
 jobs:
+  capture:
+    uses: ./.github/workflows/capture.yml
+
   release:
+    needs: capture
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -29,6 +33,13 @@ jobs:
           bun install --frozen-lockfile
           bun run test
           bun run typecheck
+
+      # Before release.sh, so that SHA256SUMS covers it.
+      - name: Fetch the capture program
+        uses: actions/download-artifact@v7
+        with:
+          name: irpaint-capture-windows-x64
+          path: dist/release
 
       - name: Build the release files
         run: viewer/release.sh "$GITHUB_REF_NAME"
@@ -87,6 +98,9 @@ jobs:
 
           \`irpaint --web\` serves the web interface; \`irpaint render\` works from the command line
           (\`irpaint --help\`).
+
+          To capture a car you own, run \`irpaint-capture.exe\` on your Windows iRacing PC. See
+          [the instructions]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md#cars-captured-by-others).
 
           The program is not signed. On macOS, run \`xattr -d com.apple.quarantine irpaint\`
           before the first start. On Windows, SmartScreen may ask you to confirm.

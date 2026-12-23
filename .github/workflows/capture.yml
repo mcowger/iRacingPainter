@@ -2,6 +2,7 @@
 name: capture
 
 on:
+  workflow_call:
   workflow_dispatch:
   pull_request:
     paths: ["capture_tools/**", ".github/workflows/capture.yml"]
@@ -17,7 +18,7 @@ jobs:
 
       - name: Build
         shell: pwsh
-        run: capture_tools/build_windows.ps1 -Version $env:GITHUB_SHA
+        run: capture_tools/build_windows.ps1 -Version "${{ github.ref_type == 'tag' && github.ref_name || github.sha }}"
 
       - uses: actions/upload-artifact@v6
         with:
