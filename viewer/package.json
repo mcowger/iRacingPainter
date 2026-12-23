@@ -6,8 +6,11 @@
     "dev": "bun --watch src/web/server.ts --data ../dist/cars.irpack --root ..",
     "bake": "cd .. && uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/bake_pack.py viewer/.stage",
     "pack": "bun pack.ts .stage ../dist/cars.irpack",
+    "bake:full": "cd .. && uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/bake_pack.py viewer/.stage-full --screenshots",
+    "pack:full": "bun pack.ts .stage-full ../captures/cars-full.irpack",
     "compile": "bun build --compile src/cli/main.ts --outfile ../dist/irpaint",
-    "cars": "bun run bake && bun run pack",
+    "cars": "bun run bake && bun run pack && bun run bake:full && bun run pack:full",
+    "publish-cars": "bash ../capture_tools/publish_cars.sh",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },

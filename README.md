@@ -79,11 +79,11 @@ These are in `capture_tools/`.
 | `irpaint render` and friends | command-line renderer (no GPU needed) |
 | `irpaint --web` | web server with a live 3D preview (needs WebGL2 in the browser) |
 
-Both read `dist/cars.irpack`. With the captures, `bun run cars` rebuilds it.
+Both read `dist/cars.irpack`. With the captures, `bun run cars` rebuilds it and `captures/cars-full.irpack`.
 
 The program looks for `cars.irpack` beside itself; `--data` or `IRPAINT_DATA` points elsewhere. `irpaint download` puts it there: a released one gets the file from its own release, and one built from source gets the latest. `IRPAINT_DATA_URL` downloads from somewhere else.
 
-The web page shows **Update car data** when the file differs from the latest release's (going by its `SHA256SUMS`). A newer file in a format the program cannot read is refused, and the old one kept.
+The web page shows **Update car data** when the file differs from the latest release's (going by its `SHA256SUMS`), and the server can write both the file and its folder. A newer file in a format the program cannot read is refused, and the old one kept.
 
 ### Command line
 
@@ -154,7 +154,7 @@ To have the container download the data itself, mount a volume at `/data` instea
 
 ### Development
 
-`bun run test` and `bun run typecheck`, in `viewer/`. `src/core/render.ts` (software) and `src/web/gl.ts` (WebGL2) implement the same steps as `preview_angle.py`; change them together. After adding or rebuilding a car, run `bun run cars`. It bakes only cars whose captures, model, bake code or options changed since they were last baked; `bun run bake --force && bun run pack` bakes them all again. `bun run dev` runs the web server from source and reloads it, and the open page, when the code changes.
+`bun run test` and `bun run typecheck`, in `viewer/`. `src/core/render.ts` (software) and `src/web/gl.ts` (WebGL2) implement the same steps as `preview_angle.py`; change them together. After adding or rebuilding a car, run `bun run publish-cars "<commit message>"`. It runs `bun run cars`, commits and pushes the `captures` repository with `cars-full.irpack`, then commits `dist/cars.irpack` and the submodule here. `bun run cars` alone builds both files without committing. It bakes only cars whose captures, model, bake code or options changed since they were last baked; add `--force` to `bun run bake` or `bun run bake:full`, then pack, to bake them all again. `bun run dev` runs the web server from source and reloads it, and the open page, when the code changes.
 
 ### Releases
 
@@ -178,13 +178,7 @@ Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests
 
 `preview.py` and `preview_angle.py` use the captured pictures. `dist/cars.irpack` must not contain any, so `bake_lighting.py` averages all the views into textures on the car's surface, and draws each view's lighting from those. `bake_wheels.py` fits a turned surface to each wheel, so that its views line up and keep the lettering and spokes sharp. The floor shadow of the captured angles is a mix of blurred shadows of the car's shape, weighted to match the captures. Paint lands in the same place, but highlights are softer, trim is blurrier, glass is a dark tint, and thin parts such as antennas are missing. In some views the 911's windscreen is missing too.
 
-With the captures, `bake_pack.py --screenshots` keeps the pictures instead, for the best quality. Do not publish the result:
-
-```sh
-uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/bake_pack.py \
-  viewer/.stage-full --screenshots
-cd viewer && bun pack.ts .stage-full ../captures/cars-full.irpack
-```
+With the captures, `bun run cars` also builds `captures/cars-full.irpack`, with `bake_pack.py --screenshots`, which keeps the pictures for the best quality. Do not publish that file outside the private captures repository.
 
 The captures repository already has that file, and the viewer finds it there. Without a checkout, **Get detailed captures** on the web page, or `irpaint download --detailed`, fetches it beside `cars.irpack`, and the page later offers **Update detailed captures** when it differs. Both need a GitHub login that can read the captures repository: `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth login` on the server. With `--host 0.0.0.0`, anyone who can reach the page can make the server fetch the file and view it. The web page uses it by default; turn off **Detailed captures** under the car list for the regular data. On the command line, use `irpaint render --detailed`. The switch only appears when the file is present; `irpaint cars` also says whether it is. To keep the file elsewhere, set `IRPAINT_DETAILED_DATA`.
 
@@ -237,9 +231,9 @@ The iRacing PC must be awake and unlocked, with nothing covering Paint Shop. Lea
 
 4. Preview a paint from a few angles, and compare with the `reference.png` files if you captured them.
 
-5. Run `bun run cars` in `viewer/` to add it to the [packaged viewer](#packaged-viewer-cli-and-web).
+5. Run `bun run publish-cars "feat: add <car>"` in `viewer/`. It adds the car to both data files of the [packaged viewer](#packaged-viewer-cli-and-web), commits and pushes the captures and model with `cars-full.irpack` in the `captures` repository, then commits `dist/cars.irpack` and the submodule here.
 
-6. Add the car to the table above. Commit the captures and model in the `captures` repository, then `dist/cars.irpack` and the updated submodule here.
+6. Add the car to the table above, commit that, and push.
 
 ### Cars captured by others
 

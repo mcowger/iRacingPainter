@@ -1,11 +1,14 @@
 /** Tests that need dist/cars.irpack are skipped without it. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { encode } from "fast-png";
 import { filter, unfilter } from "../src/core/format.ts";
 import { decodeImage } from "../src/core/image.ts";
+import { Pack } from "../src/core/pack.ts";
 import { adjacentView } from "../src/core/presets.ts";
 
 const data = join(import.meta.dir, "../../dist/cars.irpack");
@@ -123,6 +126,17 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     fetch: (request) => new Response(request.url.endsWith("/cars.irpack") ? Bun.file(data) : "not a data file"),
   });
 
+  const full = join(import.meta.dir, "../../captures/cars-full.irpack");
+  test.skipIf(!existsSync(full) || !existsSync(data))("the detailed captures hold the same cars as the data file", () => {
+    const ids = (path: string) => {
+      const pack = Pack.open(path);
+      const found = pack.cars.map((car) => car.info.id);
+      pack.close();
+      return found;
+    };
+    expect(ids(full)).toEqual(ids(data));
+  });
+
   test("download writes the data file, and keeps nothing else", async () => {
     using host = served();
     const good = join(scratch, "downloaded", "cars.irpack");
@@ -176,6 +190,13 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
       const origin = new TextDecoder().decode(value).match(/http:\/\/[\d.]+:\d+/)![0];
       const updates = async () => (await fetch(`${origin}/api/updates`)).json();
       expect(await updates()).toEqual({ data: true, detailed: null });
+      // The file alone being writable is not enough: a download is renamed into its folder.
+      chmodSync(dirname(local), 0o555);
+      expect((await updates()).data).toBe(false);
+      chmodSync(dirname(local), 0o755);
+      chmodSync(local, 0o444);
+      expect((await updates()).data).toBe(false);
+      chmodSync(local, 0o644);
       const done = await fetch(`${origin}/api/download?which=data`, { method: "POST", headers: { "x-irpaint": "1" } });
       expect(done.status).toBe(200);
       expect(await Bun.file(local).bytes()).toEqual(published);
