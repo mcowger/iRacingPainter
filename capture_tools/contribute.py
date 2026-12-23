@@ -95,6 +95,9 @@ def preflight(client, car: str, check: Path) -> None:
         sweep_capture.select_car(client, scratch, car)
     except sweep_capture.CarNotFound as error:
         raise sweep_capture.CarNotFound(f"You do not own the {car}: Paint Shop does not list it.") from error
+    except RuntimeError as error:
+        client.captureRegion(str(check), *client.reference_window)
+        raise RuntimeError(f"{error}; see {check}") from error
     if sweep_capture.toggle_on(client, scratch, DECALS_TOGGLE_REGION):
         raise RuntimeError("turn off Show Custom Decals in Paint Shop, then run again")
     client.captureRegion(str(check), *client.reference_window)
