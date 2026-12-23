@@ -6,6 +6,7 @@ RUN bun install --frozen-lockfile --production
 COPY viewer/tsconfig.json ./
 COPY viewer/src ./src
 COPY viewer/backgrounds ./backgrounds
+COPY capture_tools/car_paths.json ../capture_tools/
 ARG TARGETARCH
 ARG VERSION=""
 RUN bun build --compile --target="bun-linux-$([ "$TARGETARCH" = arm64 ] && echo arm64 || echo x64)" \

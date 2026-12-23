@@ -23,6 +23,7 @@ const azimuthInput = element<HTMLInputElement>("azimuth");
 const elevationInput = element<HTMLInputElement>("elevation");
 const detailedInput = element<HTMLInputElement>("detailed");
 const lockInput = element<HTMLInputElement>("lock");
+const allFoldersInput = element<HTMLInputElement>("all-folders");
 const backgroundSelect = element<HTMLSelectElement>("background");
 const canvas = element<HTMLCanvasElement>("view");
 const badge = element("badge");
@@ -399,9 +400,17 @@ async function upload(file: File) {
   }
 }
 
+let shownFolder = "";
+let browseSerial = 0;
+
 async function browse(folder?: string) {
-  const query = folder ? `?dir=${encodeURIComponent(folder)}` : "";
-  const { dir, parent, entries } = await (await request(`/api/browse${query}`)).json();
+  const serial = ++browseSerial;
+  const query = new URLSearchParams();
+  if (folder) query.set("dir", folder);
+  if (!allFoldersInput.checked) query.set("car", carSelect.value);
+  const { dir, parent, entries } = await (await request(`/api/browse?${query}`)).json();
+  if (serial !== browseSerial) return;
+  shownFolder = dir;
   element("folder").textContent = dir || "Folders";
   const item = (label: string, path: string, directory: boolean) => {
     const button = document.createElement("button");
@@ -527,7 +536,11 @@ azimuthInput.addEventListener("input", () => orbit(Number(azimuthInput.value), c
 elevationInput.addEventListener("input", () => orbit(current().azimuth, Number(elevationInput.value)));
 new ResizeObserver(() => draw()).observe(canvas);
 
-carSelect.addEventListener("change", () => loadCar(version(carSelect.value)).catch(report));
+carSelect.addEventListener("change", () => {
+  loadCar(version(carSelect.value)).catch(report);
+  browse(shownFolder).catch(report);
+});
+allFoldersInput.addEventListener("change", () => browse(shownFolder).catch(report));
 detailedInput.addEventListener("change", () => loadCar(version(carSelect.value)).catch(report));
 element<HTMLFormElement>("open").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -588,6 +601,7 @@ async function start() {
     state.golden = car.views.find((v) => v.name === named) ?? car.views[0];
   }
   lockInput.checked = query.get("lock") === "1";
+  carSelect.value = car.id;
   browse().catch(report);
   backgroundSelect.append(...BACKGROUNDS.map((b) => new Option(b.name, b.id)));
   chooseBackground(query.get("background") ?? "").catch(report);
