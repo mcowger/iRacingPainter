@@ -6,7 +6,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { encode } from "fast-png";
-import { filter, unfilter } from "../src/core/format.ts";
+import { filter, HEADER_BYTES, type PackIndex, unfilter } from "../src/core/format.ts";
 import { decodeImage } from "../src/core/image.ts";
 import { Pack } from "../src/core/pack.ts";
 import { adjacentView } from "../src/core/presets.ts";
@@ -64,6 +64,34 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     const missing = await spawn(["views", "-c", "963", "--detailed", "--json"], { IRPAINT_DATA: data, IRPAINT_DETAILED_DATA: "/missing" });
     expect(missing.code).toBe(1);
     expect((await run("cars", "--detailed")).code).toBe(2);
+  }, 30_000);
+
+  test("detailed captures are used by default for the cars they have", async () => {
+    // An index without blobs is enough to list views. One view fewer shows which file was read.
+    const source = Buffer.from(await Bun.file(data).bytes());
+    const index = JSON.parse(Bun.zstdDecompressSync(source.subarray(HEADER_BYTES, HEADER_BYTES + source.readUInt32LE(8))).toString()) as PackIndex;
+    const [car, absent] = index.cars;
+    const regular = car.views.length;
+    const encoded = Bun.zstdCompressSync(JSON.stringify({ ...index, cars: [{ ...car, views: car.views.slice(0, -1) }] }));
+    const header = Buffer.from(source.subarray(0, HEADER_BYTES));
+    header.writeUInt32LE(encoded.length, 8);
+    const partial = join(scratch, "partial.irpack");
+    writeFileSync(partial, Buffer.concat([header, encoded]));
+    const broken = join(scratch, "broken.irpack");
+    writeFileSync(broken, "not a data file");
+
+    const views = async (id: string, detailed: string, ...args: string[]) => {
+      const { stdout, code } = await spawn(["views", "-c", id, "--json", ...args], { IRPAINT_DATA: data, IRPAINT_DETAILED_DATA: detailed });
+      expect(code).toBe(0);
+      const result = JSON.parse(stdout);
+      return { count: result.views.length, warnings: result.warnings.length };
+    };
+    expect(await views(car.id, partial)).toEqual({ count: regular - 1, warnings: 0 });
+    expect(await views(car.id, partial, "--no-detailed")).toEqual({ count: regular, warnings: 0 });
+    expect(await views(car.id, partial, "--data", data)).toEqual({ count: regular, warnings: 0 });
+    expect(await views(absent.id, partial)).toEqual({ count: absent.views.length, warnings: 0 });
+    expect(await views(car.id, broken)).toEqual({ count: regular, warnings: 1 });
+    expect((await spawn(["cars", "--detailed", "--no-detailed"])).code).toBe(2);
   }, 30_000);
 
   test("renders several golden views, inferring the car from the folder", async () => {

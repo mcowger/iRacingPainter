@@ -39,9 +39,11 @@ Render options:
   -w, --width <px>       output width (default: 1900; sheet: 1600)
 
 Common options:
-  -d, --detailed         use the captured pictures, for the best quality. Needs cars-full.irpack beside the
-                         program or in captures/, or IRPAINT_DETAILED_DATA; "irpaint cars" says if it is there
-      --data <file>      data file (default: cars.irpack beside the program, or IRPAINT_DATA)
+  -d, --detailed         require the captured pictures, which give the best quality. They are used by default for
+                         cars in cars-full.irpack, if it is beside the program or in captures/, or
+                         IRPAINT_DETAILED_DATA; "irpaint cars" says if it is there
+      --no-detailed      use the regular data file even so
+      --data <file>      use only this data file (default: cars.irpack beside the program, or IRPAINT_DATA)
       --json             machine-readable output; errors are {"error": "..."} on stderr
   -h, --help
 
@@ -74,6 +76,7 @@ const parse = () => {
         width: { type: "string", short: "w" },
         data: { type: "string" },
         detailed: { type: "boolean", short: "d" },
+        "no-detailed": { type: "boolean" },
         json: { type: "boolean" },
         help: { type: "boolean", short: "h" },
       },
@@ -98,15 +101,30 @@ function listCars(pack: Pack, options: Options) {
   const detailed = findDetailedPack() !== undefined;
   if (options.json) return console.log(JSON.stringify({ cars, detailed }));
   for (const car of cars) console.log(`${car.id.padEnd(20)} ${car.name} (${car.views} views)`);
-  console.log(`\ndetailed captures: ${detailed ? "available with --detailed" : "not installed"}`);
+  console.log(`\ndetailed captures: ${detailed ? "installed, used by default" : "not installed"}`);
 }
 
-function listViews(car: Car, options: Options) {
+/** The same car from the detailed captures, if they are installed and have it, unless the options choose the data. */
+function preferDetailed(car: Car, options: Options, warnings: string[]): Car {
+  if (options.detailed || options["no-detailed"] || options.data) return car;
+  try {
+    const path = findDetailedPack();
+    return (path && Pack.open(path).cars.find((c) => c.info.id === car.info.id)) || car;
+  } catch (error) {
+    warnings.push(`detailed captures are unavailable: ${(error as Error).message}`);
+    return car;
+  }
+}
+
+function listViews(regular: Car, options: Options) {
+  const warnings: string[] = [];
+  const car = preferDetailed(regular, options, warnings);
   const describe = (v: { name: string; azimuth: number; elevation: number }) =>
     ({ view: v.name, azimuth: rounded(v.azimuth), elevation: rounded(v.elevation) });
   const named = presets(car.info).map((p) => ({ preset: p.name, ...describe(p.view) }));
   const views = car.info.views.map(describe);
-  if (options.json) return console.log(JSON.stringify({ car: car.info.id, presets: named, views }));
+  if (options.json) return console.log(JSON.stringify({ car: car.info.id, presets: named, views, warnings }));
+  for (const warning of warnings) console.error(`warning: ${warning}`);
   console.log(`${car.info.name}\n\npresets:`);
   for (const p of named)
     console.log(`  ${p.preset.padEnd(18)} ${p.view.padEnd(10)} azimuth ${p.azimuth}  elevation ${p.elevation}`);
@@ -151,14 +169,14 @@ async function render(pack: Pack, paintPath: string, options: Options) {
   const inferred = pack.cars.find((c) => c.info.id === folder);
   if (!options.car && !inferred)
     throw new UsageError(`--car is required; choose from: ${pack.cars.map((c) => c.info.id).join(", ")}`);
-  const car = options.car ? pack.car(options.car) : inferred!;
+  const warnings: string[] = [];
+  const car = preferDetailed(options.car ? pack.car(options.car) : inferred!, options, warnings);
 
   const file = Bun.file(paintPath);
   if (!(await file.exists())) throw new Error(`paint not found: ${paintPath}`);
   const image = await decodeImage(await file.bytes()).catch((error) => {
     throw new Error(`cannot read ${paintPath}: ${error.message}`);
   });
-  const warnings: string[] = [];
   if (image.width !== image.height) warnings.push(`paint is ${image.width}x${image.height}; iRacing paints are square`);
   const paint = makeTexture(image);
   const scene = options.background === undefined ? undefined : await loadScene(options.background);
@@ -249,6 +267,7 @@ async function main() {
     throw new UsageError(takesFile ? `${command} takes one file` : `${command} takes no arguments`);
   if (command === "spec2mip") return spec2mip(rest[0], values);
   if (values.detailed && values.data) throw new UsageError("--detailed cannot be combined with --data");
+  if (values.detailed && values["no-detailed"]) throw new UsageError("--detailed cannot be combined with --no-detailed");
   if (command === "download") return download(values);
   const detailed = values.detailed ? findDetailedPack() : undefined;
   if (values.detailed && !detailed)
