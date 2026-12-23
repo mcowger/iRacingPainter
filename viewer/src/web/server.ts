@@ -4,6 +4,7 @@ import { type Dirent, type Stats, unwatchFile, watchFile } from "node:fs";
 import { mkdir, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { BACKGROUND_FILES } from "../core/background-files.ts";
 import { dataUrl, downloadData, downloadTarget, findDetailedPack, findPack, MissingDataError } from "../core/data.ts";
 import { decodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
 import { type Car, Pack } from "../core/pack.ts";
@@ -285,6 +286,9 @@ async function api(request: Request, url: URL): Promise<Response> {
     const missing = pack ? undefined : { url: dataUrl(), target: downloadTarget(values.data) };
     return Response.json({ cars: carList(pack), detailed: carList(detailedPack), roots, missing });
   }
+  if (parts[0] === "background" && Object.hasOwn(BACKGROUND_FILES, parts[1]))
+    return new Response(Bun.file(BACKGROUND_FILES[parts[1]]),
+      { headers: { "content-type": "image/jpeg", "cache-control": "no-cache" } });
   if (parts[0] === "browse") return browse(url);
   if (parts[0] === "watch") return watch(request, url);
   if (parts[0] === "paint") return pixels(await Bun.file((await paintFile(url.searchParams.get("path"))).path).bytes());

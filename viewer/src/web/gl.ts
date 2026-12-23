@@ -1,4 +1,5 @@
 /** WebGL2 version of core/render.ts: the same steps, run on the GPU. */
+import { type Background, MAX_WALLS, type Placement, placeBackground } from "../core/background.ts";
 import { NO_PAINT, UV_STEPS, type CarEntry, type ViewEntry } from "../core/format.ts";
 import type { Rgb } from "../core/rgb.ts";
 import {
@@ -199,11 +200,38 @@ void main() {
   color = vec4(total / weights);
 }`;
 
-const COMPOSITE_FS = `${COMMON}
+// render.ts scenery.
+const SCENERY = `
+uniform sampler2D panorama;
+uniform vec4 walls[${MAX_WALLS}];
+uniform float wallCount, ground, turn, gain, strength;
+uniform vec3 pivot;
+vec3 scenery(vec3 from, vec3 ray) {
+  float near = max(0.0, -dot(from.xy, ray.xy) / max(dot(ray.xy, ray.xy), 1e-12));
+  float wall = 1e30;
+  for (int i = 0; i < int(wallCount); i++) {
+    vec2 edge = walls[i].zw - walls[i].xy;
+    float facing = ray.x * edge.y - ray.y * edge.x;
+    if (facing >= 0.0) continue;
+    vec2 r = walls[i].xy - from.xy;
+    float t = (r.x * edge.y - r.y * edge.x) / facing;
+    float along = (r.x * ray.y - r.y * ray.x) / facing;
+    // A little over, so that no ray slips between two walls.
+    if (t >= near && t < wall && along >= -1e-4 && along <= 1.0001) wall = t;
+  }
+  float distance = ray.z < 0.0 ? min(wall, (ground - from.z) / ray.z) : wall;
+  if (distance >= 1e30) distance = near;
+  vec3 p = from + ray * distance - pivot;
+  vec2 at = vec2(fract(0.5 - (atan(p.y, p.x) - turn) / 6.283185307), acos(p.z / length(p)) / 3.141592654);
+  return toLinear(textureLod(panorama, at, 0.0).rgb) * gain;
+}
+`;
+
+const COMPOSITE_FS = `${COMMON}${SCENERY}
 uniform sampler2D points, attributes, light, shade, other, paint, shadow, plate0, plate1;
 uniform mat3 rotation, rotation0, rotation1;
 uniform vec3 center, center0, center1, dim;
-uniform float focal, ground;
+uniform float focal, scene;
 uniform vec2 principal, size, share, sourceFocal, sourcePrincipal, plateSize;
 out vec4 color;
 
@@ -245,13 +273,40 @@ void main() {
     return;
   }
   vec3 ray = transpose(rotation) * vec3((pixel - principal) / focal, 1.0);
+  if (scene > 0.5) {
+    float darken = ray.z < 0.0 ? texture(shadow, at).r : 0.0;
+    color = vec4(toEncoded(scenery(center, ray) * (1.0 - darken * strength)), 1.0);
+    return;
+  }
   float distance = (ground - center.z) / ray.z;
   bool sky = !(distance > 0.0 && distance <= 1e4);
   vec3 target = sky ? ray : center + ray * distance;
-  vec3 scene = plate(plate0, rotation0, center0, sourceFocal.x, target, sky) * share.x;
-  if (share.y > 0.0) scene += plate(plate1, rotation1, center1, sourceFocal.y, target, sky) * share.y;
+  vec3 backdrop = plate(plate0, rotation0, center0, sourceFocal.x, target, sky) * share.x;
+  if (share.y > 0.0) backdrop += plate(plate1, rotation1, center1, sourceFocal.y, target, sky) * share.y;
   float shaded = sky ? 0.0 : texture(shadow, at).r;
-  color = vec4(toEncoded(scene * (1.0 - shaded * dim)), 1.0);
+  color = vec4(toEncoded(backdrop * (1.0 - shaded * dim)), 1.0);
+}`;
+
+// render.ts renderGolden with a scene: replace what is outside the car.
+const GOLDEN_SCENE_FS = `${COMMON}${SCENERY}
+uniform sampler2D appearance, white, plate, outline;
+uniform mat3 rotation;
+uniform vec3 center;
+uniform float focal;
+uniform vec2 principal, size;
+out vec4 color;
+void main() {
+  vec2 pixel = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
+  ivec2 p = ivec2(pixel);
+  if (texelFetch(outline, p, 0).r > 0.0) {
+    color = texelFetch(appearance, p, 0);
+    return;
+  }
+  vec3 ray = transpose(rotation) * vec3((pixel - principal) / focal, 1.0);
+  float lit = dot(toLinear(texelFetch(white, p, 0).rgb), vec3(1.0));
+  float empty = dot(toLinear(texelFetch(plate, p, 0).rgb), vec3(1.0));
+  float darken = ray.z < 0.0 ? 1.0 - min(1.0, lit / max(empty, 1e-3)) : 0.0;
+  color = vec4(toEncoded(scenery(center, ray) * (1.0 - darken * strength)), 1.0);
 }`;
 
 // Keep only the depth, which is in the alpha channel.
@@ -297,14 +352,17 @@ interface Program {
   uniforms: Map<string, { location: WebGLUniformLocation; type: number }>;
 }
 
-type Value = number | number[] | Int32Array | WebGLTexture;
+type Value = number | number[] | Int32Array | Float32Array | WebGLTexture;
 
 type Format = "rgb8" | "rgba8" | "r8" | "r32f" | "rgba16f" | "rgba32f";
 
 export class Renderer {
   private gl: WebGL2RenderingContext;
-  private programs: Record<"geometry" | "resolve" | "paint" | "golden" | "source" | "depth" | "shadow" | "blur" | "composite" | "blit", Program>;
+  private programs: Record<"geometry" | "resolve" | "paint" | "golden" | "goldenScene" | "source" | "depth" | "shadow" | "blur" | "composite" | "blit", Program>;
   private car?: CarEntry;
+  private points?: Float32Array; // the car's shell
+  private background?: { background: Background; panorama: WebGLTexture };
+  private placed?: Placement;
   private mesh?: Mesh;
   private shell?: Mesh;
   private sources = new Map<string, Source>();
@@ -324,6 +382,7 @@ export class Renderer {
       resolve: this.link(FULL_VS, RESOLVE_FS),
       paint: this.link(FULL_VS, PAINT_FS),
       golden: this.link(FULL_VS, GOLDEN_FS),
+      goldenScene: this.link(FULL_VS, GOLDEN_SCENE_FS),
       source: this.link(FULL_VS, SOURCE_FS),
       depth: this.link(FULL_VS, DEPTH_FS),
       shadow: this.link(SHADOW_VS, SHADOW_FS),
@@ -371,6 +430,7 @@ export class Renderer {
         gl.bindTexture(gl.TEXTURE_2D, value);
         gl.uniform1i(location, unit++);
       } else if (value instanceof Int32Array) gl.uniform4iv(location, value);
+      else if (value instanceof Float32Array) gl.uniform4fv(location, value);
       else if (type === gl.FLOAT_MAT3) gl.uniformMatrix3fv(location, true, value as number[]);
       else if (type === gl.FLOAT_VEC3) gl.uniform3fv(location, value as number[]);
       else if (type === gl.FLOAT_VEC2) gl.uniform2fv(location, value as number[]);
@@ -490,9 +550,41 @@ export class Renderer {
     this.sources.clear();
     for (const plate of this.plates.values()) gl.deleteTexture(plate);
     this.car = car;
+    this.points = geometry.shell.position;
     this.mesh = this.upload(geometry.mesh.position, geometry.mesh.index, geometry.mesh.uv);
     this.shell = this.upload(geometry.shell.position, geometry.shell.index);
     this.plates = new Map([...plates].map(([orbit, image]) => [orbit, this.texture(image.width, image.height, "rgba8", image)]));
+    this.place();
+  }
+
+  get maxTextureSize(): number {
+    return this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
+  }
+
+  /** Show the car in a panorama, or in the captured backdrop when none is given. */
+  setBackground(background?: Background, image?: ImageBitmap) {
+    const gl = this.gl;
+    if (this.background) gl.deleteTexture(this.background.panorama);
+    this.background = undefined;
+    if (background && image) {
+      const panorama = this.texture(image.width, image.height, "rgb8", image);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      this.background = { background, panorama };
+    }
+    this.place();
+  }
+
+  private place() {
+    this.placed = this.background && this.car && placeBackground(this.background.background, this.car, this.points!);
+  }
+
+  /** `strength` is how much a fully cast shadow darkens. */
+  private sceneryUniforms(strength: number): Record<string, Value> {
+    const placed = this.placed!;
+    return {
+      panorama: this.background!.panorama, "walls[0]": placed.walls, wallCount: placed.walls.length / 4,
+      pivot: placed.center, ground: placed.ground, turn: placed.turn, gain: placed.gain, strength,
+    };
   }
 
   /** Takes the livery in linear light, as core/render.ts prepares it. */
@@ -641,7 +733,14 @@ export class Renderer {
     const source = this.appearance(view);
     this.resize(this.car!.width, this.car!.height);
     this.bind(null);
-    this.use(this.programs.blit, { image: source.appearance.textures[0], size: [this.canvas.width, this.canvas.height] });
+    const image = source.appearance.textures[0];
+    const size = [this.canvas.width, this.canvas.height];
+    if (this.placed)
+      this.use(this.programs.goldenScene, {
+        appearance: image, white: source.white, outline: source.outline, plate: this.plates.get(view.name.split("_")[0])!,
+        ...this.cameraUniforms(viewCamera(this.car!, view)), ...this.sceneryUniforms(this.placed.shadow),
+      });
+    else this.use(this.programs.blit, { image, size });
     this.fullscreen();
   }
 
@@ -712,6 +811,7 @@ export class Renderer {
 
     const backdrops = backdropSources(car, camera.center);
     const [first, second = first] = backdrops;
+    const dim = car.shadow.map((v) => 1 - v ** GAMMA);
     this.bind(null);
     this.use(this.programs.composite, {
       points: frame.surfaces.textures[0], attributes: frame.surfaces.textures[1],
@@ -723,8 +823,9 @@ export class Renderer {
       rotation1: second.camera.rotation.flat(), center1: second.camera.center,
       share: [first.share, backdrops.length > 1 ? second.share : 0],
       sourceFocal: [first.camera.focal, second.camera.focal], sourcePrincipal: first.camera.principal,
-      plateSize: [car.width, car.height], ground: car.ground,
-      dim: car.shadow.map((v) => 1 - v ** GAMMA),
+      plateSize: [car.width, car.height], ground: car.ground, dim,
+      scene: this.placed ? 1 : 0,
+      ...(this.placed && this.sceneryUniforms(((dim[0] + dim[1] + dim[2]) / 3) * this.placed.shadow)),
     });
     this.fullscreen();
   }

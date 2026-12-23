@@ -91,12 +91,14 @@ dist/irpaint views --car 963
 dist/irpaint render car_123456.tga --car 963 --sheet --output sheet.png
 dist/irpaint render livery.png --car p217 --view front-right --view rear-left-mid --output shot.png
 dist/irpaint render livery.png --car 911 --azimuth 30 --elevation 20 --output angle.jpg
+dist/irpaint render livery.png --car 911 --background hangar --output hangar.jpg
 ```
 
 - Paints can be TGA, PNG, JPEG, WebP, BMP, TIFF or GIF. `--car` can be left out if the paint sits in a folder named after the car, as in iRacing's `paint` directory.
 - **Golden angles** (`--view`) are the captured camera positions. Presets are `front`, `front-right`, `right` and so on around the car, each also with `-mid` and `-high`, plus `top` and `default`. A preset is the nearest captured view, so `front` can be some degrees off dead ahead; `irpaint views` lists the real angles.
 - **Free angles** (`--azimuth`, `--elevation`) are interpolated, like `preview_angle.py`.
 - `--sheet` puts several views in one image. `--json` gives machine-readable results and errors. Usage errors exit with 2, other errors with 1.
+- `--background garage`, `hangar` or `warehouse` puts the car in a [location](#backgrounds).
 
 ### Web
 
@@ -106,9 +108,17 @@ dist/irpaint --web --root ~/Documents/iRacing/paint
 
 Open the printed address, pick a car, then open a paint from the server's disk or upload one. Drag to rotate and scroll to zoom. The sidebar shows the captured angles as cameras around the car: pick a height in the side view, then a direction in the view from above, to see that exact view. Turn on **Lock to golden angles** to stay on captured views: dragging and the arrow keys then step to the neighbouring camera, and zoom and free angles are off (`&lock=1` in the address). A file opened from disk is reloaded whenever it is saved. `?car=<id>&paint=<path>` links straight to a paint.
 
+**Background** puts the car in a [location](#backgrounds) (`&background=<id>` in the address), and **Download image** saves the picture on screen as a PNG.
+
 An upload is only shown, unless you press **Save to server**. That keeps the file in `uploads/<car>/` inside the first `--root` folder (`--uploads` or `IRPAINT_UPLOADS` chooses another folder), where it is listed and reloaded like any other paint. An existing file is replaced only after you confirm. The **✕** beside a saved paint deletes it; files outside the uploads folder cannot be deleted from the page.
 
 Only paint images under the `--root` and uploads folders (default root: the current folder) can be opened. The server listens on this machine only; `--host 0.0.0.0` exposes it to the network, without any login, so anyone who can reach it can see those paints, and save and delete uploads.
+
+### Backgrounds
+
+Besides Paint Shop's backdrop, the car can stand in a service garage (`garage`), a hangar (`hangar`) or a warehouse (`warehouse`). The car keeps Paint Shop's lighting and reflections. The panoramas in `viewer/backgrounds/` are in Git LFS and built into the program. They are [Poly Haven](https://polyhaven.com)'s `autoshop_01`, `small_hangar_01` and `empty_warehouse_01`, released under CC0.
+
+Each is projected onto a flat floor and upright walls. To add one, list it in `viewer/src/core/background.ts` with the outline of its clear floor, traced on the panorama scaled to 2048×1024, and import its file in `background-files.ts`.
 
 ### Docker
 
