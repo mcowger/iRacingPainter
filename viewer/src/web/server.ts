@@ -413,7 +413,7 @@ const server = Bun.serve({
   idleTimeout: 60,
   maxRequestBodySize: MAX_UPLOAD,
   // Under --watch, also rebuild and reload the page when its files change. Host names are limited as for the API below.
-  development: process.execArgv.includes("--watch") && { allowedHosts: LOOPBACK.includes(host) ? [] : true },
+  development: process.execArgv.includes("--watch") && { console: true, allowedHosts: LOOPBACK.includes(host) ? [] : true },
   routes: {
     "/": index,
     "/api/*": async (request) => {

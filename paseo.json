@@ -12,7 +12,7 @@
   "scripts": {
     "web": {
       "type": "service",
-      "command": "bash -c 'exec bun --watch viewer/src/web/server.ts --data dist/cars.irpack --root \"${IRPAINT_ROOT:-.}\" --host \"${HOST:-127.0.0.1}\" --port \"$PASEO_PORT\"'"
+      "command": "bash -c 'exec > >(tee web.log) 2>&1; exec bun --watch viewer/src/web/server.ts --data dist/cars.irpack --root \"${IRPAINT_ROOT:-.}\" --host \"${HOST:-127.0.0.1}\" --port \"$PASEO_PORT\"'"
     },
     "build": {
       "command": "bash -c 'cd viewer && bun run compile'"
