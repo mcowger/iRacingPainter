@@ -298,7 +298,7 @@ out vec4 color;
 void main() {
   vec2 pixel = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
   ivec2 p = ivec2(pixel);
-  if (texelFetch(outline, p, 0).r > 0.0) {
+  if (texelFetch(outline, p, 0).r > 0.5) {
     color = texelFetch(appearance, p, 0);
     return;
   }
