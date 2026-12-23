@@ -25,6 +25,41 @@ export function closestView(car: CarEntry, azimuth: number, elevation: number): 
   return car.views.reduce((best, v) => (match(v) > match(best) ? v : best));
 }
 
+export interface Ring {
+  views: ViewEntry[]; // in order of azimuth
+  elevation: number;
+}
+
+/** The captured views grouped by the height they were captured from, lowest first. */
+export function rings(views: ViewEntry[]): Ring[] {
+  return [...Map.groupBy(views, (v) => v.name.split("_")[0]).values()]
+    .map((ring) => ({
+      views: ring.toSorted((a, b) => a.azimuth - b.azimuth),
+      elevation: ring.reduce((sum, v) => sum + v.elevation, 0) / ring.length,
+    }))
+    .sort((a, b) => a.elevation - b.elevation);
+}
+
+const turnBetween = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+
+/** The view of a ring that is closest in direction. */
+export const facing = (ring: Ring, azimuth: number) =>
+  ring.views.reduce((best, v) => (turnBetween(v.azimuth, azimuth) < turnBetween(best.azimuth, azimuth) ? v : best));
+
+/**
+ * The captured view next to one: `turn` steps around its ring towards higher azimuth, `climb` rings up
+ * (negative for the other way). Climbing stops at the lowest and highest rings.
+ */
+export function adjacentView(views: ViewEntry[], from: ViewEntry, turn: number, climb: number): ViewEntry {
+  const all = rings(views);
+  const level = all.findIndex((r) => r.views.some((v) => v.name === from.name));
+  const ring = all[level].views;
+  const index = ring.findIndex((v) => v.name === from.name);
+  const turned = ring[(((index + turn) % ring.length) + ring.length) % ring.length];
+  const height = Math.max(0, Math.min(all.length - 1, level + climb));
+  return height === level ? turned : facing(all[height], turned.azimuth);
+}
+
 export function presets(car: CarEntry): Preset[] {
   const named: Preset[] = [{ name: "default", view: car.views[0] }];
   for (const { suffix, elevation } of HEIGHTS)

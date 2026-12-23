@@ -3,6 +3,7 @@
  * from above, nose up, of the cameras around it at that height.
  */
 import type { ViewEntry } from "../core/format.ts";
+import { facing, type Ring, rings } from "../core/presets.ts";
 
 interface Car {
   views: ViewEntry[];
@@ -56,8 +57,6 @@ function beside(elevation: number, radius = ARC): [number, number] {
 const aboveTransform = (azimuth: number) => `translate(${above(azimuth).join(" ")}) rotate(${azimuth}) scale(${CAMERA_SCALE})`;
 const besideTransform = (elevation: number) =>
   `translate(${beside(elevation).join(" ")}) rotate(${elevation - 90}) scale(${CAMERA_SCALE})`;
-const turnBetween = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
-
 function shape(tag: string, attributes: Record<string, string | number>): SVGElement {
   const made = document.createElementNS(SVG, tag);
   for (const [name, value] of Object.entries(attributes)) made.setAttribute(name, String(value));
@@ -109,9 +108,8 @@ export function cameraMap(side: SVGSVGElement, top: SVGSVGElement, caption: HTML
   }
 
   /** Change height, keeping as close as possible to the current direction. */
-  function climb(height: Height) {
-    pick(height.views.reduce((best, v) =>
-      turnBetween(v.azimuth, at.azimuth) < turnBetween(best.azimuth, at.azimuth) ? v : best));
+  function climb(height: Ring) {
+    pick(facing(height, at.azimuth));
   }
 
   function showHeight(height: Height) {
@@ -124,10 +122,7 @@ export function cameraMap(side: SVGSVGElement, top: SVGSVGElement, caption: HTML
     show(car: Car) {
       names.clear();
       for (const { name, view } of car.presets) names.set(view, names.has(view) ? `${names.get(view)}, ${name}` : name);
-      const orbits = Map.groupBy(car.views, (v) => v.name.split("_")[0]);
-      heights = [...orbits.values()]
-        .map((views) => ({ views, elevation: views.reduce((sum, v) => sum + v.elevation, 0) / views.length }))
-        .sort((a, b) => a.elevation - b.elevation);
+      heights = rings(car.views);
       shown = undefined;
       side.replaceChildren(
         group(SIDE_CAR, { transform: `translate(${PIVOT.join(" ")})` }),

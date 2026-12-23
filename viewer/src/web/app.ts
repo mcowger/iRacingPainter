@@ -1,5 +1,6 @@
 /** The page served by irpaint --web. */
 import { type CarEntry, type ViewEntry, unfilter } from "../core/format.ts";
+import { adjacentView, closestView } from "../core/presets.ts";
 import type { Rgb } from "../core/rgb.ts";
 import { type Geometry, MAX_ELEVATION, orbitCamera, SOURCES } from "../core/scene.ts";
 import { cameraMap } from "./cameras.ts";
@@ -20,6 +21,7 @@ const pathInput = element<HTMLInputElement>("path");
 const azimuthInput = element<HTMLInputElement>("azimuth");
 const elevationInput = element<HTMLInputElement>("elevation");
 const detailedInput = element<HTMLInputElement>("detailed");
+const lockInput = element<HTMLInputElement>("lock");
 const canvas = element<HTMLCanvasElement>("view");
 const badge = element("badge");
 const message = element("message");
@@ -33,6 +35,7 @@ const SETTLE_MS = 180;
 const RETRIES = 5;
 const NEARBY_VIEWS = 10; // kept ready on the GPU around the camera
 const PREFETCH_CONNECTIONS = 2; // browsers allow six in total
+const DRAG_STEPS = 16; // locked views passed by a drag across the whole picture
 
 const state = {
   car: undefined as CarInfo | undefined,
@@ -409,6 +412,7 @@ function saveLocation() {
   const query = new URLSearchParams({ car: state.car.id });
   if (!detailedInput.checked) query.set("detailed", "0");
   if (paint.path) query.set("paint", paint.path);
+  if (lockInput.checked) query.set("lock", "1");
   if (state.golden) query.set("view", state.golden.name);
   else {
     query.set("azimuth", String(Math.round(state.azimuth)));
@@ -426,8 +430,33 @@ canvas.addEventListener("pointerdown", (event) => {
   const { azimuth, elevation } = current();
   dragging = { x: event.clientX, y: event.clientY, azimuth, elevation };
 });
+/** Move to the neighbouring captured view. */
+function step(turn: number, climb: number) {
+  if (!state.car || !state.golden) return;
+  const next = adjacentView(state.car.views, state.golden, turn, climb);
+  if (next !== state.golden) showView(next);
+}
+
+/** While locked, only captured views can be shown, so start from the one closest to the camera. */
+function lock() {
+  azimuthInput.disabled = elevationInput.disabled = lockInput.checked;
+  if (lockInput.checked && !state.golden && state.car)
+    showView(closestView(state.car as unknown as CarEntry, state.azimuth, state.elevation));
+  else saveLocation();
+}
+
 canvas.addEventListener("pointermove", (event) => {
   if (!dragging) return;
+  if (lockInput.checked) {
+    const size = canvas.getBoundingClientRect().width / DRAG_STEPS;
+    const turn = Math.trunc((event.clientX - dragging.x) / size);
+    const climb = Math.trunc((event.clientY - dragging.y) / size);
+    dragging.x += turn * size;
+    dragging.y += climb * size;
+    for (let i = 0; i < Math.abs(turn); i++) step(Math.sign(turn), 0);
+    for (let i = 0; i < Math.abs(climb); i++) step(0, Math.sign(climb));
+    return;
+  }
   const degrees = 360 / canvas.getBoundingClientRect().width;
   const [dx, dy] = [event.clientX - dragging.x, event.clientY - dragging.y];
   if (state.golden && Math.hypot(dx, dy) < 3) return;
@@ -436,17 +465,20 @@ canvas.addEventListener("pointermove", (event) => {
 for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, () => (dragging = undefined));
 canvas.addEventListener("wheel", (event) => {
   event.preventDefault();
+  if (lockInput.checked) return; // captured views cannot be zoomed
   const { azimuth, elevation } = current();
   state.zoom = Math.max(0.5, Math.min(4, state.zoom * Math.exp(-event.deltaY * 0.0012)));
   orbit(azimuth, elevation);
 }, { passive: false });
 canvas.addEventListener("keydown", (event) => {
-  const step = { ArrowLeft: [5, 0], ArrowRight: [-5, 0], ArrowUp: [0, 3], ArrowDown: [0, -3] }[event.key];
-  if (!step) return;
+  const move = { ArrowLeft: [5, 0], ArrowRight: [-5, 0], ArrowUp: [0, 3], ArrowDown: [0, -3] }[event.key];
+  if (!move) return;
   event.preventDefault();
+  if (lockInput.checked) return step(Math.sign(move[0]), Math.sign(move[1]));
   const { azimuth, elevation } = current();
-  orbit(azimuth + step[0], elevation + step[1]);
+  orbit(azimuth + move[0], elevation + move[1]);
 });
+lockInput.addEventListener("change", lock);
 azimuthInput.addEventListener("input", () => orbit(Number(azimuthInput.value), current().elevation));
 elevationInput.addEventListener("input", () => orbit(current().azimuth, Number(elevationInput.value)));
 new ResizeObserver(() => draw()).observe(canvas);
@@ -511,9 +543,11 @@ async function start() {
     const named = car.presets.find((p) => p.name === query.get("view"))?.view ?? query.get("view");
     state.golden = car.views.find((v) => v.name === named) ?? car.views[0];
   }
+  lockInput.checked = query.get("lock") === "1";
   browse().catch(report);
   if (wanted) openPath(wanted);
   await loadCar(car);
+  lock();
 }
 
 start().catch(report);

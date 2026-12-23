@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { encode } from "fast-png";
 import { filter, unfilter } from "../src/core/format.ts";
 import { decodeImage } from "../src/core/image.ts";
+import { adjacentView } from "../src/core/presets.ts";
 
 const data = join(import.meta.dir, "../../dist/cars.irpack");
 const cli = join(import.meta.dir, "../src/cli/main.ts");
@@ -278,4 +279,14 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
       abort.abort();
     }, 15_000);
   });
+});
+
+test("steps to neighbouring captured views, around a ring and between heights", () => {
+  const view = (name: string, azimuth: number, elevation: number) => ({ name, azimuth, elevation }) as any;
+  const views = [view("orbit0_00", 0, 7), view("orbit0_01", 240, 7), view("orbit0_02", 120, 7),
+    view("orbit1_00", 10, 50), view("orbit1_01", 190, 50)];
+  const next = (from: number, turn: number, climb: number) => adjacentView(views, views[from], turn, climb).name;
+  expect([next(0, 1, 0), next(0, -1, 0), next(1, 1, 0)]).toEqual(["orbit0_02", "orbit0_01", "orbit0_00"]);
+  expect([next(1, 0, 1), next(3, 0, -1)]).toEqual(["orbit1_01", "orbit0_00"]);
+  expect([next(0, 0, -1), next(3, 0, 1)]).toEqual(["orbit0_00", "orbit1_00"]);
 });
