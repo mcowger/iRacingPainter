@@ -211,6 +211,20 @@ The iRacing PC must be awake and unlocked, with nothing covering Paint Shop. Lea
 
 6. Add the car to the table above. Commit the captures and model in the `captures` repository, then `dist/cars.irpack` and the updated submodule here.
 
+### Cars captured by others
+
+Someone who owns a car can capture it on their own iRacing PC with `irpaint-capture.exe`, built by the [`capture`](.github/workflows/capture.yml) workflow. It is a single file with Python and Tesseract inside, so nothing has to be installed, and it needs no second machine, `.env`, VNC or SSH. Instructions to send them:
+
+1. Use a main screen of at least 1920×1080 with Windows display scaling at 100%.
+2. Start the iRacing UI, on its main page.
+3. Run `irpaint-capture.exe`. Enter your customer ID, then part of the car's name, and pick the car from the matches. The program moves and resizes the iRacing window to 1920×1032 at the top left, and checks that Paint Shop offers the car before touching any paint.
+4. Press Enter, then leave the mouse and keyboard alone for up to half an hour. Ctrl+Alt+Q stops it, and running it again continues. Your own paint is set aside and restored.
+5. Upload `irpaint-<car>.zip` from your Desktop. It holds screenshots of the Paint Shop, which may show your name and car number.
+
+The program is not signed, so Windows SmartScreen asks for confirmation.
+
+To accept a zip, unpack it into `captures/`, then continue from step 2 above.
+
 ### If a capture goes wrong
 
 - **It stopped partway:** run the same command again. Finished views are kept.
@@ -230,7 +244,7 @@ Fixed-camera capture for iRacing Paint Shop using a coded-target calibration pai
 
 To capture cars, also:
 
-- a Windows PC with iRacing, OpenSSH server and a VNC server, and a 5120×1440 desktop; the scripts click at fixed positions on it
+- a Windows PC with iRacing, OpenSSH server and a VNC server, with the iRacing window moved to the top left and sized to 1920×1032 before capturing; the scripts click at fixed positions in it
 - `ssh` and `scp` on PATH, with key login to that PC
 - Python packages from `capture_tools/requirements.txt` (`Pillow`, `vncdotool==2.0.0`, `numpy`, `opencv-python-headless`, `pycolmap`, `scikit-image`, `scipy`)
 - `.env`, copied from `.env.example`, with that PC's SSH name, VNC address and VNC password
@@ -250,7 +264,7 @@ uv run --no-project --with-requirements capture_tools/requirements.txt --env-fil
 Defaults:
 
 - car: `Acura ARX-06 GTP`
-- viewport crop: `45 215 1900 735` (x y width height, native VNC pixels on the 5120×1440 desktop)
+- viewport crop: `42 186 1416 508` (x y width height, screen pixels, with the window at the top left and 1920×1032)
 - calibration texture: `2048×2048`
 - `3` wheel-down zoom ticks before each sweep for framing margin
 - vertical sweep: one `60` px drag right, then `18` drags down of `10` px (`--v-offset-px`, `--v-steps`, `--v-step-px`)
@@ -259,7 +273,7 @@ Defaults:
 
 ### Choosing the car
 
-`--car` accepts either the car's display name in Paint Shop (for example `"BMW M4 GT3 EVO"`) or its paint folder name (for example `bmwm4gt3`). Matching is case-insensitive, with unique substring matching. The mapping lives in `car_paths.json`; add new or renamed cars there, or override the folder with `--paint-dir <folder>`.
+`--car` accepts either the car's display name in Paint Shop (for example `"BMW M4 GT3 EVO"`) or its paint folder name (for example `bmwm4gt3`). Matching is case-insensitive, with unique substring matching. The list in `car_paths.json` comes from the car catalog the iRacing UI caches; add new or renamed cars there, or override the folder with `--paint-dir <folder>`.
 
 The script resolves the paint folder first, then uploads `target_paint.tga` to `Documents/iRacing/paint/<paint folder>/car_<customer>.tga`. It creates the paint folder if missing and removes it at the end if it is still empty. The upload happens before Paint Shop is opened, because enabling Show Custom Paint needs the file present.
 

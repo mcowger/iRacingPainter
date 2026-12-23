@@ -43,12 +43,18 @@ BACKDROP_MATCH = 12  # levels
 SHADOW_RATIO = 0.85  # brightness relative to the unshadowed floor
 FAINT_SHADOW_RATIO = 0.98
 BACKDROP_PERCENTILE = 80  # high enough to skip shadows
+FOCAL_PER_HEIGHT = 1.63  # of the Paint Shop camera, a first guess that posing refines
 THREADS = os.cpu_count()  # NumPy, OpenCV and pycolmap release the GIL
 
 
 def parallel_map(function, items) -> list:
     with ThreadPoolExecutor(THREADS) as pool:
         return list(pool.map(function, items))
+
+
+def image_height(captures: Path, view: str) -> int:
+    with Image.open(captures / view / f"{WHITE}.png") as image:
+        return image.height
 
 
 def load_view(directory: Path) -> tuple[np.ndarray, np.ndarray]:
@@ -422,7 +428,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("captures", type=Path, help="multi-view uv_capture.py output directory")
     parser.add_argument("--output", type=Path, required=True, help="directory for the model files")
-    parser.add_argument("--focal", type=float, default=1198, help="initial focal length in pixels")
+    parser.add_argument("--focal", type=float, help="initial focal length in pixels")
     args = parser.parse_args()
     try:
         metadata = json.loads((args.captures / "metadata.json").read_text())
@@ -435,7 +441,8 @@ def main() -> int:
     except (OSError, KeyError) as error:
         parser.error(f"cannot read captures: {error}")
 
-    model = solve_poses(args.captures, views, cells, args.focal)
+    focal = args.focal or FOCAL_PER_HEIGHT * image_height(args.captures, views[0])
+    model = solve_poses(args.captures, views, cells, focal)
     images = {image.name.split("/")[0]: image for image in model.images.values()}
     camera = next(iter(model.cameras.values()))
     focal, *principal = camera.params

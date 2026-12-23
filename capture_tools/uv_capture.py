@@ -54,7 +54,7 @@ def plan_views(orbits: list[list[int]]) -> list[tuple[dict, int, int]]:
     return plan
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--car", required=True, help="car display name or paint folder")
     parser.add_argument("--customer", type=int, required=True, help="iRacing customer ID, as in car_<id>.tga")
@@ -69,7 +69,7 @@ def main() -> int:
              "(default: 50 views in five rings, up to about 66 degrees)",
     )
     parser.add_argument("--reference", type=Path, help="also capture this livery TGA, for comparison")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     orbits = args.orbit or DEFAULT_ORBITS
     if any(views < 1 or left < 1 for _, views, left in orbits):
         parser.error("orbits need VIEWS >= 1 and LEFT_PX >= 1")
