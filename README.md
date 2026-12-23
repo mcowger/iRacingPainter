@@ -121,11 +121,11 @@ Copy the `.mip` to the car's folder in `Documents/iRacing/paint`. Remove any `ca
 dist/irpaint --web --root ~/Documents/iRacing/paint
 ```
 
-Open the printed address, pick a car, then open a paint from the server's disk or upload one. Drag to rotate and scroll to zoom. The sidebar shows the captured angles as cameras around the car: pick a height in the side view, then a direction in the view from above, to see that exact view. Turn on **Lock to golden angles** to stay on captured views: dragging and the arrow keys then step to the neighbouring camera, and zoom and free angles are off (`&lock=1` in the address). A file opened from disk is reloaded whenever it is saved. `?car=<id>&paint=<path>` links straight to a paint.
+Open the printed address, pick a car, then open a paint from the server's disk or upload one. Drag to rotate and scroll to zoom. The page shows the captured angles as cameras around the car: pick a height in the side view, then a direction in the view from above, to see that exact view. Turn on the lock button (**Lock to golden angles**) to stay on captured views: dragging and the arrow keys then step to the neighbouring camera, and zoom and free angles are off (`&lock=1` in the address). A file opened from disk is reloaded whenever it is saved. `?car=<id>&paint=<path>` links straight to a paint.
 
 **Background** puts the car in a [location](#backgrounds) (`&background=<id>` in the address), and **Download image** saves the picture on screen as a PNG.
 
-In a folder of car paint folders, the file list shows only the selected car's folder (and the uploads folder); tick **Show all car folders** to see the rest.
+In a folder of car paint folders, the file list shows only the selected car's folder (and the uploads folder); press the folders button (**Show all car folders**) to see the rest.
 
 An upload is only shown, unless you press **Save to server**. That keeps the file in `uploads/<car>/` inside the first `--root` folder (`--uploads` or `IRPAINT_UPLOADS` chooses another folder), where it is listed and reloaded like any other paint. An existing file is replaced only after you confirm. The **✕** beside a saved paint deletes it; files outside the uploads folder cannot be deleted from the page.
 

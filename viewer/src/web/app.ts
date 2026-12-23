@@ -299,6 +299,8 @@ function showView(view: ViewEntry) {
 
 const paint = { path: undefined as string | undefined, label: "", events: undefined as EventSource | undefined, serial: 0 };
 
+const fileName = (path: string) => path.split(/[\\/]/).at(-1);
+
 async function readPixels(response: Response): Promise<Rgb> {
   return {
     width: Number(response.headers.get("x-width")), height: Number(response.headers.get("x-height")),
@@ -318,8 +320,7 @@ async function reload(serial: number, path: string, attempt = 0): Promise<void> 
     const image = await readPixels(await request(`/api/paint?path=${encodeURIComponent(path)}`));
     if (serial !== paint.serial) return;
     apply(image);
-    sourceLine.textContent = `${path} (${image.width}×${image.height}), loaded ${new Date().toLocaleTimeString()}. `
-      + "Watching for changes.";
+    sourceLine.textContent = `${fileName(path)} · ${image.width}×${image.height} · ${new Date().toLocaleTimeString()}`;
   } catch (error) {
     if (serial !== paint.serial) return;
     if (attempt < RETRIES) {
@@ -392,8 +393,7 @@ async function upload(file: File) {
     const image = await readPixels(await request("/api/decode", { method: "POST", body: file }));
     if (serial !== paint.serial) return;
     apply(image);
-    sourceLine.textContent = `${file.name} (${image.width}×${image.height}), uploaded. `
-      + "Not kept on the server: save it to reopen it later and reload it on changes.";
+    sourceLine.textContent = `${file.name} · ${image.width}×${image.height} · not saved`;
     offerSave(file);
   } catch (error) {
     if (serial === paint.serial) report(error);
@@ -428,7 +428,8 @@ async function browse(folder?: string) {
   const { dir, parent, entries } = await (await request(`/api/browse?${query}`)).json();
   if (serial !== browseSerial) return;
   shownFolder = dir;
-  element("folder").textContent = dir || "Folders";
+  element("folder").textContent = dir.split(/[\\/]/).slice(-2).join("/") || "Folders";
+  element("folder").title = dir;
   const item = (label: string, path: string, directory: boolean) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -466,7 +467,7 @@ async function remove({ name, path }: Entry, folder: string) {
     paint.events?.close();
     paint.path = undefined;
     pathInput.value = "";
-    sourceLine.textContent = `${name} was deleted. It stays on the car until you open another paint.`;
+    sourceLine.textContent = `${name} deleted`;
     saveLocation();
   }
   await browse(folder);
@@ -651,5 +652,9 @@ async function start() {
   await loadCar(car);
   lock();
 }
+
+// On a phone, only the car and paint controls start open.
+if (matchMedia("(max-width: 800px)").matches)
+  for (const section of document.querySelectorAll("details")) section.open = false;
 
 start().catch(report);

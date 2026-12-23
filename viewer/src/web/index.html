@@ -9,55 +9,51 @@
 </head>
 <body>
   <aside>
-    <h1>irpaint</h1>
-    <label for="car">Car</label>
-    <select id="car"></select>
-    <label id="detail" class="check" hidden><input id="detailed" type="checkbox">Detailed captures</label>
     <div class="row">
-      <button id="get-detailed" type="button" hidden></button>
-      <button id="update" type="button" hidden>Update car data</button>
+      <select id="car" aria-label="Car"></select>
+      <label class="button icon" title="Upload paint"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg><input id="upload" type="file" accept=".tga,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.gif" aria-label="Upload paint" hidden></label>
+      <button id="export" class="icon" type="button" title="Download image" aria-label="Download image"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M4 20h16"/></svg></button>
     </div>
-    <label for="background">Background</label>
-    <select id="background"><option value="">Paint Shop</option></select>
-    <button id="export" type="button">Download image</button>
-
-    <h2>Paint</h2>
-    <form id="open">
-      <input id="path" type="text" placeholder="Path on the server" aria-label="Paint path on the server" spellcheck="false">
-      <button>Open</button>
-    </form>
-    <div class="row">
-      <label class="button">Upload file<input id="upload" type="file" accept=".tga,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.gif" hidden></label>
-      <span class="hint">or drop one on the car</span>
-    </div>
-    <p id="source" role="status">No paint loaded: showing white.</p>
+    <p id="source" role="status"></p>
     <button id="save" type="button" hidden>Save to server</button>
-    <label class="check"><input id="all-folders" type="checkbox">Show all car folders</label>
+
     <div id="browser">
-      <div id="folder"></div>
+      <div class="bar">
+        <div id="folder"></div>
+        <label class="button icon toggle" title="Show all car folders"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h13v11H3zM7 8V5h5l2 2h7v9h-5"/></svg><input id="all-folders" type="checkbox" aria-label="Show all car folders"></label>
+        <label class="button icon toggle" title="Type a path"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L20 8l-4-4L4 16zM14 6l4 4"/></svg><input id="type-path" type="checkbox" aria-label="Type a path"></label>
+      </div>
+      <form id="open">
+        <input id="path" type="text" placeholder="Path on the server" aria-label="Paint path on the server" spellcheck="false">
+        <button>Open</button>
+      </form>
       <ul id="files"></ul>
     </div>
 
-    <h2>Spec map</h2>
-    <div class="row">
-      <label class="button">Convert TGA to .mip<input id="spec" type="file" accept=".tga" hidden></label>
-    </div>
-    <p id="spec-status" class="hint" role="status">Downloads the file iRacing reads. The preview does not show spec maps.</p>
-
-    <h2>Golden angles</h2>
-    <p class="hint">The cameras the car was captured from. Pick a height, then a direction.</p>
-    <label class="check"><input id="lock" type="checkbox">Lock to golden angles</label>
-    <p class="hint">Locked, dragging and arrow keys step between neighbouring cameras.</p>
-    <svg id="heights" class="map" viewBox="0 -18 300 192" role="group" aria-label="Camera height"></svg>
+    <section id="angles" aria-label="Camera angle">
+      <div id="maps">
+        <svg id="heights" class="map" viewBox="0 -18 300 192" role="group" aria-label="Camera height"></svg>
     <svg id="cameras" class="map" viewBox="-150 -150 300 300" role="group" aria-label="Camera direction"></svg>
-    <p id="angle" class="hint"></p>
+      </div>
+      <div class="row">
+        <p id="angle" class="hint"></p>
+        <label class="button icon toggle" title="Lock to golden angles"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3"/></svg><input id="lock" type="checkbox" aria-label="Lock to golden angles"></label>
+      </div>
+      <label class="slider">Turn<input id="azimuth" type="range" min="0" max="359" step="1"><output id="azimuth-value"></output></label>
+      <label class="slider">Tilt<input id="elevation" type="range" min="0" max="80" step="1"><output id="elevation-value"></output></label>
+    </section>
 
-    <h2>Free angle</h2>
-    <label for="azimuth">Azimuth <output id="azimuth-value"></output></label>
-    <input id="azimuth" type="range" min="0" max="359" step="1">
-    <label for="elevation">Elevation <output id="elevation-value"></output></label>
-    <input id="elevation" type="range" min="0" max="80" step="1">
-    <p class="hint">Drag the car to rotate, scroll to zoom.</p>
+    <details open>
+      <summary>More</summary>
+      <select id="background" aria-label="Background"><option value="">Paint Shop background</option></select>
+      <label id="detail" class="check" hidden><input id="detailed" type="checkbox">Detailed captures</label>
+      <div class="row">
+        <button id="get-detailed" type="button" hidden></button>
+        <button id="update" type="button" hidden>Update car data</button>
+      </div>
+      <label class="button" title="Downloads the .mip file iRacing reads. The preview does not show spec maps.">Spec map TGA to .mip<input id="spec" type="file" accept=".tga" hidden></label>
+      <p id="spec-status" class="hint" role="status"></p>
+    </details>
   </aside>
   <main>
     <div id="stage">
