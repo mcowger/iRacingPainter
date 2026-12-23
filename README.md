@@ -97,6 +97,18 @@ dist/irpaint render livery.png --car 911 --background hangar --output hangar.jpg
 - `--sheet` puts several views in one image. `--json` gives machine-readable results and errors. Usage errors exit with 2, other errors with 1.
 - `--background garage`, `hangar` or `warehouse` puts the car in a [location](#backgrounds).
 
+### Spec maps
+
+iRacing reads spec maps as `car_spec_<customer>.mip`, which it normally makes itself from a `.tga` of the same name. `irpaint` can make it without iRacing:
+
+```sh
+dist/irpaint spec2mip car_spec_123456.tga
+```
+
+The `.mip` is written beside the TGA, or to `--output`. In the web viewer, **Convert TGA to .mip** does the same and downloads the file. The TGA must be 1024 or 2048 pixels square: red is metallic, green roughness, blue clear coat and alpha the specular mask ([iRacing's description](https://www.iracing.com/custom-paint-textures/)).
+
+Copy the `.mip` to the car's folder in `Documents/iRacing/paint`. Remove any `car_spec_<customer>.tga` there, or iRacing may replace your file with one made from it. The preview does not show spec maps.
+
 ### Web
 
 ```sh

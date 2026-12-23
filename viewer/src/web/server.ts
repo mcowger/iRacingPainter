@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { BACKGROUND_FILES } from "../core/background-files.ts";
 import { dataUrl, downloadData, downloadTarget, findDetailedPack, findPack, MissingDataError } from "../core/data.ts";
 import { decodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
+import { specToMip } from "../core/mip.ts";
 import { type Car, Pack } from "../core/pack.ts";
 import { presets } from "../core/presets.ts";
 import index from "./index.html";
@@ -261,6 +262,12 @@ function carList(from: Pack | undefined) {
 async function api(request: Request, url: URL): Promise<Response> {
   const parts = url.pathname.split("/").slice(2).map(decodeURIComponent);
   if (request.method === "POST" && parts[0] === "decode") return pixels(await request.bytes());
+  if (request.method === "POST" && parts[0] === "spec2mip") {
+    const mip = await specToMip(await request.bytes()).catch((error) => {
+      throw new HttpError(422, `cannot convert spec map: ${error.message}`);
+    });
+    return new Response(mip as Uint8Array<ArrayBuffer>, { headers: { "content-type": "application/octet-stream" } });
+  }
   // What changes files on the server needs a header that other sites cannot send without permission, never given.
   const writes = () => {
     if (!request.headers.has("x-irpaint")) throw new HttpError(403, "missing x-irpaint header");
