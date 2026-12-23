@@ -4,6 +4,7 @@ import { type Dirent, type Stats, unwatchFile, watchFile } from "node:fs";
 import { mkdir, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+import carPaths from "../../../capture_tools/car_paths.json";
 import { BACKGROUND_FILES } from "../core/background-files.ts";
 import { dataUrl, downloadData, downloadTarget, findDetailedPack, findPack, MissingDataError } from "../core/data.ts";
 import { decodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
@@ -35,6 +36,7 @@ const POLL_MS = 100; // polling also notices changes on network shares
 const HEARTBEAT_MS = 5000;
 const LOOPBACK = ["127.0.0.1", "localhost", "::1"];
 const WEB_LAYERS: Record<string, string> = { white: "image/webp", black: "image/webp", outline: "image/png" };
+const CAR_FOLDERS = new Set(Object.values(carPaths.cars));
 
 const { values } = parseArgs({
   options: {
@@ -206,8 +208,13 @@ async function browse(url: URL): Promise<Response> {
   });
   const kept = await realpath(uploads).catch(() => undefined);
   const deletable = kept !== undefined && within(path, kept);
+  // A folder holding car folders, such as iRacing's paint folder, can be narrowed to the car's own (and uploads).
+  const car = url.searchParams.get("car")?.toLowerCase();
+  const narrowed = car && found.some((e) => e.isDirectory() && CAR_FOLDERS.has(e.name.toLowerCase()));
   const entries = found
-    .filter((e) => !e.name.startsWith(".") && (e.isDirectory() || (e.isFile() && isPaint(e.name))))
+    .filter((e) => !e.name.startsWith(".") && (e.isDirectory()
+      ? !narrowed || e.name.toLowerCase() === car || join(path, e.name) === kept
+      : e.isFile() && isPaint(e.name)))
     .map((e) => ({ name: e.name, path: join(path, e.name), directory: e.isDirectory(), deletable: deletable && e.isFile() }))
     .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
   const up = dirname(path);

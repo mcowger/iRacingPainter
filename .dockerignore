@@ -4,3 +4,4 @@
 !viewer/tsconfig.json
 !viewer/src
 !viewer/backgrounds
+!capture_tools/car_paths.json
