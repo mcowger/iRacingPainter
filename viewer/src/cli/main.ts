@@ -40,10 +40,10 @@ Render options:
 
 Common options:
   -d, --detailed         require the captured pictures, which give the best quality. They are used by default for
-                         cars in cars-full.irpack, if it is beside the program or in captures/, or
-                         IRPAINT_DETAILED_DATA; "irpaint cars" says if it is there
+                         cars in cars-full.irpack, if it is in your data folder, beside the program or in
+                         captures/, or IRPAINT_DETAILED_DATA; "irpaint cars" says if it is there
       --no-detailed      use the regular data file even so
-      --data <file>      use only this data file (default: cars.irpack beside the program, or IRPAINT_DATA)
+      --data <file>      use only this data file (default: IRPAINT_DATA, or cars.irpack in your data folder)
       --json             machine-readable output; errors are {"error": "..."} on stderr
   -h, --help
 

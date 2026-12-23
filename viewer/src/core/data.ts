@@ -1,6 +1,7 @@
 /** Locating the data files, downloading them, and telling whether newer ones are published. */
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { Pack } from "./pack.ts";
 
 declare const IRPAINT_VERSION: string | undefined; // the release tag, set by release builds
@@ -21,11 +22,17 @@ export function dataUrl(): string {
 /** Where updates come from: the newest release. A file in a format this build cannot read is refused. */
 export const latestDataUrl = () => process.env.IRPAINT_DATA_URL || `${RELEASES}/latest/download/${NAME}`;
 
-/** Where a download goes: --data, then IRPAINT_DATA, then next to the program (dist/ when running from source). */
+/** The user's own folder for downloaded data: under %LOCALAPPDATA% on Windows, the XDG data home elsewhere. */
+function userDataDir(): string {
+  if (process.platform === "win32")
+    return join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "irpaint");
+  const xdg = process.env.XDG_DATA_HOME;
+  return join(xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".local", "share"), "irpaint");
+}
+
+/** Where a download goes: --data, then IRPAINT_DATA, then the user's data folder. */
 export function downloadTarget(explicit?: string): string {
-  const compiled = /\$bunfs|~BUN/.test(import.meta.dir);
-  return resolve(explicit ?? process.env.IRPAINT_DATA
-    ?? join(compiled ? dirname(process.execPath) : join(import.meta.dir, "../../../dist"), NAME));
+  return resolve(explicit || process.env.IRPAINT_DATA || join(userDataDir(), NAME));
 }
 
 /** Where the detailed data file is, or goes when there is none yet. */
@@ -140,7 +147,7 @@ export async function downloadDetailed(target: string, release?: () => void): Pr
   await downloadData(target, { url: action.href, headers: action.header, source: `${DETAILED_NAME} from ${CAPTURES}`, release });
 }
 
-/** --data, then IRPAINT_DATA, then next to the executable, then ./ and ./dist. */
+/** --data, then IRPAINT_DATA, then the user's data folder, next to the executable, ./ and ./dist. */
 export function findPack(explicit?: string): string {
   const chosen = explicit ?? process.env.IRPAINT_DATA;
   if (chosen) {
@@ -148,6 +155,7 @@ export function findPack(explicit?: string): string {
     return resolve(chosen);
   }
   const candidates = [
+    join(userDataDir(), NAME),
     join(dirname(process.execPath), NAME),
     resolve(NAME),
     resolve("dist", NAME),
@@ -167,6 +175,7 @@ export function findDetailedPack(explicit?: string, data?: string): string | und
   }
   return [
     join(dirname(downloadTarget(data)), DETAILED_NAME),
+    join(userDataDir(), DETAILED_NAME),
     join(dirname(process.execPath), DETAILED_NAME),
     join(dirname(process.execPath), "../captures", DETAILED_NAME),
     resolve(DETAILED_NAME),

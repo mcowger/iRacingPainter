@@ -21,7 +21,7 @@ const HELP = `irpaint --web - live 3D previews of iRacing paints in the browser
 Usage: irpaint --web [options]
 
   -r, --root <dir>    folder whose paint files may be opened; repeat for several (default: .)
-      --data <file>   data file (default: cars.irpack beside the program, or IRPAINT_DATA);
+      --data <file>   data file (default: IRPAINT_DATA, or cars.irpack in your data folder);
                       if it is not there, the page offers to download it
       --detailed-data <file>
                       optional data file with the captured pictures, which the page uses by default
@@ -119,7 +119,9 @@ const reportedUnwritable = new Set<string>();
  */
 function writable(path: string): boolean {
   try {
-    accessSync(dirname(path), constants.W_OK);
+    let folder = dirname(path);
+    while (!existsSync(folder) && folder !== dirname(folder)) folder = dirname(folder); // the download creates the rest
+    accessSync(folder, constants.W_OK);
     if (existsSync(path)) accessSync(path, constants.W_OK);
     return true;
   } catch (error) {

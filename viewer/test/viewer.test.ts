@@ -178,6 +178,17 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     expect(readdirSync(join(scratch, "bad"))).toEqual([]);
   }, 30_000);
 
+  test("download puts the data in the user's data folder, where it is then found", async () => {
+    using host = served();
+    const home = join(scratch, "profile");
+    const env = { IRPAINT_DATA_URL: `${host.url}cars.irpack`, IRPAINT_DATA: "", XDG_DATA_HOME: home, LOCALAPPDATA: home };
+    expect((await spawn(["download"], env)).code).toBe(0);
+    expect(Bun.file(join(home, "irpaint", "cars.irpack")).size).toBe(Bun.file(data).size);
+    // A damaged file there must be the one that gets read, ahead of dist/.
+    writeFileSync(join(home, "irpaint", "cars.irpack"), "damaged");
+    expect((await spawn(["cars"], env)).stderr).toContain("not an .irpack file");
+  }, 30_000);
+
   test("a server without data offers to download it", async () => {
     using host = served();
     const child = Bun.spawn(["bun", cli, "--web", "--data", join(scratch, "later", "cars.irpack"), "--port", "0"],

@@ -81,7 +81,7 @@ These are in `capture_tools/`.
 
 Both read `dist/cars.irpack`. With the captures, `bun run cars` rebuilds it and `captures/cars-full.irpack`.
 
-The program looks for `cars.irpack` beside itself; `--data` or `IRPAINT_DATA` points elsewhere. `irpaint download` puts it there: a released one gets the file from its own release, and one built from source gets the latest. `IRPAINT_DATA_URL` downloads from somewhere else.
+`irpaint download` puts `cars.irpack` in `%LOCALAPPDATA%\irpaint` on Windows, and in `$XDG_DATA_HOME/irpaint` (default `~/.local/share/irpaint`) on macOS and Linux. The program looks there first, then beside itself; `--data` or `IRPAINT_DATA` points elsewhere. A released program gets the file from its own release, and one built from source gets the latest. `IRPAINT_DATA_URL` downloads from somewhere else.
 
 The web page shows **Update car data** when the file differs from the latest release's (going by its `SHA256SUMS`), and the server can write both the file and its folder. A newer file in a format the program cannot read is refused, and the old one kept.
 
