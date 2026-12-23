@@ -41,6 +41,7 @@ Open the printed address, pick a car and open a paint. This needs neither iRacin
 | BMW M Hybrid V8 | `bmwlmdh` |
 | Cadillac CTS-V Racecar | `cadillacctsvr` |
 | Dallara F3 | `dallaraf3` |
+| Acura ARX-06 GTP | `acuraarx06gtp` |
 
 Each was captured from 50 angles. For any other car, see [Add a car](#add-a-car).
 
