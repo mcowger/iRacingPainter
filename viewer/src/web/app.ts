@@ -581,24 +581,43 @@ document.addEventListener("drop", (event) => {
   if (file) upload(file);
 });
 
-/** Without a data file there is nothing to show but a way to get it. */
-function offerDownload({ url, target }: { url: string; target: string }) {
-  const button = element<HTMLButtonElement>("download");
-  element("setup-detail").textContent = `From ${url} to ${target} on the server.`;
-  element("setup").hidden = false;
+/** A button that has the server download a data file, then shows what arrived. */
+function offerFetch(button: HTMLButtonElement, which: "data" | "detailed", question?: string) {
+  const label = button.textContent;
+  button.hidden = false;
   button.onclick = async () => {
+    if (question && !confirm(question)) return;
     button.disabled = true;
     button.textContent = "Downloading…";
     message.hidden = true;
     try {
-      await request("/api/download", { method: "POST", headers: { "x-irpaint": "1" } });
+      await request(`/api/download?which=${which}`, { method: "POST", headers: { "x-irpaint": "1" } });
       location.reload();
     } catch (error) {
       report(error);
       button.disabled = false;
-      button.textContent = "Download car data";
+      button.textContent = label;
     }
   };
+}
+
+/** Without a data file there is nothing to show but a way to get it. */
+function offerDownload({ url, target }: { url: string; target: string }) {
+  element("setup-detail").textContent = `From ${url} to ${target} on the server.`;
+  element("setup").hidden = false;
+  offerFetch(element("download"), "data");
+}
+
+/** Offer newer car data, and the detailed captures to those who can have them. */
+async function offerUpdates() {
+  const { data, detailed } = await (await request("/api/updates")).json();
+  if (data)
+    offerFetch(element("update"), "data", "Replace the car data on the server with the latest release?");
+  if (!detailed) return;
+  const button = element<HTMLButtonElement>("get-detailed");
+  const update = detailed === "update";
+  button.textContent = update ? "Update detailed captures" : "Get detailed captures";
+  offerFetch(button, "detailed", update ? "Replace the detailed captures on the server with the latest ones?" : undefined);
 }
 
 async function start() {
@@ -606,6 +625,7 @@ async function start() {
   renderer.setPaint({ width: 1, height: 1, data: new Uint8Array([255, 255, 255]) });
   const listing = await (await request("/api/cars")).json();
   if (listing.missing) return offerDownload(listing.missing);
+  offerUpdates().catch(report);
   ({ cars, detailed: detailedCars } = listing);
   carSelect.replaceChildren(...cars.map((car) => new Option(car.name, car.id)));
   const query = new URLSearchParams(location.search);

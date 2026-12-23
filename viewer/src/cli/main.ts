@@ -5,7 +5,7 @@ import { basename, dirname, extname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { BACKGROUND_FILES } from "../core/background-files.ts";
 import { BACKGROUNDS, findBackground } from "../core/background.ts";
-import { downloadData, downloadTarget, findDetailedPack, findPack } from "../core/data.ts";
+import { detailedTarget, downloadData, downloadDetailed, downloadTarget, findDetailedPack, findPack } from "../core/data.ts";
 import { decodeImage, encodeImage, OUTPUT_EXTENSIONS } from "../core/image.ts";
 import { specToMip } from "../core/mip.ts";
 import { type Car, Pack } from "../core/pack.ts";
@@ -20,6 +20,7 @@ const HELP = `irpaint - preview iRacing paints on captured cars, without iRacing
 Usage:
   irpaint --web [options]                 live 3D previews in the browser; "irpaint --web --help" for options
   irpaint download                        get the car data file (cars.irpack) from GitHub
+  irpaint download --detailed             get cars-full.irpack, with GitHub access to the captures
   irpaint cars                            list the cars in the data file
   irpaint views --car <car>               list golden-angle presets and captured views
   irpaint render <paint> [options]        render a paint (tga, png, jpg, webp, bmp, tiff, gif)
@@ -231,9 +232,9 @@ async function spec2mip(path: string, options: Options) {
 }
 
 async function download(options: Options) {
-  const target = downloadTarget(options.data);
-  if (!options.json) console.log("downloading the car data…");
-  await downloadData(target);
+  const target = options.detailed ? detailedTarget() : downloadTarget(options.data);
+  if (!options.json) console.log(`downloading the ${options.detailed ? "detailed captures" : "car data"}…`);
+  await (options.detailed ? downloadDetailed(target) : downloadData(target));
   console.log(options.json ? JSON.stringify({ data: target }) : `wrote ${target}`);
 }
 
@@ -247,11 +248,8 @@ async function main() {
   if (rest.length !== (takesFile ? 1 : 0))
     throw new UsageError(takesFile ? `${command} takes one file` : `${command} takes no arguments`);
   if (command === "spec2mip") return spec2mip(rest[0], values);
-  if (command === "download") {
-    if (values.detailed) throw new UsageError("the detailed data file cannot be downloaded");
-    return download(values);
-  }
   if (values.detailed && values.data) throw new UsageError("--detailed cannot be combined with --data");
+  if (command === "download") return download(values);
   const detailed = values.detailed ? findDetailedPack() : undefined;
   if (values.detailed && !detailed)
     throw new Error("detailed captures are not installed; leave out --detailed, or set IRPAINT_DETAILED_DATA");

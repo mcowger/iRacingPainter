@@ -83,6 +83,8 @@ Both read `dist/cars.irpack`. With the captures, `bun run cars` rebuilds it.
 
 The program looks for `cars.irpack` beside itself; `--data` or `IRPAINT_DATA` points elsewhere. `irpaint download` puts it there: a released one gets the file from its own release, and one built from source gets the latest. `IRPAINT_DATA_URL` downloads from somewhere else.
 
+The web page shows **Update car data** when the file differs from the latest release's (going by its `SHA256SUMS`). A newer file in a format the program cannot read is refused, and the old one kept.
+
 ### Command line
 
 ```sh
@@ -184,7 +186,7 @@ uv run --no-project --with-requirements capture_tools/requirements.txt python ca
 cd viewer && bun pack.ts .stage-full ../captures/cars-full.irpack
 ```
 
-The captures repository already has that file, and the viewer finds it there. The web page uses it by default; turn off **Detailed captures** under the car list for the regular data. On the command line, use `irpaint render --detailed`. The switch only appears when the file is present; `irpaint cars` also says whether it is. To keep the file elsewhere, set `IRPAINT_DETAILED_DATA`.
+The captures repository already has that file, and the viewer finds it there. Without a checkout, **Get detailed captures** on the web page, or `irpaint download --detailed`, fetches it beside `cars.irpack`, and the page later offers **Update detailed captures** when it differs. Both need a GitHub login that can read the captures repository: `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth login` on the server. With `--host 0.0.0.0`, anyone who can reach the page can make the server fetch the file and view it. The web page uses it by default; turn off **Detailed captures** under the car list for the regular data. On the command line, use `irpaint render --detailed`. The switch only appears when the file is present; `irpaint cars` also says whether it is. To keep the file elsewhere, set `IRPAINT_DETAILED_DATA`.
 
 ### Accuracy between captured angles
 

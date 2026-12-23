@@ -156,6 +156,38 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     }
   }, 30_000);
 
+  test("offers an update when the published data differs, and installs it", async () => {
+    const published = await Bun.file(data).bytes();
+    const sum = new Bun.CryptoHasher("sha256").update(published).digest("hex");
+    const release = Bun.serve({
+      port: 0,
+      fetch: (request) => new Response(request.url.endsWith("/SHA256SUMS") ? `${sum}  cars.irpack\n` : published),
+    });
+    const local = join(scratch, "old", "cars.irpack");
+    mkdirSync(dirname(local));
+    // Trailing bytes leave the file readable but different from the published one.
+    writeFileSync(local, Buffer.concat([published, Buffer.from("old")]));
+    const child = Bun.spawn(["bun", cli, "--web", "--root", scratch, "--data", local, "--port", "0"], {
+      stdout: "pipe", stderr: "inherit",
+      env: { ...process.env, IRPAINT_DATA_URL: `${release.url}cars.irpack`, GH_TOKEN: "", GITHUB_TOKEN: "", GH_CONFIG_DIR: scratch },
+    });
+    try {
+      const { value } = await child.stdout.getReader().read();
+      const origin = new TextDecoder().decode(value).match(/http:\/\/[\d.]+:\d+/)![0];
+      const updates = async () => (await fetch(`${origin}/api/updates`)).json();
+      expect(await updates()).toEqual({ data: true, detailed: null });
+      const done = await fetch(`${origin}/api/download?which=data`, { method: "POST", headers: { "x-irpaint": "1" } });
+      expect(done.status).toBe(200);
+      expect(await Bun.file(local).bytes()).toEqual(published);
+      expect((await updates()).data).toBe(false);
+      const { cars } = await (await fetch(`${origin}/api/cars`)).json();
+      expect((await fetch(`${origin}/api/car/${cars[0].id}/geometry`)).status).toBe(200);
+    } finally {
+      child.kill();
+      release.stop(true);
+    }
+  }, 60_000);
+
   test("a separate uploads folder can be browsed and opened", async () => {
     const [root, kept] = [join(scratch, "read"), join(scratch, "kept")];
     mkdirSync(root);

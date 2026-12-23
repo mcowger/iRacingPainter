@@ -1,12 +1,15 @@
 #!/usr/bin/env bun
 /** irpaint --web: live 3D previews of paint files in the browser. */
-import { type Dirent, type Stats, unwatchFile, watchFile } from "node:fs";
+import { accessSync, constants, type Dirent, existsSync, type Stats, unwatchFile, watchFile } from "node:fs";
 import { mkdir, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import carPaths from "../../../capture_tools/car_paths.json";
 import { BACKGROUND_FILES } from "../core/background-files.ts";
-import { dataUrl, downloadData, downloadTarget, findDetailedPack, findPack, MissingDataError } from "../core/data.ts";
+import {
+  dataOutdated, dataUrl, detailedOffer, detailedTarget, downloadData, downloadDetailed, downloadTarget, findDetailedPack,
+  findPack, latestDataUrl, MissingDataError,
+} from "../core/data.ts";
 import { decodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
 import { specToMip } from "../core/mip.ts";
 import { type Car, Pack } from "../core/pack.ts";
@@ -22,7 +25,8 @@ Usage: irpaint --web [options]
                       if it is not there, the page offers to download it
       --detailed-data <file>
                       optional data file with the captured pictures, which the page uses by default
-                      (default: cars-full.irpack beside the program or in captures/, or IRPAINT_DETAILED_DATA)
+                      (default: cars-full.irpack beside the data file or in captures/, or IRPAINT_DETAILED_DATA);
+                      with GitHub access to the captures, the page offers to download it
       --uploads <dir> where uploaded paints are saved on request
                       (default: uploads/ in the first root, or IRPAINT_UPLOADS)
   -p, --port <port>   default: 3000
@@ -64,28 +68,70 @@ const port = Number(values.port);
 if (!Number.isInteger(port) || port < 0 || port > 65535) fail("--port must be a number from 0 to 65535");
 const host = values.host!;
 const roots = await Promise.all((values.root ?? ["."]).map((r) => realpath(r).catch(() => fail(`no such folder: ${r}`))));
-let pack: Pack | undefined; // absent until downloaded
+/** A data file that the page may download or replace while the server runs. */
+interface Slot {
+  path: string;
+  pack?: Pack; // absent until downloaded
+  busy?: Promise<void>;
+}
+
+const data: Slot = { path: downloadTarget(values.data) };
 try {
-  pack = Pack.open(findPack(values.data));
+  const path = findPack(values.data);
+  data.pack = Pack.open(path);
+  data.path = path;
 } catch (error) {
   if (!(error instanceof MissingDataError)) fail((error as Error).message);
 }
-let downloading: Promise<void> | undefined;
-
-function fetchData(): Promise<void> {
-  const target = downloadTarget(values.data);
-  downloading ??= downloadData(target)
-    .then(() => void (pack = Pack.open(target)))
-    .finally(() => (downloading = undefined));
-  return downloading;
-}
-let detailedPack: Pack | undefined;
+const detailed: Slot = { path: detailedTarget(values["detailed-data"], values.data) };
 try {
-  const path = findDetailedPack(values["detailed-data"]);
-  detailedPack = path ? Pack.open(path) : undefined;
+  const path = findDetailedPack(values["detailed-data"], values.data);
+  detailed.pack = path ? Pack.open(path) : undefined;
 } catch (error) {
-  if (values["detailed-data"]) fail((error as Error).message);
-  console.error(`irpaint: detailed captures are unavailable: ${(error as Error).message}`);
+  if (!(error instanceof MissingDataError)) {
+    if (values["detailed-data"]) fail((error as Error).message);
+    console.error(`irpaint: detailed captures are unavailable: ${(error as Error).message}`);
+  }
+}
+
+/** Download into a slot and reopen it; requests made meanwhile share the one download. */
+function fill(slot: Slot, download: (release: () => void) => Promise<void>): Promise<void> {
+  let released = false;
+  const release = () => {
+    slot.pack?.close();
+    slot.pack = undefined;
+    released = true;
+  };
+  slot.busy ??= download(release)
+    .finally(() => {
+      // Also after a failed replacement, which leaves the old file.
+      if (released && existsSync(slot.path)) slot.pack = Pack.open(slot.path);
+      slot.busy = undefined;
+    });
+  return slot.busy;
+}
+
+/** Whether a slot's file, or the folder for a new one, can be written; not so for a read-only mount. */
+function writable(path: string): boolean {
+  try {
+    accessSync(existsSync(path) ? path : dirname(path), constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What the page can offer to download. Being offline must not get in the way of previews. */
+async function updates() {
+  const quietly = <T>(check: Promise<T>, otherwise: T) => check.catch((error) => {
+    console.error(`irpaint: cannot check for updates: ${error.message}`);
+    return otherwise;
+  });
+  const [newData, newDetailed] = await Promise.all([
+    data.pack && writable(data.path) ? quietly(dataOutdated(data.path), false) : false,
+    writable(detailed.path) ? quietly(detailedOffer(detailed.path), null) : null,
+  ]);
+  return { data: newData, detailed: newDetailed };
 }
 
 class HttpError extends Error {
@@ -146,7 +192,7 @@ async function pixels(bytes: Uint8Array): Promise<Response> {
 
 /** Keep an uploaded paint, in a folder per car as iRacing lays out its own. */
 async function save(request: Request, url: URL): Promise<Response> {
-  const { id } = car(url.searchParams.get("car") ?? "", pack).info;
+  const { id } = car(url.searchParams.get("car") ?? "", data.pack).info;
   const name = (url.searchParams.get("name") ?? "").replace(/[<>:"|?*\x00-\x1f]/g, "_");
   if (/[\\/]/.test(name) || name.startsWith(".") || !isPaint(name)) throw new HttpError(400, "not a paint file name");
   const bytes = await request.bytes();
@@ -286,7 +332,11 @@ async function api(request: Request, url: URL): Promise<Response> {
   if (request.method === "POST" && parts[0] === "download") {
     writes();
     server.timeout(request, 0);
-    if (!pack) await fetchData().catch((error) => {
+    const which = url.searchParams.get("which");
+    const filled = which === "detailed"
+      ? fill(detailed, (release) => downloadDetailed(detailed.path, release))
+      : fill(data, (release) => downloadData(data.path, { url: data.pack ? latestDataUrl() : dataUrl(), release }));
+    await filled.catch((error) => {
       throw new HttpError(502, error.message);
     });
     return Response.json({});
@@ -297,9 +347,10 @@ async function api(request: Request, url: URL): Promise<Response> {
   }
   if (request.method !== "GET") throw new HttpError(405, "method not allowed");
   if (parts[0] === "cars") {
-    const missing = pack ? undefined : { url: dataUrl(), target: downloadTarget(values.data) };
-    return Response.json({ cars: carList(pack), detailed: carList(detailedPack), roots, missing });
+    const missing = data.pack ? undefined : { url: dataUrl(), target: data.path };
+    return Response.json({ cars: carList(data.pack), detailed: carList(detailed.pack), roots, missing });
   }
+  if (parts[0] === "updates") return Response.json(await updates());
   if (parts[0] === "background" && Object.hasOwn(BACKGROUND_FILES, parts[1]))
     return new Response(Bun.file(BACKGROUND_FILES[parts[1]]),
       { headers: { "content-type": "image/jpeg", "cache-control": "no-cache" } });
@@ -308,7 +359,7 @@ async function api(request: Request, url: URL): Promise<Response> {
   if (parts[0] === "paint") return pixels(await Bun.file((await paintFile(url.searchParams.get("path"))).path).bytes());
   if (parts[0] === "car" || parts[0] === "detailed") {
     const [, id, kind, name, layer] = parts;
-    const found = car(id, parts[0] === "car" ? pack : detailedPack);
+    const found = car(id, parts[0] === "car" ? data.pack : detailed.pack);
     const cache = { "cache-control": "no-cache" };
     if (kind === "geometry") {
       const keys = ["mesh/position", "mesh/index", "mesh/uv", "shell/position", "shell/index"];
@@ -364,6 +415,6 @@ const server = Bun.serve({
 console.log(`irpaint web on http://${host.includes(":") ? `[${host}]` : host}:${server.port}/`);
 console.log(`paint files are read from: ${roots.join(", ")}`);
 console.log(`uploaded paints can be saved to: ${uploads}`);
-if (!pack) console.log("no car data yet: open the page to download it, or run \"irpaint download\"");
+if (!data.pack) console.log("no car data yet: open the page to download it, or run \"irpaint download\"");
 if (!LOOPBACK.includes(host))
   console.log("warning: anyone who can reach this port can view the images under those folders, and save and delete uploads");
