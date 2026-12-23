@@ -3,11 +3,13 @@
 import { mkdirSync } from "node:fs";
 import { basename, dirname, extname, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { BACKGROUND_FILES } from "../core/background-files.ts";
+import { BACKGROUNDS, findBackground } from "../core/background.ts";
 import { downloadData, downloadTarget, findDetailedPack, findPack } from "../core/data.ts";
 import { decodeImage, encodeImage, OUTPUT_EXTENSIONS } from "../core/image.ts";
 import { type Car, Pack } from "../core/pack.ts";
 import { findView, presets } from "../core/presets.ts";
-import { makeTexture, renderCamera, renderGolden, type Texture } from "../core/render.ts";
+import { makeTexture, renderCamera, renderGolden, type Scene, type Texture } from "../core/render.ts";
 import type { Rgb } from "../core/rgb.ts";
 import { MAX_ELEVATION, orbitCamera } from "../core/scene.ts";
 import { bounds, contactSheet } from "./sheet.ts";
@@ -27,6 +29,8 @@ Render options:
   -a, --azimuth <deg>    free angle around the car: 0 front, 90 its right side, 180 rear
   -e, --elevation <deg>  free angle above the horizon, 0 to ${MAX_ELEVATION} (default: 15)
   -s, --sheet            one contact sheet of several angles (default set, or your --view list)
+  -b, --background <id>  put the car in a location: ${BACKGROUNDS.map((b) => b.id).join(", ")}
+                         (default: Paint Shop's backdrop)
   -o, --output <file>    png, jpg or webp (default: preview.png)
   -w, --width <px>       output width (default: 1900; sheet: 1600)
 
@@ -61,6 +65,7 @@ const parse = () => {
         azimuth: { type: "string", short: "a" },
         elevation: { type: "string", short: "e" },
         sheet: { type: "boolean", short: "s" },
+        background: { type: "string", short: "b" },
         output: { type: "string", short: "o" },
         width: { type: "string", short: "w" },
         data: { type: "string" },
@@ -113,11 +118,18 @@ interface Shot {
   render: (width?: number) => Promise<Rgb>;
 }
 
-function goldenShot(car: Car, paint: Texture, name: string): Shot {
+async function loadScene(id: string): Promise<Scene> {
+  const background = findBackground(id);
+  if (!background)
+    throw new UsageError(`unknown background "${id}"; choose from: ${BACKGROUNDS.map((b) => b.id).join(", ")}`);
+  return { background, image: await decodeImage(await Bun.file(BACKGROUND_FILES[background.id]).bytes()) };
+}
+
+function goldenShot(car: Car, paint: Texture, name: string, scene?: Scene): Shot {
   const view = findView(car.info, name);
   return {
     label: name.toLowerCase(), view: view.name, azimuth: rounded(view.azimuth), elevation: rounded(view.elevation),
-    render: () => renderGolden(car, view, paint),
+    render: () => renderGolden(car, view, paint, scene),
   };
 }
 
@@ -145,6 +157,7 @@ async function render(pack: Pack, paintPath: string, options: Options) {
   const warnings: string[] = [];
   if (image.width !== image.height) warnings.push(`paint is ${image.width}x${image.height}; iRacing paints are square`);
   const paint = makeTexture(image);
+  const scene = options.background === undefined ? undefined : await loadScene(options.background);
 
   let shots: Shot[];
   if (free) {
@@ -155,12 +168,12 @@ async function render(pack: Pack, paintPath: string, options: Options) {
       render: async (target) => {
         const { shell } = await car.geometry();
         const scale = (target ?? car.info.width) / car.info.width;
-        return renderCamera(car, paint, orbitCamera(car.info, azimuth, elevation, shell.position, scale));
+        return renderCamera(car, paint, orbitCamera(car.info, azimuth, elevation, shell.position, scale), undefined, scene);
       },
     }];
   } else {
     const names = options.view ?? (options.sheet ? SHEET_VIEWS : ["default"]);
-    shots = names.map((name) => goldenShot(car, paint, name));
+    shots = names.map((name) => goldenShot(car, paint, name, scene));
   }
 
   mkdirSync(dirname(resolve(output)), { recursive: true });

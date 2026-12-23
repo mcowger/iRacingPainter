@@ -6,6 +6,9 @@ cd "$(dirname "$0")"
 
 data=../dist/cars.irpack
 [ "$(head -c 4 "$data")" = IRPK ] || { echo "$data is not downloaded; run git lfs pull" >&2; exit 1; }
+for panorama in backgrounds/*.jpg; do
+  [ "$(head -c 2 "$panorama" | od -An -tx1 | tr -d " ")" = ffd8 ] || { echo "$panorama is not downloaded; run git lfs pull" >&2; exit 1; }
+done
 
 out=$(mkdir -p ../dist/release && cd ../dist/release && pwd)
 stage=$(mktemp -d)

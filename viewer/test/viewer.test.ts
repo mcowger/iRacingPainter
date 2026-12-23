@@ -88,6 +88,21 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     expect([image.width, image.height]).toEqual([600, 606]);
   }, 60_000);
 
+  test("puts the car in a background, and rejects unknown ones", async () => {
+    const out = join(scratch, "placed.png");
+    for (const angle of [["-v", "front"], ["-a", "30"]]) {
+      const render = async (extra: string[]) => {
+        expect((await run("render", paint, ...angle, ...extra, "-w", "380", "-o", out)).code).toBe(0);
+        return (await decodeImage(await Bun.file(out).bytes())).data.slice(0, 380 * 3);
+      };
+      const plain = await render([]);
+      expect(await render(["-b", "hangar"])).not.toEqual(plain);
+    }
+    const unknown = await run("render", paint, "-b", "moon");
+    expect(unknown.code).toBe(2);
+    expect(unknown.stderr).toContain("garage, hangar, warehouse");
+  }, 60_000);
+
   test("renders a free angle", async () => {
     const out = join(scratch, "free.png");
     const { code } = await run("render", paint, "-a", "30", "-e", "20", "-w", "475", "-o", out);
@@ -190,6 +205,12 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
       expect(await paintStatus(join(root, "link.tga"))).toBe(404);
       expect(await paintStatus(join(root, "notes.txt"))).toBe(400);
       expect((await fetch(`${origin}/api/browse?dir=${encodeURIComponent(scratch)}`)).status).toBe(404);
+    });
+
+    test("serves background panoramas", async () => {
+      const found = await fetch(`${origin}/api/background/garage`);
+      expect(found.headers.get("content-type")).toBe("image/jpeg");
+      expect((await fetch(`${origin}/api/background/constructor`)).status).toBe(404);
     });
 
     test("serves the detailed cars separately", async () => {

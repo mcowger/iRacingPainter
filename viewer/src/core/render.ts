@@ -1,4 +1,5 @@
 /** Software renderer: previews without a GPU. */
+import { type Background, type Placement, placeBackground } from "./background.ts";
 import { NO_PAINT, UV_STEPS, type ViewEntry } from "./format.ts";
 import type { Car, GoldenLayers } from "./pack.ts";
 import type { Rgb } from "./rgb.ts";
@@ -96,10 +97,63 @@ function goldenImage({ uv, white, black }: GoldenLayers, view: ViewEntry, paint:
   return data;
 }
 
+/** A background and its decoded panorama. */
+export interface Scene {
+  background: Background;
+  image: Rgb;
+}
+
+/** The panorama along a ray: its floor inside the traced outline, upright walls beyond. */
+function scenery(placed: Placement, image: Rgb, from: number[], dx: number, dy: number, dz: number, out: Float32Array) {
+  const { walls, center, ground, turn } = placed;
+  const [ox, oy, oz] = from;
+  // Walls crossed before the ray is closest to the car are behind or beside the camera.
+  const near = Math.max(0, -(ox * dx + oy * dy) / Math.max(dx * dx + dy * dy, 1e-12));
+  let wall = Infinity;
+  for (let i = 0; i < walls.length; i += 4) {
+    const ex = walls[i + 2] - walls[i], ey = walls[i + 3] - walls[i + 1];
+    const facing = dx * ey - dy * ex;
+    if (facing >= 0) continue; // only where the ray leaves the outline
+    const rx = walls[i] - ox, ry = walls[i + 1] - oy;
+    const t = (rx * ey - ry * ex) / facing;
+    const along = (rx * dy - ry * dx) / facing;
+    if (t >= near && t < wall && along >= 0 && along <= 1) wall = t;
+  }
+  const floor = dz < 0 ? (ground - oz) / dz : Infinity;
+  let t = Math.min(wall, floor);
+  if (t === Infinity) t = near;
+  const x = ox + dx * t - center[0], y = oy + dy * t - center[1], z = oz + dz * t - center[2];
+  const column = 0.5 - (Math.atan2(y, x) - turn) / (2 * Math.PI);
+  bilinear(image.data, image.width, image.height, (column - Math.floor(column)) * image.width,
+    (Math.acos(z / Math.hypot(x, y, z)) / Math.PI) * image.height, out, LINEAR);
+}
+
+const brightness = (data: Uint8Array, i: number) => LINEAR[data[i]] + LINEAR[data[i + 1]] + LINEAR[data[i + 2]];
+
 /** The preview from a captured angle, exact to the pixel. */
-export async function renderGolden(car: Car, view: ViewEntry, paint: Texture): Promise<Rgb> {
+export async function renderGolden(car: Car, view: ViewEntry, paint: Texture, scene?: Scene): Promise<Rgb> {
   const layers = await car.golden(view.name);
-  return { width: layers.white.width, height: layers.white.height, data: goldenImage(layers, view, paint) };
+  const { white, outline } = layers;
+  const data = goldenImage(layers, view, paint);
+  if (scene) {
+    const placed = placeBackground(scene.background, car.info, (await car.geometry()).shell.position);
+    const plate = await car.backdrop(view.name.split("_")[0]);
+    const camera = viewCamera(car.info, view);
+    const [a, b, c] = camera.rotation;
+    const color = new Float32Array(3);
+    for (let i = 0; i < white.width * white.height; i++) {
+      if (outline.data[i * 3]) continue;
+      const u = ((i % white.width) + 0.5 - camera.principal[0]) / camera.focal;
+      const v = (((i / white.width) | 0) + 0.5 - camera.principal[1]) / camera.focal;
+      const dz = a[2] * u + b[2] * v + c[2];
+      scenery(placed, scene.image, camera.center, a[0] * u + b[0] * v + c[0], a[1] * u + b[1] * v + c[1], dz, color);
+      // What the capture darkens of its empty backdrop is the car's shadow. Its blue tint is dropped.
+      const cast = dz < 0 ? 1 - Math.min(1, brightness(white.data, i * 3) / Math.max(brightness(plate.data, i * 3), 1e-3)) : 0;
+      const gain = placed.gain * (1 - cast * placed.shadow);
+      for (let k = 0; k < 3; k++) data[i * 3 + k] = encodeLevel(color[k] * gain);
+    }
+  }
+  return { width: white.width, height: white.height, data };
 }
 
 interface Raster {
@@ -263,7 +317,8 @@ function fillGaps(sum: Float32Array, weight: Float32Array, width: number, height
 }
 
 /** The preview from any camera. `supersample` renders larger and averages down. */
-export async function renderCamera(car: Car, paint: Texture, camera: Camera, supersample = 2): Promise<Rgb> {
+export async function renderCamera(car: Car, paint: Texture, camera: Camera, supersample = 2,
+                                   scene?: Scene): Promise<Rgb> {
   const geometry = await car.geometry();
   const { mesh } = geometry;
   const large: Camera = {
@@ -337,11 +392,13 @@ export async function renderCamera(car: Car, paint: Texture, camera: Camera, sup
   const filledShade = fillGaps(shade, painted, width, height);
   const filledOther = fillGaps(other, unpainted, width, height);
 
-  const sources = backdropSources(car.info, camera.center);
+  const placed = scene && placeBackground(scene.background, car.info, geometry.shell.position);
+  const sources = scene ? [] : backdropSources(car.info, camera.center);
   const plates = await Promise.all(sources.map((s) => car.backdrop(s.orbit)));
   // The shadow is blurry, so it needs no supersampling.
   const shadow = shadowMask(car, geometry.shell, camera, camera.width / car.info.width);
   const dim = car.info.shadow.map((v) => 1 - v ** GAMMA);
+  const sceneDim = ((dim[0] + dim[1] + dim[2]) / 3) * (placed?.shadow ?? 0);
 
   const out = new Float32Array(camera.width * camera.height * 3);
   for (let y = 0; y < height; y++)
@@ -366,12 +423,18 @@ export async function renderCamera(car: Car, paint: Texture, camera: Camera, sup
         } else for (let k = 0; k < 3; k++) out[target + k] += filledOther[i * 3 + k];
         continue;
       }
-      // Backdrop: follow the pixel's ray to the floor and look it up in the captured plates.
+      // Backdrop: follow the pixel's ray to the scene, or to the floor seen in the captured plates.
       const u = (x + 0.5 - large.principal[0]) / large.focal;
       const v = (y + 0.5 - large.principal[1]) / large.focal;
       let dx = rx[0] * u + ry[0] * v + rz[0];
       let dy = rx[1] * u + ry[1] * v + rz[1];
       let dz = rx[2] * u + ry[2] * v + rz[2];
+      if (placed) {
+        scenery(placed, scene!.image, large.center, dx, dy, dz, color);
+        const gain = placed.gain * (1 - (dz < 0 ? shadow[target / 3] * sceneDim : 0));
+        for (let k = 0; k < 3; k++) out[target + k] += color[k] * gain;
+        continue;
+      }
       const distance = (car.info.ground - large.center[2]) / dz;
       const sky = !(distance > 0 && distance <= 1e4);
       if (!sky) {

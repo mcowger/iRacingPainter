@@ -1,4 +1,5 @@
 /** The page served by irpaint --web. */
+import { BACKGROUNDS, findBackground } from "../core/background.ts";
 import { type CarEntry, type ViewEntry, unfilter } from "../core/format.ts";
 import { adjacentView, closestView } from "../core/presets.ts";
 import type { Rgb } from "../core/rgb.ts";
@@ -22,6 +23,7 @@ const azimuthInput = element<HTMLInputElement>("azimuth");
 const elevationInput = element<HTMLInputElement>("elevation");
 const detailedInput = element<HTMLInputElement>("detailed");
 const lockInput = element<HTMLInputElement>("lock");
+const backgroundSelect = element<HTMLSelectElement>("background");
 const canvas = element<HTMLCanvasElement>("view");
 const badge = element("badge");
 const message = element("message");
@@ -166,6 +168,45 @@ async function loadCar(car: CarInfo) {
   renderer.setCar(car as unknown as CarEntry, geometry, new Map(plates));
   changed();
   prefetch(car);
+}
+
+// Background
+
+let backgroundSerial = 0;
+
+async function chooseBackground(id: string) {
+  const serial = ++backgroundSerial;
+  const background = findBackground(id);
+  backgroundSelect.value = background?.id ?? "";
+  saveLocation();
+  if (!background) renderer.setBackground();
+  else {
+    const blob = await (await request(`/api/background/${background.id}`)).blob();
+    let image = await createImageBitmap(blob, { colorSpaceConversion: "none" });
+    const limit = renderer.maxTextureSize;
+    if (image.width > limit) {
+      image.close();
+      image = await createImageBitmap(blob, { colorSpaceConversion: "none", resizeWidth: limit, resizeQuality: "high" });
+    }
+    if (serial === backgroundSerial) renderer.setBackground(background, image);
+    image.close();
+  }
+  draw();
+}
+
+/** Save the picture on screen. */
+function exportImage() {
+  const car = state.car;
+  const shown = canvas.dataset.drawn;
+  if (!car || !shown) return;
+  canvas.toBlob((blob) => {
+    if (!blob) return report(new Error("cannot export the picture"));
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = [car.id, backgroundSelect.value, shown.replace("/", "-")].filter(Boolean).join("_") + ".png";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  });
 }
 
 // Drawing
@@ -412,6 +453,7 @@ function saveLocation() {
   const query = new URLSearchParams({ car: state.car.id });
   if (!detailedInput.checked) query.set("detailed", "0");
   if (paint.path) query.set("paint", paint.path);
+  if (backgroundSelect.value) query.set("background", backgroundSelect.value);
   if (lockInput.checked) query.set("lock", "1");
   if (state.golden) query.set("view", state.golden.name);
   else {
@@ -479,6 +521,8 @@ canvas.addEventListener("keydown", (event) => {
   orbit(azimuth + move[0], elevation + move[1]);
 });
 lockInput.addEventListener("change", lock);
+backgroundSelect.addEventListener("change", () => chooseBackground(backgroundSelect.value).catch(report));
+element("export").addEventListener("click", exportImage);
 azimuthInput.addEventListener("input", () => orbit(Number(azimuthInput.value), current().elevation));
 elevationInput.addEventListener("input", () => orbit(current().azimuth, Number(elevationInput.value)));
 new ResizeObserver(() => draw()).observe(canvas);
@@ -545,6 +589,8 @@ async function start() {
   }
   lockInput.checked = query.get("lock") === "1";
   browse().catch(report);
+  backgroundSelect.append(...BACKGROUNDS.map((b) => new Option(b.name, b.id)));
+  chooseBackground(query.get("background") ?? "").catch(report);
   if (wanted) openPath(wanted);
   await loadCar(car);
   lock();
