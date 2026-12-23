@@ -111,12 +111,22 @@ function fill(slot: Slot, download: (release: () => void) => Promise<void>): Pro
   return slot.busy;
 }
 
-/** Whether a slot's file, or the folder for a new one, can be written; not so for a read-only mount. */
+const reportedUnwritable = new Set<string>();
+
+/**
+ * Whether a download can replace a slot's file. It is written beside the file and renamed over it, so the folder
+ * must be writable; a file that is not writable itself is left alone, as a read-only mount of just the file is.
+ */
 function writable(path: string): boolean {
   try {
-    accessSync(existsSync(path) ? path : dirname(path), constants.W_OK);
+    accessSync(dirname(path), constants.W_OK);
+    if (existsSync(path)) accessSync(path, constants.W_OK);
     return true;
-  } catch {
+  } catch (error) {
+    if (!reportedUnwritable.has(path)) {
+      reportedUnwritable.add(path);
+      console.error(`irpaint: no downloads are offered for ${path}: ${(error as Error).message}`);
+    }
     return false;
   }
 }
