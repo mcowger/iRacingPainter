@@ -1,6 +1,7 @@
 *
 !viewer/package.json
 !viewer/bun.lock
+!viewer/patches
 !viewer/tsconfig.json
 !viewer/src
 !viewer/backgrounds
