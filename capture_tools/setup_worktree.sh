@@ -5,13 +5,19 @@
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
-main=$(dirname "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)")
+common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)
+# A bare repository keeps its worktrees inside it, the main checkout in "main".
+if [[ $(git -C "$common" rev-parse --is-bare-repository) == true ]]; then
+  main=$common/main
+else
+  main=$(dirname "$common")
+fi
 [[ $root != "$main" ]] || exit 0
 
 # "git submodule update" in a linked worktree can write a path into the captures' shared
 # config that does not resolve, which breaks every git command in the main checkout's captures.
-modules=$main/.git/modules/captures
-[[ ! -d $modules ]] || git config -f "$modules/config" core.worktree ../../../captures
+modules=$(git -C "$main" rev-parse --absolute-git-dir)/modules/captures
+[[ ! -d $modules ]] || git config -f "$modules/config" core.worktree "$main/captures"
 
 if [[ ${1:-} == teardown ]]; then
   if [[ -e $root/captures/.git ]]; then
