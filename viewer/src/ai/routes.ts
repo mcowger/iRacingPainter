@@ -142,6 +142,7 @@ export async function createAi(options: AiOptions): Promise<Ai> {
     if (action === "versions" && /^\d+$/.test(number ?? "")) {
       const n = Number(number);
       if (request.method === "POST" && sub === "restore") {
+        if (agents.running(id)) throw new HttpError(409, "stop the agent before restoring a version");
         await projects.restore(id, n);
         return none();
       }

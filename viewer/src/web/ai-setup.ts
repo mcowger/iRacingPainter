@@ -29,7 +29,7 @@ async function update(path: string, method: string, body?: unknown) {
 
 const save = (settings: Partial<Settings>) => update("settings", "PUT", settings);
 
-function provider({ id, name, configured, apiKey, login: canLogin }: AiState["providers"][number]) {
+function provider({ id, name, configured, stored, apiKey, login: canLogin }: AiState["providers"][number]) {
   const path = `auth/${encodeURIComponent(id)}`;
   const body = node("div", { className: "provider" });
   if (apiKey) {
@@ -48,7 +48,7 @@ function provider({ id, name, configured, apiKey, login: canLogin }: AiState["pr
     start.addEventListener("click", () => logIn(id, name));
     buttons.append(start);
   }
-  if (configured) {
+  if (stored) {
     const remove = node("button", { type: "button" }, "Remove credentials");
     remove.addEventListener("click", () => update(path, "DELETE"));
     buttons.append(remove);

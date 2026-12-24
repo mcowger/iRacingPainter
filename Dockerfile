@@ -26,7 +26,8 @@ COPY --from=build /irpaint /usr/local/bin/irpaint
 # Mount the data file, or a volume to download it into, the paint folder, and volumes to keep saved uploads and AI projects.
 COPY --from=build --chown=nonroot:nonroot /data /data
 COPY --from=build --chown=nonroot:nonroot /uploads /uploads
-RUN install -d -o nonroot -g nonroot /ai
+# Writable by any user, for those who run the container as their own; a new volume copies this.
+RUN install -d -m 1777 -o nonroot -g nonroot /ai
 ENV IRPAINT_DATA=/data/cars.irpack IRPAINT_UPLOADS=/uploads IRPAINT_AI_DIR=/ai
 USER nonroot
 EXPOSE 3000

@@ -36,7 +36,7 @@ export interface Settings {
 
 export interface AiState {
   settings: Settings;
-  providers: { id: string; name: string; configured: boolean; apiKey: boolean; login: boolean }[];
+  providers: { id: string; name: string; configured: boolean; stored: boolean; apiKey: boolean; login: boolean }[];
   models: { provider: string; id: string; name: string }[]; // image-capable models of configured providers
 }
 

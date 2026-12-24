@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { unzipSync } from "fflate";
 import type { ChatEntry, Project, ProjectEvent } from "../src/ai/api.ts";
 import { forModel, prunedImages } from "../src/ai/images.ts";
+import { Models } from "../src/ai/models.ts";
+import { Projects } from "../src/ai/projects.ts";
 import { createAi } from "../src/ai/routes.ts";
 import { decodeImage, encodeImage } from "../src/core/image.ts";
 import type { Engine } from "../src/livery/types.ts";
@@ -348,9 +350,44 @@ describe("ai", () => {
 
   test("a reply that stops partway is aborted and reported", async () => {
     const id = await create("stalled");
+    const stream = (await call(`projects/${id}/events`)).body!.getReader();
     await message(id, "stall");
+    expect((await send("POST", `projects/${id}/versions/1/restore`)).status).not.toBe(204);
+    let events = "";
+    while (!events.includes("the model stopped responding")) {
+      const { value, done } = await stream.read();
+      if (done) break;
+      events += new TextDecoder().decode(value);
+    }
+    await stream.cancel();
+    expect(events).toContain("the model stopped responding");
     const project = await idle(id);
     expect(last(project).text).toContain("Stopped.");
+  });
+
+  test("a version keeps the design that was built, not one edited during the build", async () => {
+    const id = await create("edited");
+    const design = join(dir, "projects", id, "design.ts");
+    writeFileSync(design, "built");
+    await new Projects(join(dir, "projects")).addVersion(id, async (path, out) => {
+      expect(readFileSync(path, "utf8")).toBe("built");
+      writeFileSync(design, "edited since");
+      return engine.buildPaint({ carId: "testcar", design: path, out, env: { pack: "", cache: "" } });
+    });
+    expect(readFileSync(join(dir, "projects", id, "versions", "1", "design.ts"), "utf8")).toBe("built");
+  });
+
+  test("keys from the environment and models.json are redacted too", async () => {
+    const home = join(scratch, "redact");
+    mkdirSync(home, { recursive: true });
+    await Bun.write(join(home, "models.json"), JSON.stringify({ providers: { x: { apiKey: "from-models-file" } } }));
+    process.env.IRPAINT_TEST_API_KEY = "from-the-environment";
+    try {
+      const models = await Models.create(home);
+      expect(models.redact("from-models-file from-the-environment")).toBe("[redacted] [redacted]");
+    } finally {
+      delete process.env.IRPAINT_TEST_API_KEY;
+    }
   });
 
   test("serves nothing outside a project's own folders", async () => {

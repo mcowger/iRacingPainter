@@ -35,7 +35,7 @@ AI mode and project management are web only. The CLI stays in the same program a
 
 We don't want to maintain an agent. The SDK already has sessions, skills, model logins, tool calls, steering and abort. We write the chat panel and the livery tools.
 
-I tested it in a Bun-compiled Linux binary against a fake local model. A custom tool call, streaming, abort and a saved session all worked. It adds about 13 MB to the binary. Not yet tested on Windows, macOS or with a real provider.
+I tested it in a Bun-compiled Linux binary against a fake local model. A custom tool call, streaming, abort and a saved session all worked. It adds about 13 MB to the binary. Not yet tested on Windows or macOS.
 
 Pi Roam was the other candidate. It doesn't run on Bun 1.5.0 (it imports `findPackageJSON` from `node:module`, which Bun doesn't have). It does run on Node 26.15.1, but its page sends `X-Frame-Options: DENY`, so we can't put it in a frame, and it installs 363 MB of packages.
 
@@ -49,7 +49,7 @@ What the spike showed:
 - **PSD templates.** `ag-psd` read all 11. Checksums matched for 89 of 97 layers. The other 8 differ only in the colour of the Wire guide, and the engine reads only its alpha.
 - **Designs.** A compiled binary can import a `design.ts` written after it was built, or run it in a child process with `BUN_BE_BUN=1`.
 
-Symmetry, hole and arch fitting are not ported yet. They use scipy's KD-tree, Nelder-Mead, distance transform and least squares, so they're the main risk. Build them first.
+Symmetry, hole and arch fitting use scipy's KD-tree, Nelder-Mead, distance transform and least squares, so they were the main risk of the port.
 
 ## How it works
 

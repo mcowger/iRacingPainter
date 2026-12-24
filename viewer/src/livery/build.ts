@@ -32,7 +32,7 @@ export function carId(query: string, env: EngineEnv): string {
 
 export async function prepare(id: string, env: EngineEnv, signal?: AbortSignal): Promise<Prepared> {
   signal?.throwIfAborted();
-  const psd = await templatePsd(id, env.cache);
+  const psd = await templatePsd(id, env.cache, fetch, signal);
   signal?.throwIfAborted();
   const template = new Template(await Bun.file(psd).bytes());
   const paintable = template.paintable();

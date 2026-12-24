@@ -73,11 +73,26 @@ export class Models {
     return (await this.runtime.getAvailable()).filter((m) => m.input.includes("image"));
   }
 
+  /** Providers whose credentials are kept here, so can be removed here. */
+  private stored(): string[] {
+    return Object.keys(this.json("auth.json") ?? {});
+  }
+
+  private json(name: string, reviver?: (key: string, value: unknown) => unknown): object | undefined {
+    try {
+      return JSON.parse(readFileSync(join(this.dir, name), "utf8"), reviver);
+    } catch {
+      return undefined; // absent, or not ours to complain about
+    }
+  }
+
   async state(): Promise<AiState> {
+    const stored = this.stored();
     const providers = await Promise.all(this.runtime.getProviders().map(async (p) => ({
       id: p.id,
       name: p.name,
       configured: !!(await this.runtime.checkAuth(p.id).catch(() => undefined)),
+      stored: stored.includes(p.id),
       apiKey: !!p.auth.apiKey?.login,
       login: !!p.auth.oauth,
     })));
@@ -115,22 +130,27 @@ export class Models {
 
   async removeKey(id: string) {
     this.provider(id);
+    if (!this.stored().includes(id))
+      throw new HttpError(400, `${id} is set up by the environment or models.json: remove its key there`);
     await this.runtime.logout(id);
   }
 
-  /** Every stored secret, so that none is passed on. */
+  /** Every secret known here, stored or from the environment, so that none is passed on. */
   secrets(): string[] {
-    let text: string;
-    try {
-      text = readFileSync(join(this.dir, "auth.json"), "utf8");
-    } catch {
-      return [];
-    }
     const found: string[] = [];
-    JSON.parse(text, (key, value) => {
-      if (["key", "access", "refresh"].includes(key) && typeof value === "string" && value.length >= 8) found.push(value);
+    const add = (value: unknown) => {
+      if (typeof value === "string" && value.length >= 8) found.push(value);
+    };
+    for (const [name, value] of Object.entries(process.env))
+      if (/(KEY|TOKEN|SECRET|PASSWORD)$/i.test(name)) add(value);
+    const collect = (key: string, value: unknown) => {
+      // In models.json a key may instead name the variable that holds it.
+      if (["key", "access", "refresh", "apiKey", "Authorization", "x-api-key"].includes(key))
+        add(typeof value === "string" ? process.env[value] ?? value : value);
       return value;
-    });
+    };
+    this.json("auth.json", collect);
+    this.json("models.json", collect);
     return found;
   }
 

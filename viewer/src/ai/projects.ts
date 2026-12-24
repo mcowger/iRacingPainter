@@ -135,10 +135,16 @@ export class Projects {
     const design = join(dir, "design.ts");
     if (!existsSync(design)) throw new Error("there is no design.ts in the project folder yet");
     const temp = join(dir, "versions", `.${crypto.randomUUID()}`);
+    // Built from a copy, so what is saved is what ran; beside the design, so its relative imports still resolve.
+    const snapshot = join(dir, `.design.${crypto.randomUUID()}.ts`);
     try {
       await mkdir(join(temp, "previews"), { recursive: true });
-      await copyFile(design, join(temp, "design.ts"));
-      const result = await build(design, join(temp, "out"));
+      await copyFile(design, snapshot);
+      const result = await build(snapshot, join(temp, "out")).catch((error: Error) => {
+        error.message = error.message.replaceAll(basename(snapshot), "design.ts");
+        throw error;
+      });
+      await rename(snapshot, join(temp, "design.ts"));
       const n = 1 + Math.max(0, ...(await names(join(dir, "versions"))).map(Number).filter(Number.isInteger));
       const at = (path: string) => `versions/${n}/${path}`;
       await rename(result.paint, join(temp, "car.tga"));
@@ -158,6 +164,7 @@ export class Projects {
       return { version, missed: at("missed.png"), log: result.log };
     } finally {
       await rm(temp, { recursive: true, force: true });
+      await rm(snapshot, { force: true });
     }
   }
 

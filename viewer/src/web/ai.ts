@@ -309,13 +309,19 @@ function release(file: File) {
   previews.delete(file);
 }
 
+const ATTACHABLE = ["image/png", "image/jpeg", "image/webp", "image/gif"]; // what the server takes
+
 function attach(files: Iterable<File>) {
   if (!openId) return;
-  draft(openId).files.push(...[...files].filter((f) => f.type.startsWith("image/")));
+  const images = [...files].filter((f) => f.type.startsWith("image/"));
+  draft(openId).files.push(...images.filter((f) => ATTACHABLE.includes(f.type)));
+  if (images.some((f) => !ATTACHABLE.includes(f.type))) fail(new Error("only PNG, JPEG, WebP and GIF can be attached"));
   renderAttachments();
 }
 
 const sending = new Set<string>();
+// The name each file was saved under, so a message sent again does not upload it again.
+const uploaded = new WeakMap<File, string>();
 
 async function send() {
   const id = openId;
@@ -329,8 +335,12 @@ async function send() {
   try {
     const uploads: string[] = [];
     for (const file of files) {
-      const response = await call(`${route(id)}/uploads?name=${encodeURIComponent(file.name)}`, "POST", file);
-      uploads.push((await response.json()).name);
+      let name = uploaded.get(file);
+      if (!name) {
+        const response = await call(`${route(id)}/uploads?name=${encodeURIComponent(file.name)}`, "POST", file);
+        uploaded.set(file, (name = (await response.json()).name as string));
+      }
+      uploads.push(name);
     }
     await call(`${route(id)}/message`, "POST", { text, uploads });
     own.files = own.files.filter((f) => !files.includes(f));
@@ -444,7 +454,15 @@ function showModel({ settings, models }: AiState) {
 /** Offer AI mode, if the server has it. */
 export async function startAi(from: Viewer) {
   const response = await fetch("/api/ai/state").catch(() => undefined);
-  if (!response?.ok) return;
+  if (!response || response.status === 404) return;
+  if (!response.ok) {
+    // The server has AI mode but will not offer it here: say why instead of hiding it.
+    const { error } = await response.json().catch(() => ({}));
+    toggle.title = `AI mode is unavailable: ${error ?? `${response.status} ${response.statusText}`}`;
+    toggle.disabled = true;
+    toggle.hidden = false;
+    return;
+  }
   const state: AiState = await response.json();
   viewer = from;
   newCar.replaceChildren(...viewer.cars.map((car) => new Option(car.name, car.id)));

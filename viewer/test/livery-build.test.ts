@@ -6,7 +6,7 @@ import { type Layer, writePsdUint8Array } from "ag-psd";
 import { encode } from "fast-png";
 import { zipSync } from "fflate";
 import { decodeImage } from "../src/core/image.ts";
-import { encodeTga } from "../src/livery/build.ts";
+import { check, encodeTga, paintSheet, specSheet } from "../src/livery/build.ts";
 import * as lib from "../src/livery/lib.ts";
 import { alphaPlane, darkParts, over, Template, templatePsd } from "../src/livery/template.ts";
 import { SHEET } from "../src/livery/types.ts";
@@ -221,5 +221,39 @@ describe("template", () => {
     expect(await templatePsd("mycar", folder, fetcher)).toBe(a);
     expect(asked.length).toBe(2);
     await expect(templatePsd("other", folder, fetcher)).rejects.toThrow("no template for other");
+  });
+});
+
+describe("composition", () => {
+  const car = { count: 2, x: new Int32Array([0, 1]), y: new Int32Array([0, 0]) };
+  const design = {
+    count: 2, colour: new Float32Array([300, -5, 10.9, 1, 2, 3]), metallic: new Float32Array([200, 201]),
+    rough: new Float32Array([40, 41]), carbon: {}, log: "",
+  };
+  const dot = (left: number, rgba: number[]) => ({ left, top: 0, width: 1, height: 1, data: new Uint8Array(rgba) });
+
+  test("the paint is the design on the car, clamped, with the trim over it", () => {
+    const paint = paintSheet(car, design as any, [dot(1, [9, 8, 7, 255])]);
+    expect([...paint.subarray(0, 8)]).toEqual([255, 0, 10, 255, 9, 8, 7, 255]);
+  });
+
+  test("the spec map has metallic, roughness and the template's clear coat in that order", () => {
+    const spec = specSheet(car, design as any, {
+      spec: (channel) => ({ base: dot(0, [80, 80, 80, 255]), parts: channel === "green|rough" ? [dot(1, [7, 7, 7, 255])] : [] }),
+    });
+    expect([...spec.data.subarray(0, 9)]).toEqual([200, 40, 80, 201, 7, 0, 0, 100, 0]);
+  });
+
+  test("counts paintable texels without a position and compares mirrored ones", () => {
+    const texels = SHEET * SHEET;
+    const onMesh = new Uint8Array(texels), paintable = new Uint8Array(texels), covered = new Uint8Array(texels);
+    const pos = new Float32Array(texels * 3), data = new Uint8Array(texels * 3);
+    onMesh.set([1, 1]);
+    pos.set([0, 0.5, 0, 0, -0.5, 0]);
+    paintable.set([1, 1, 1]);
+    covered.set([1, 1]);
+    data.set([30, 30, 30, 0, 0, 0]);
+    const report = check({ onMesh, pos } as any, { covered }, paintable, { width: SHEET, height: SHEET, data });
+    expect(report).toEqual({ paintable: 3, missed: 1, mirror: { pairs: 1, median: 30, mean: 30, p90: 30 } });
   });
 });

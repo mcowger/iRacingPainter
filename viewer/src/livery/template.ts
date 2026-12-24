@@ -18,10 +18,12 @@ initializeCanvas(
   (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }) as ImageData,
 );
 
-type Fetch = (url: string) => Promise<Response>;
+type Fetch = (url: string, init?: { signal: AbortSignal }) => Promise<Response>;
+
+const DOWNLOAD_MS = 120_000; // for each request, body included
 
 async function get(url: string, fetcher: Fetch): Promise<Response> {
-  const response = await fetcher(url);
+  const response = await fetcher(url, { signal: AbortSignal.timeout(DOWNLOAD_MS) });
   if (!response.ok) throw new Error(`${response.status} ${response.statusText} from ${url}`);
   return response;
 }
@@ -82,7 +84,8 @@ async function download(car: string, root: string, fetcher: Fetch): Promise<stri
 const pending = new Map<string, Promise<string>>();
 
 /** Path of the car's cached PSD, downloading it first if needed. */
-export async function templatePsd(car: string, cache: string, fetcher: Fetch = fetch): Promise<string> {
+export async function templatePsd(car: string, cache: string, fetcher: Fetch = fetch,
+                                  signal?: AbortSignal): Promise<string> {
   if (!/^[\w-]+$/.test(car)) throw new Error(`bad car id "${car}"`);
   const root = join(cache, "templates");
   const folder = join(root, car);
@@ -93,7 +96,13 @@ export async function templatePsd(car: string, cache: string, fetcher: Fetch = f
     job = download(car, root, fetcher).finally(() => pending.delete(folder));
     pending.set(folder, job);
   }
-  return job;
+  if (!signal) return job;
+  // Others may be waiting on the same download, so a caller who gives up leaves it running.
+  signal.throwIfAborted();
+  const { promise, reject } = Promise.withResolvers<never>();
+  const give = () => reject(signal.reason);
+  signal.addEventListener("abort", give, { once: true });
+  return Promise.race([job, promise]).finally(() => signal.removeEventListener("abort", give));
 }
 
 /** A layer's pixels, placed on the sheet. */

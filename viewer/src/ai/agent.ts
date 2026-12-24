@@ -43,6 +43,7 @@ export interface AgentDeps {
 }
 
 interface Run {
+  id: string;
   listeners: Set<(event: ProjectEvent) => void>;
   session?: Promise<AgentSession>;
   live?: AgentSession;
@@ -72,7 +73,8 @@ function userEntry(message: Extract<Message, { role: "user" }>): ChatEntry {
 /** Nothing to show for a turn that only calls tools. */
 function assistantEntry(message: AssistantMessage): ChatEntry | undefined {
   let text = textOf(message.content);
-  if (message.stopReason === "error") text = [text, message.errorMessage].filter(Boolean).join("\n\n");
+  if (message.stopReason === "error")
+    text = [text, message.errorMessage ?? "the model request failed"].filter(Boolean).join("\n\n");
   if (message.stopReason === "aborted") text = [text, "Stopped."].filter(Boolean).join("\n\n");
   if (text) return { id: `a${message.timestamp}`, role: "assistant", text, images: [] };
 }
@@ -111,7 +113,7 @@ export class Agents {
   private run(id: string): Run {
     let run = this.runs.get(id);
     if (!run) {
-      run = { listeners: new Set(), running: false, stopped: false, done: Promise.resolve(), calls: new Map(), heard: 0 };
+      run = { id, listeners: new Set(), running: false, stopped: false, done: Promise.resolve(), calls: new Map(), heard: 0 };
       this.runs.set(id, run);
     }
     return run;
@@ -142,11 +144,12 @@ export class Agents {
     const chat = new Map<string, ChatEntry>();
     const calls = new Map<string, { name: string; summary: string }>();
     const add = (entry: ChatEntry | undefined) => entry && chat.set(entry.id, entry);
-    for (const entry of entries) {
-      if (entry.type !== "message") continue;
-      const message = entry.message as Message;
+    const messages = entries.flatMap((e) => e.type === "message" ? [e.message as Message] : []);
+    for (const [at, message] of messages.entries()) {
       if (message.role === "user") add(userEntry(message));
       else if (message.role === "assistant") {
+        // A failure that was retried: what came next speaks for it.
+        if (message.stopReason === "error" && messages[at + 1]?.role === "assistant") continue;
         add(assistantEntry(message));
         for (const part of message.content) {
           if (part.type !== "toolCall") continue;
@@ -179,7 +182,7 @@ export class Agents {
   }
 
   private status(run: Run) {
-    this.emit(run, { type: "status", running: run.running, usage: usageOf(run.live?.sessionManager.getBranch() ?? []) });
+    this.emit(run, { type: "status", running: run.running, usage: usageOf(this.manager(run.id).getBranch()) });
   }
 
   /** Start a run, or steer the one going. Resolves once the message is accepted. */
@@ -326,14 +329,17 @@ The user sees your replies and renders, not your other files. Keep replies short
       if (event.type === "message_start" && event.message.role === "user") {
         this.emit(run, { type: "entry", entry: userEntry(event.message) });
       } else if ((event.type === "message_update" || event.type === "message_end") && event.message.role === "assistant") {
-        const entry = assistantEntry(event.message);
+        // A failure may yet be retried, so it is shown when the agent gives up (agent_end).
+        const entry = event.message.stopReason !== "error" && assistantEntry(event.message);
         if (entry) this.emit(run, { type: "entry", entry });
         if (event.type === "message_end") {
-          if (event.message.stopReason === "error")
-            this.emit(run, { type: "error", message: event.message.errorMessage ?? "the model request failed" });
           // The message is in the session only after its listeners have run.
           queueMicrotask(() => this.status(run));
         }
+      } else if (event.type === "agent_end" && !event.willRetry) {
+        const last = event.messages.at(-1);
+        const entry = last?.role === "assistant" && last.stopReason === "error" && assistantEntry(last);
+        if (entry) this.emit(run, { type: "entry", entry });
       } else if (event.type === "tool_execution_start") {
         const call = { name: event.toolName, summary: summary(event.args) };
         run.calls.set(event.toolCallId, call);
