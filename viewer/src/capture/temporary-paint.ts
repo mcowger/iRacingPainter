@@ -20,11 +20,16 @@ async function digest(path: string): Promise<string> {
 }
 
 /**
- * Run use with paint installed as the customer's paint for a car, any existing paint set aside as
+ * Run use with paint installed as the customer's paint (or other file) for a car, any existing paint set aside as
  * .bak meanwhile. use gets a function that replaces the installed paint with another file.
  */
 export async function withTemporaryPaint(
-  { root, paintDir, customer }: { root: string; paintDir: string; customer: string },
+  {
+    root,
+    paintDir,
+    customer,
+    file = `car_${customer}.tga`,
+  }: { root: string; paintDir: string; customer: string; file?: string },
   paint: string,
   use: (install: (source: string) => Promise<void>) => Promise<void>,
 ): Promise<void> {
@@ -32,7 +37,7 @@ export async function withTemporaryPaint(
     throw new Error(`${root} does not exist; is iRacing installed for this Windows user?`);
   }
   const directory = join(root, paintDir);
-  const target = join(directory, `car_${customer}.tga`);
+  const target = join(directory, file);
   const backup = `${target}.bak`;
   const staged = join(directory, `.${basename(target)}.irpaint`);
   if (await exists(backup)) {

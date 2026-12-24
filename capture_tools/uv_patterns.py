@@ -27,21 +27,6 @@ def paint_names() -> list[str]:
     return [WHITE, BLACK, *(f"code{index}" for index in range(count))]
 
 
-def make_paint(name: str, size: int) -> np.ndarray:
-    """Return a size x size RGB paint."""
-    if name == WHITE:
-        return np.full((size, size, 3), 255, np.uint8)
-    paint = np.zeros((size, size, 3), np.uint8)
-    if name == BLACK:
-        return paint
-    codes = gray(np.arange(size) * 2**BITS // size)
-    first = int(name.removeprefix("code")) * 3
-    for channel, (axis, bit) in enumerate(bit_planes()[first:first + 3]):
-        stripes = ((codes >> bit) & 1).astype(np.uint8) * 255
-        paint[:, :, channel] = stripes[None, :] if axis == "u" else stripes[:, None]
-    return paint
-
-
 def decode(captures: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
     """Return per-pixel UV (stripe centers, 0-1, origin top left) and validity."""
     white = captures[WHITE].astype(np.float32)

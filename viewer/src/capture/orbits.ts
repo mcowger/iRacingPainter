@@ -1,5 +1,4 @@
-// The orbit captures capture_tools/build_mesh.py reads; capture_tools/uv_capture.py makes the same
-// ones from another machine.
+// The orbit captures capture_tools/build_mesh.py reads.
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -28,7 +27,6 @@ import { withTemporaryPaint } from "./temporary-paint";
 // A full turn is about 861 px and 1 px down is about 0.37 degrees, so these circle the car
 // at about 7, 36, 51, 66 and 23 degrees. Paint Shop stops tilting after about 180 px.
 // Append new orbits rather than changing these, so existing captures can be extended.
-// Keep them equal to DEFAULT_ORBITS in capture_tools/uv_capture.py.
 const ORBITS: [down: number, views: number, left: number][] = [
   [0, 16, 56],
   [80, 8, 112],
@@ -98,6 +96,24 @@ async function writeMetadata(output: string, metadata: Metadata): Promise<void> 
   await rename(`${path}.tmp`, path);
 }
 
+/** Run use on the car's default view, zoomed out, with its custom paint shown. */
+export async function withPaintShop(
+  connect: () => Promise<Pc>,
+  car: Car,
+  use: (pc: Pc) => Promise<void>,
+): Promise<void> {
+  const pc = await connect();
+  try {
+    await reopenPaintShop(pc);
+    await selectCar(pc, car.name);
+    await ensureCustomPaint(pc);
+    await zoomOut(pc);
+    await use(pc);
+  } finally {
+    await closePaintShop(pc, true);
+  }
+}
+
 /** Capture the views output does not have yet. */
 export async function captureOrbits(options: {
   connect: () => Promise<Pc>;
@@ -105,8 +121,10 @@ export async function captureOrbits(options: {
   customer: string;
   paintRoot: string;
   output: string;
+  /** A livery TGA to capture as well, to compare previews with. */
+  reference?: string;
 }): Promise<void> {
-  const { connect, car, customer, paintRoot, output } = options;
+  const { connect, car, customer, paintRoot, output, reference } = options;
   await mkdir(output, { recursive: true });
   const metadata = await loadMetadata(output, car);
   const plan = planViews();
@@ -119,18 +137,17 @@ export async function captureOrbits(options: {
   const names = [...PAINT_NAMES];
   const paints = new Map(names.map((name) => [name, join(output, `${name}.tga`)]));
   for (const [name, path] of paints) await Bun.write(path, encodeTga(makePaint(name)));
+  if (reference) {
+    names.push("reference");
+    paints.set("reference", reference);
+  }
 
   const viewFile = (view: string, paint: string) => join(output, view, `${paint}.png`);
   const save = (view: string, paint: string, picture: Picture) => Bun.write(viewFile(view, paint), encodePng(picture));
 
   const paintCar = { root: paintRoot, paintDir: car.paintDir, customer };
   await withTemporaryPaint(paintCar, paints.get(names[0]!)!, async (install) => {
-    const pc = await connect();
-    try {
-      await reopenPaintShop(pc);
-      await selectCar(pc, car.name);
-      await ensureCustomPaint(pc);
-      await zoomOut(pc);
+    await withPaintShop(connect, car, async (pc) => {
       for (const [number, { record, dx, dy }] of plan.entries()) {
         await drag(pc, dx, dy);
         if (number < done) continue;
@@ -160,9 +177,7 @@ export async function captureOrbits(options: {
         await writeMetadata(output, metadata);
         console.log(`captured ${view} (${number + 1} of ${plan.length})`);
       }
-    } finally {
-      await closePaintShop(pc, true);
-    }
+    });
   });
 }
 
@@ -180,8 +195,10 @@ export async function packageCapture(
     [`${paintDir}/metadata.json`]: await Bun.file(join(output, "metadata.json")).bytes(),
   };
   for (const { view } of metadata.views) {
-    for (const name of PAINT_NAMES) {
-      files[`${paintDir}/${view}/${name}.png`] = await Bun.file(join(output, view, `${name}.png`)).bytes();
+    for (const name of [...PAINT_NAMES, "reference"]) {
+      const picture = Bun.file(join(output, view, `${name}.png`));
+      if (name === "reference" && !(await picture.exists())) continue;
+      files[`${paintDir}/${view}/${name}.png`] = await picture.bytes();
     }
   }
   const archive = join(folder, `irpaint-${paintDir}.zip`);

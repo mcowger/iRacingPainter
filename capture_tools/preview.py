@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Preview a livery TGA on a car using captures from uv_capture.py."""
+"""Preview a livery TGA on a car using captures from irpaint-capture."""
 import argparse
 from pathlib import Path
 
@@ -45,7 +45,7 @@ def render(livery: np.ndarray, captures: dict[str, np.ndarray],
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("livery", type=Path, help="livery image, normally a car_<id>.tga")
-    parser.add_argument("--captures", type=Path, required=True, help="uv_capture.py output directory")
+    parser.add_argument("--captures", type=Path, required=True, help="irpaint-capture output directory")
     parser.add_argument("--output", type=Path, required=True, help="preview image to write")
     args = parser.parse_args()
     try:

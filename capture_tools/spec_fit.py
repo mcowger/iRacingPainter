@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fit the viewer's spec map shading to the shots of spec_capture.py.
+"""Fit the viewer's spec map shading to the shots of irpaint-capture --spec.
 
 A small network maps a painted pixel's light under no spec map (under white and black paint),
 its surface direction and the spec map value to its light under that spec map. Its inputs are
@@ -168,8 +168,8 @@ def report(label: str, model, pairs) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("shots", type=Path, help="output of spec_capture.py")
-    parser.add_argument("capture", type=Path, help="uv_capture.py capture of the same car, with its mesh")
+    parser.add_argument("shots", type=Path, help="output of irpaint-capture --spec")
+    parser.add_argument("capture", type=Path, help="irpaint-capture capture of the same car, with its mesh")
     parser.add_argument("--validate", action="store_true",
                         help="hold a view and some spec maps out, report the error and write nothing")
     args = parser.parse_args()

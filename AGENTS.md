@@ -13,9 +13,9 @@ line, a web server and, in the web page, **AI Assisted Creation**, where an agen
 | `viewer/src/web` | server (`server.ts`) and page (`app.ts`, `cameras.ts`, `gl.ts`, `ai*.ts`) |
 | `viewer/src/ai` | agent sessions, tools, system prompt, projects, model settings; `api.ts` is the server/page contract |
 | `viewer/src/livery` | paint engine for `design.ts`, and `SKILL.md`, the agent's design guide |
-| `viewer/src/capture` | `irpaint-capture.exe`, which captures a car on the iRacing PC; its captures match `capture_tools/uv_capture.py`, so change them together |
+| `viewer/src/capture` | `irpaint-capture.exe`, which captures a car on the iRacing PC; `capture_tools/uv_patterns.py` decodes its stripe paints, so change those together |
 | `viewer/test` | `bun test` |
-| `capture_tools` | Python that captures cars and builds meshes (needs the private `captures` submodule) |
+| `capture_tools` | Python that builds meshes and data from captures (needs the private `captures` submodule) |
 | `dist/cars.irpack` | car data, in Git LFS |
 
 ## Setup and commands

@@ -20,6 +20,7 @@ import {
 } from "./paint-shop";
 import { loadLibnut, Pc } from "./pc";
 import selfTestText from "./self-test.png" with { type: "file" };
+import { captureSpecs } from "./spec";
 import { Windows } from "./win32";
 
 declare const IRPAINT_CAPTURE_VERSION: string | undefined;
@@ -31,8 +32,11 @@ const USAGE = `irpaint-capture [options]
   --car <name>       car display name or paint folder; default: ask
   --customer <id>    your iRacing customer ID
   --output <folder>  default: Documents\\irpaint-captures\\<car>
+  --reference <tga>  also capture this livery, to compare previews with
   --check            only check that capturing would work
   --yes              do not wait for Enter before starting
+  --spec             capture under test spec maps instead, to calibrate the viewer; use a car
+                     you have no spec map for. Default folder: <car>-spec
   --self-test        check the program itself and exit`;
 
 function ask(question: string): string {
@@ -106,7 +110,9 @@ interface Options {
   car?: string;
   customer?: string;
   output?: string;
+  reference?: string;
   check: boolean;
+  spec: boolean;
   yes: boolean;
   "self-test": boolean;
   help: boolean;
@@ -118,7 +124,9 @@ function options(): Options {
       car: { type: "string" },
       customer: { type: "string" },
       output: { type: "string" },
+      reference: { type: "string" },
       check: { type: "boolean", default: false },
+      spec: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
       "self-test": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
@@ -137,6 +145,9 @@ async function run(args: Options): Promise<void> {
   const base = join(system.documents(), "irpaint-captures");
   await mkdir(base, { recursive: true });
 
+  if (args.reference && !(await Bun.file(args.reference).exists())) {
+    throw new Error(`${args.reference} does not exist`);
+  }
   const requested = args.car ? resolveCar(args.car) : undefined;
   let stopping = false;
   const stop = () => {
@@ -163,19 +174,25 @@ async function run(args: Options): Promise<void> {
   }
   if (args.check) return;
 
-  const output = args.output ?? join(base, car.paintDir);
+  const output = args.output ?? join(base, args.spec ? `${car.paintDir}-spec` : car.paintDir);
   console.log(
-    `\nCapturing the ${car.name} takes up to half an hour. Do not use the mouse or ` +
+    `\nCapturing the ${car.name} takes up to ${args.spec ? "an hour" : "half an hour"}. Do not use the mouse or ` +
       "keyboard until it finishes.\nTo stop, press Ctrl+Alt+Q; run again to continue.",
   );
   if (!args.yes) ask("Press Enter to start...");
-  await captureOrbits({
+  const capture = {
     connect: () => Pc.connect(system),
     car,
     customer,
     paintRoot: join(system.documents(), "iRacing", "paint"),
     output,
-  });
+  };
+  if (args.spec) {
+    await captureSpecs(capture);
+    console.log(`\nDone. The shots are in ${output}\n`);
+    return;
+  }
+  await captureOrbits({ ...capture, reference: args.reference });
   const archive = await packageCapture(output, car.paintDir, system.desktop(), VERSION);
   console.log(`\nDone. Please upload this file:\n\n  ${archive}\n`);
 }
@@ -191,7 +208,7 @@ async function main(): Promise<number> {
     } else if (args["self-test"]) {
       await selfTest();
     } else if (process.platform !== "win32") {
-      throw new Error("this runs on the Windows PC with iRacing; elsewhere use uv_capture.py");
+      throw new Error("this runs on the Windows PC with iRacing");
     } else {
       await run(args);
     }

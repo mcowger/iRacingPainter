@@ -53,26 +53,24 @@ Each was captured from 50 angles. For any other car, see [Add a car](#add-a-car)
 |---|---|
 | `viewer/` | the command-line renderer and web viewer |
 | `dist/cars.irpack` | the cars, in Git LFS, ready for the viewer. It holds no captured pictures: lighting and trim are averages of all 50 views, laid out on each car's surface |
-| `capture_tools/` | Python scripts that capture cars, model them and build `cars.irpack` |
+| `capture_tools/` | Python scripts that model captured cars and build `cars.irpack` |
 | `captures/` | a submodule holding the Paint Shop captures and the models made from them |
 
 The captures are iRacing's artwork, so that submodule is a **private repository**. Everything in [Quick start](#quick-start) works without it. With access to it, run `git submodule update --init` (about 3.9 GB). In a `git worktree`, run `capture_tools/setup_worktree.sh` instead (Paseo does this itself): it shares the main checkout's captures rather than downloading them again. Without the captures, `preview.py`, `preview_angle.py` and `bake_pack.py` need cars you captured yourself, in the same layout: `captures/<paint folder>/`, with the model in its `mesh/` folder.
 
 ### Which script does what
 
-These are in `capture_tools/`.
+Cars are captured on the iRacing PC by `irpaint-capture.exe` ([`viewer/src/capture`](viewer/src/capture)). The rest are in `capture_tools/`.
 
-| Script | Purpose | Needs the iRacing PC |
+| Program | Purpose | Needs the iRacing PC |
 |---|---|---|
+| `irpaint-capture.exe` | Capture a car from 50 angles, or with `--spec` under test spec maps | yes |
 | `preview_angle.py` | Preview a paint from any angle | no |
 | `preview.py` | Preview a paint from one captured angle, more accurately | no |
 | `bake_pack.py`, `bake_lighting.py`, `bake_wheels.py` | Package the cars for the [compiled CLI and web viewer](#packaged-viewer-cli-and-web) | no |
-| `uv_capture.py` | Capture a car from 50 angles | yes |
 | `build_mesh.py` | Turn those captures into a 3D model | no |
-| `uv_patterns.py` | Stripe paint encoding and decoding, used by the scripts above | no |
-| `spec_capture.py` | Capture a car under test spec maps | yes |
+| `uv_patterns.py` | Decoding of the stripe paints, used by the scripts above | no |
 | `spec_fit.py` | Fit the viewer's spec map shading to those captures | no |
-| `sweep_capture.py`, `markers.py`, `tire_masks.py` | Earlier marker-based captures for COLMAP; not needed for previews. `uv_capture.py` reuses the Paint Shop control code in `sweep_capture.py` | only `sweep_capture.py` |
 
 ## Packaged viewer: CLI and web
 
@@ -115,7 +113,7 @@ To see a paint with a spec map, give its TGA to `irpaint render --spec`, or in t
 dist/irpaint render car_123456.tga --car 911 --spec car_spec_123456.tga --output shiny.png
 ```
 
-The effect is an approximation, fitted to Paint Shop's renders of the 911 under uniform spec maps (`spec_capture.py`, then `spec_fit.py`). On a camera angle left out of the fit it was off by about 2 levels out of 255, and about 6 on spec values left out, mostly half-metallic ones. It cannot show sharp reflections of the surroundings in mirror-like finishes. Without a spec map, previews are unchanged.
+The effect is an approximation, fitted to Paint Shop's renders of the 911 under uniform spec maps (`irpaint-capture.exe --spec`, then `spec_fit.py`). On a camera angle left out of the fit it was off by about 2 levels out of 255, and about 6 on spec values left out, mostly half-metallic ones. It cannot show sharp reflections of the surroundings in mirror-like finishes. Without a spec map, previews are unchanged.
 
 iRacing itself reads spec maps as `car_spec_<customer>.mip`, which it normally makes from the `.tga`. `irpaint` can make it without iRacing:
 
@@ -189,7 +187,7 @@ Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests
 
 ### How the base files were made
 
-1. `uv_capture.py` temporarily replaces the car's paint with a series of colored stripe patterns, plus plain white and plain black, and takes a screenshot of each from the same camera position.
+1. `irpaint-capture.exe` temporarily replaces the car's paint with a series of colored stripe patterns, plus plain white and plain black, and takes a screenshot of each from the same camera position.
 2. The stripe colors at a screen pixel spell out which point of the paint file appears there. `uv_patterns.py` decodes them into a map from screen pixels to paint coordinates.
 3. The white and black screenshots record the Paint Shop's lighting, along with the parts a paint doesn't cover, such as glass and tires.
 
@@ -232,16 +230,15 @@ The liveries differ, so compare the cars only roughly. Glass, tires and trim are
 
 ## Add a car
 
-The iRacing PC must be awake and unlocked, with nothing covering Paint Shop. Leave its mouse and keyboard alone during step 1. The examples use the 911; use the car's paint folder name for the directories.
+Have nothing covering Paint Shop on the iRacing PC, and leave its mouse and keyboard alone during step 1. The examples use the 911; use the car's paint folder name for the directories.
 
-1. Capture the car. This takes about half an hour and 500 MB.
+1. Capture the car on the iRacing PC, with `irpaint-capture.exe` from a release or `bun run compile:capture`. This takes about half an hour and 500 MB.
 
-   ```sh
-   uv run --no-project --with-requirements capture_tools/requirements.txt --env-file .env python capture_tools/uv_capture.py \
-     --car "Porsche 911 GT3 R (992)" --customer 123456 --output captures/porsche992rgt3
+   ```powershell
+   .\irpaint-capture.exe --car "Porsche 911 GT3 R (992)" --customer 123456
    ```
 
-   Add `--reference <livery.tga>` to capture a real livery too, so previews can be compared with it. Use the same option if you have to resume.
+   Add `--reference <livery.tga>` to capture a real livery too, so previews can be compared with it. Use the same option if you have to resume. Copy `Documents\irpaint-captures\porsche992rgt3` from that PC to `captures/porsche992rgt3`.
 
 2. Look through a few views in the output directory. The car should be visible, with no other window over it. Its ends may leave the frame in the higher views; that is expected.
 
@@ -262,7 +259,7 @@ The iRacing PC must be awake and unlocked, with nothing covering Paint Shop. Lea
 
 ### Cars captured by others
 
-Someone who owns a car can capture it on their own iRacing PC with `irpaint-capture.exe`, attached to each [release](https://github.com/mcowger/iRacingPainter/releases) and built by the [`capture`](.github/workflows/capture.yml) workflow. It is a single Windows x64 program with its OCR built in, so nothing has to be installed, and it needs no second machine, `.env`, VNC or SSH. Its source is [`viewer/src/capture`](viewer/src/capture); `bun run compile:capture` in `viewer/` builds it on any system. Instructions to send them:
+Someone who owns a car can capture it on their own iRacing PC with `irpaint-capture.exe`, attached to each [release](https://github.com/mcowger/iRacingPainter/releases) and built by the [`capture`](.github/workflows/capture.yml) workflow. It is a single Windows x64 program with its OCR built in, so nothing has to be installed, and it needs no second machine. `bun run compile:capture` in `viewer/` builds it on any system. Instructions to send them:
 
 1. Use a main screen of at least 1920×1080 with Windows display scaling at 100%.
 2. Start the iRacing UI, on its main page.
@@ -282,81 +279,19 @@ To accept a zip, unpack it into `captures/`, then continue from step 2 above.
 - **A window covers a finished view:** the script only notices windows that block a camera move. In the capture's `metadata.json`, delete that view's entry and every entry after it from `views`, then run the same command again.
 - **"refusing: … .bak already exists":** an earlier run was cut off before it could restore your paint. In `Documents/iRacing/paint/<paint folder>` on the iRacing PC, `car_<customer>.tga.bak` is your original. Rename it back to `car_<customer>.tga`, replacing the stripe paint, and run the command again.
 
-## Fixed-camera sweeps
-
-Fixed-camera capture for iRacing Paint Shop using a coded-target calibration paint. The capture paint contains a 16×16 grid of unique circular ring targets, alternating black/white scale bars, and non-coded dots. `sweep_capture.py` uploads the paint, selects the requested car, resets Paint Shop to its default view, and captures a vertical and a horizontal pointer-drag sweep. `tire_masks.py` then masks the tires for COLMAP.
-
 ## Requirements
 
-- `mise install` (Python, `uv`, Bun, `tesseract`, and `git-lfs`; see `mise.toml`)
+- `mise install` (Python, `uv`, Bun and `git-lfs`; see `mise.toml`)
 - `git lfs install --local && git lfs pull` once per clone, to fetch `cars.irpack`
 
-To capture cars, also:
-
-- a Windows PC with iRacing, OpenSSH server and a VNC server, with the iRacing window moved to the top left and sized to 1920×1032 before capturing; the scripts click at fixed positions in it
-- `ssh` and `scp` on PATH, with key login to that PC
-- Python packages from `capture_tools/requirements.txt` (`Pillow`, `vncdotool==2.0.0`, `numpy`, `opencv-python-headless`, `pycolmap`, `scikit-image`, `scipy`)
-- `.env`, copied from `.env.example`, with that PC's SSH name, VNC address and VNC password
-- The iRacing PC awake and unlocked, with the requested car available in Paint Shop
+To capture cars, also a Windows PC with iRacing, with the requested car available in Paint Shop. To process captures, the Python packages from `capture_tools/requirements.txt`.
 
 Do not commit `.env` or `.omp/mcp.json`.
 
-## Capture a sweep
-
-Run from the repository root:
-
-```sh
-uv run --no-project --with-requirements capture_tools/requirements.txt --env-file .env python capture_tools/sweep_capture.py \
-  --car "BMW M4 GT3 EVO" --customer 123456 --output capture-output
-```
-
-Defaults:
-
-- car: `Acura ARX-06 GTP`
-- viewport crop: `42 186 1416 508` (x y width height, screen pixels, with the window at the top left and 1920×1032)
-- calibration texture: `2048×2048`
-- `3` wheel-down zoom ticks before each sweep for framing margin
-- vertical sweep: one `60` px drag right, then `18` drags down of `10` px (`--v-offset-px`, `--v-steps`, `--v-step-px`)
-- horizontal sweep: `40` drags left of `22` px, about 354° at the measured 8.8° per drag (`--h-steps`, `--h-step-px`)
-- output files: `v00_default.png`, `v00_right_px60.png`, `v01_down_px10.png` … `v18_down_px180.png`, then a reset `h00_default.png`, then `h01_left_px22.png` … `h40_left_px880.png`
-
-### Choosing the car
-
-`--car` accepts either the car's display name in Paint Shop (for example `"BMW M4 GT3 EVO"`) or its paint folder name (for example `bmwm4gt3`). Matching is case-insensitive, with unique substring matching. The list in `car_paths.json` comes from the car catalog the iRacing UI caches; add new or renamed cars there, or override the folder with `--paint-dir <folder>`.
-
-The script resolves the paint folder first, then uploads `target_paint.tga` to `Documents/iRacing/paint/<paint folder>/car_<customer>.tga`. It creates the paint folder if missing and removes it at the end if it is still empty. The upload happens before Paint Shop is opened, because enabling Show Custom Paint needs the file present.
-
-After reopening Paint Shop to reset the camera, the script:
-
-1. OCRs the current car name and skips selection if it already matches.
-2. Clicks **Select New Car**.
-3. Clicks the clear-text **X** position inside the search field (this also focuses the search even when empty).
-4. Types the car display name and waits 2 seconds.
-5. OCRs the first result and requires it to match the requested car before clicking it.
-6. Verifies the selected car name again, then ensures **Show Custom Paint** is enabled.
-
-The script writes the generated paint and metadata to the output directory too:
-
-- `target_paint.tga` — RGB RLE coded-target paint
-- `target_metadata.json` — marker IDs, centers, radii, scale bars, and dot locations
-- `metadata.json` — resolved car name and paint folder, capture options, cumulative drag offsets, paint metadata, and reset-image difference
-
-An existing personal paint at `Documents/iRacing/paint/<paint folder>/car_<customer>.tga` is renamed to `car_<customer>.tga.bak` during the sweep, then restored and checked by hash, including after errors. If a `.bak` is already there (for example, after a power loss mid-run), the script stops so you can restore it by hand. It also refuses an output directory that already contains PNG captures. On exit it disables Show Custom Paint, reopens Paint Shop, removes the temporary paint only if its hash still matches, and removes any empty paint folder it created.
-
-### Current framing notes
-
-Measured on the Acura ARX-06 at 5120×1440 with 3 zoom-out ticks and no rightward drag before the vertical sweep:
-
-- Horizontal `40`–`320` px left sweep: all frames fit inside the crop.
-- Vertical sweep with 3 zoom-out ticks: `0`, `40`, and `80` px fit; `120` px and beyond clip the top edge. The camera reaches its overhead stop at about `200` px, so later vertical frames repeat that view.
-- Reopening Paint Shop resets the camera; the reset difference was `0.41` RGB levels.
-- More zoom-out is needed before the overhead view is fully unclipped. Adjust `--zoom-out`, `--v-offset-px`, or the step options for a different car, viewport, or zoom.
-
 ## Capture UV stripe paints
 
-```sh
-uv run --no-project --with-requirements capture_tools/requirements.txt --env-file .env python capture_tools/uv_capture.py \
-  --car "Porsche 963 GTP" --customer 123456 --output captures/porsche963gtp
+```powershell
+.\irpaint-capture.exe --car "Porsche 963 GTP" --customer 123456
 ```
 
 Captures each view with white, black, and six stripe paints, swapping the paint file while Paint Shop stays open. [Add a car](#add-a-car) covers the whole process, including recovery.
@@ -371,11 +306,11 @@ The default is 50 views in five rings:
 | `orbit3` | 6 | about 66 |
 | `orbit4` | 12 | about 23 |
 
-- `--car` works as for a [sweep](#choosing-the-car). `--customer` is the iRacing customer ID in the paint's file name; it is required.
-- If the output directory already has captures, the views in it are kept and only the missing ones are added. It must hold the same car, captured with the same settings and rings.
+- `--car` takes the car's display name in Paint Shop or its paint folder name, or a unique part of either; `capture_tools/car_paths.json` lists them. `--customer` is the iRacing customer ID in the paint's file name. Without either, the program asks.
+- If the output directory (`--output`, by default `Documents\irpaint-captures\<paint folder>`) already has captures, the views in it are kept and only the missing ones are added. It must hold the same car, captured with the same settings and rings.
 - `--reference <livery.tga>` also captures a real livery for comparison.
-- `--orbit DOWN_PX VIEWS LEFT_PX` replaces the default rings, and can be repeated. For just the default view, use `--orbit 0 1 1`.
-- An existing personal paint is set aside and restored as for a sweep.
+- `--check` only selects the car and checks the layout.
+- An existing personal paint is set aside and restored, also after errors.
 
 The output directory holds:
 
@@ -383,7 +318,7 @@ The output directory holds:
 - `white.tga`, `black.tga`, `code0.tga` … `code5.tga`: the paints that were shown
 - `metadata.json`: the car, capture settings, and the finished views in order, each with its total drag from the default view
 
-To add angles for every car, append rings to `DEFAULT_ORBITS` in `uv_capture.py`. Changing or reordering the existing ones would stop older captures from being extended.
+To add angles for every car, append rings to `ORBITS` in `viewer/src/capture/orbits.ts`. Changing or reordering the existing ones would stop older captures from being extended.
 
 ## Preview a livery
 
@@ -417,26 +352,6 @@ uv run --no-project --with-requirements capture_tools/requirements.txt python ca
 ```
 
 `--azimuth` goes around the car: 0 is the front, 90 its right side, 180 the rear. `--elevation` is 0 to 80 degrees above the horizon. Lighting, glass and tires come from the nearest captured views, so they are approximate in between, and most approximate above about 66 degrees, the highest captured view. Use `preview.py` when a captured angle will do; it is more accurate.
-
-## Mask tires
-
-```sh
-uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/tire_masks.py \
-  capture-output --output /tmp/masks --preview /tmp/mask-previews
-```
-
-Pass the mask directory to COLMAP as `ImageReader.mask_path`. Tires are found by their yellow and violet sidewall lettering, so views without visible lettering are left unmasked. Check the previews when using a different car.
-
-## Marker paint only
-
-Generate the calibration TGA without connecting to the iRacing PC:
-
-```sh
-python capture_tools/markers.py --size 2048 2048 \
-  --output /tmp/target_paint.tga --metadata /tmp/target_metadata.json
-```
-
-`markers.py` encodes 256 unique marker IDs in 8-bit annular sectors with an orientation gap. The target pattern is binary black/white so it remains usable under iRacing shading and lighting.
 
 ## License
 

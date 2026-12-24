@@ -25,7 +25,7 @@ export async function specToMip(tga: Uint8Array): Promise<Uint8Array> {
   return encodeMip(await decodeSpec(tga));
 }
 
-function encodeMip(image: SpecMap): Uint8Array {
+export function encodeMip(image: SpecMap): Uint8Array {
   const levels = [image];
   while (levels[0].width > 1) levels.unshift(halve(levels[0]));
 

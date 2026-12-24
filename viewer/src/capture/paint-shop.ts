@@ -1,5 +1,4 @@
 // Operating iRacing's Paint Shop by screen position and by reading its text.
-// capture_tools/sweep_capture.py drives the same screens from another machine.
 import { nameKey, sameCar } from "./cars";
 import { difference, encodePng, isBlank, isToggleOn, luminance, type Picture } from "./image";
 import { sleep } from "./interrupt";

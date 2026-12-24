@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a car mesh with paint coordinates from uv_capture.py's multi-view captures.
+"""Build a car mesh with paint coordinates from irpaint-capture's multi-view captures.
 
 Every captured pixel decodes to a paint coordinate, so views are matched by paint
 cell rather than by image features. COLMAP solves the camera poses, each cell is
@@ -426,7 +426,7 @@ def write_shell(path: Path, vertices: np.ndarray, faces: np.ndarray) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("captures", type=Path, help="multi-view uv_capture.py output directory")
+    parser.add_argument("captures", type=Path, help="multi-view irpaint-capture output directory")
     parser.add_argument("--output", type=Path, required=True, help="directory for the model files")
     parser.add_argument("--focal", type=float, help="initial focal length in pixels")
     args = parser.parse_args()

@@ -20,8 +20,8 @@ afterEach(async () => {
   await rm(folder, { recursive: true, force: true });
 });
 
-test("stripe paints match capture_tools/uv_patterns.py, which decodes them", () => {
-  // SHA-256 of make_paint(name, 64) for each name, from the Python module.
+test("stripe paints are the ones capture_tools/uv_patterns.py decodes", () => {
+  // Changing these breaks decoding of the captures made so far.
   const hashes = PAINT_NAMES.map((name) =>
     new Bun.CryptoHasher("sha256").update(makePaint(name, 64).data).digest("hex").slice(0, 16),
   );

@@ -1,4 +1,6 @@
 // Gray-code stripe paints, decoded later by capture_tools/uv_patterns.py; change them together.
+// Each paint carries three stripe patterns, one per color channel. All-white and all-black paints
+// give the per-pixel reference levels used to read the stripes.
 import type { Picture } from "./image";
 
 export const PAINT_SIZE = 2048;
@@ -34,6 +36,12 @@ export function makePaint(name: string, size = PAINT_SIZE): Picture {
     }
   }
   return picture;
+}
+
+export function solidPaint(color: readonly [number, number, number], size = PAINT_SIZE): Picture {
+  const data = new Uint8Array(size * size * 3);
+  for (let i = 0; i < data.length; i += 3) data.set(color, i);
+  return { width: size, height: size, data };
 }
 
 /** An uncompressed 24-bit TGA. */
