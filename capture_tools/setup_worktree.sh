@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Link the main checkout's captures, a separate private repository, into a git worktree.
+# Set up a git worktree: trust its mise config, and share the main checkout's .env and captures,
+# which are a separate private repository.
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
@@ -11,6 +12,12 @@ else
   main=$(dirname "$common")
 fi
 
-if [[ $root != "$main" && -d $main/captures && ! -e $root/captures ]]; then
+[[ $root != "$main" ]] || exit 0
+
+# mise ignores the config of a worktree outside its trusted paths.
+! command -v mise >/dev/null || mise trust -q "$root/mise.toml"
+[[ -e $root/.env || ! -e $main/.env ]] || cp "$main/.env" "$root/.env"
+
+if [[ -d $main/captures && ! -e $root/captures ]]; then
   ln -s "$main/captures" "$root/captures"
 fi
