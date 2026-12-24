@@ -43,6 +43,7 @@ const RETRIES = 5;
 const NEARBY_VIEWS = 10; // kept ready on the GPU around the camera
 const PREFETCH_CONNECTIONS = 2; // browsers allow six in total
 const DRAG_STEPS = 16; // locked views passed by a drag across the whole picture
+const START_VIEW = "front-right"; // a golden angle; the "iracing default" one sits between two of them
 
 const state = {
   car: undefined as CarInfo | undefined,
@@ -613,7 +614,7 @@ function writeLocation() {
   if (paint.path) query.set("paint", paint.path);
   if (spec.path) query.set("spec", spec.path);
   if (backgroundSelect.value) query.set("background", backgroundSelect.value);
-  if (lockInput.checked) query.set("lock", "1");
+  if (!lockInput.checked) query.set("lock", "0");
   if (state.golden) query.set("view", state.golden.name);
   else {
     query.set("azimuth", String(Math.round(state.azimuth)));
@@ -769,14 +770,17 @@ async function start() {
   if (!listed) throw new Error("the data file has no cars");
   detailedInput.checked = query.get("detailed") !== "0";
   const car = version(listed.id);
-  if (query.has("azimuth") || query.has("elevation")) {
+  const free = query.has("azimuth") || query.has("elevation");
+  if (free) {
     state.azimuth = Number(query.get("azimuth")) || 0;
     state.elevation = Math.max(0, Math.min(MAX_ELEVATION, Number(query.get("elevation")) || 0));
   } else {
-    const named = car.presets.find((p) => p.name === query.get("view"))?.view ?? query.get("view");
+    const wantedView = query.get("view") ?? START_VIEW;
+    const named = car.presets.find((p) => p.name === wantedView)?.view ?? wantedView;
     state.golden = car.views.find((v) => v.name === named) ?? car.views[0];
   }
-  lockInput.checked = query.get("lock") === "1";
+  // Locked unless the address says otherwise, or asks for a free angle.
+  lockInput.checked = query.has("lock") ? query.get("lock") === "1" : !free;
   carSelect.value = car.id;
   browse().catch(report);
   backgroundSelect.append(...BACKGROUNDS.map((b) => new Option(b.name, b.id)));

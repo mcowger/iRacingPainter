@@ -131,7 +131,7 @@ Copy the `.mip` to the car's folder in `Documents/iRacing/paint`. Remove any `ca
 dist/irpaint --web --root ~/Documents/iRacing/paint
 ```
 
-Open the printed address, pick a car, then open a paint from the server's disk or upload one. Drag to rotate and scroll to zoom. The page shows the captured angles as cameras around the car: pick a height in the side view, then a direction in the view from above, to see that exact view. Turn on the lock button (**Lock to golden angles**) to stay on captured views: dragging and the arrow keys then step to the neighbouring camera, and zoom and free angles are off (`&lock=1` in the address). A file opened from disk is reloaded whenever it is saved. `?car=<id>&paint=<path>` links straight to a paint.
+Open the printed address, pick a car, then open a paint from the server's disk or upload one. Drag to rotate. The page shows the captured angles as cameras around the car: pick a height in the side view, then a direction in the view from above, to see that exact view. The view starts locked to captured views (**Lock to golden angles**): dragging and the arrow keys step to the neighbouring camera, and zoom and free angles are off. Turn the lock button off for free rotation and zoom (`&lock=0` in the address). A file opened from disk is reloaded whenever it is saved. `?car=<id>&paint=<path>` links straight to a paint.
 
 **Background** puts the car in a [location](#backgrounds) (`&background=<id>` in the address), and **Download image** saves the picture on screen as a PNG.
 

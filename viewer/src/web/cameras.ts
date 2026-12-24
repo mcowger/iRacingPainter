@@ -121,7 +121,10 @@ export function cameraMap(side: SVGSVGElement, top: SVGSVGElement, caption: HTML
   return {
     show(car: Car) {
       names.clear();
-      for (const { name, view } of car.presets) names.set(view, names.has(view) ? `${names.get(view)}, ${name}` : name);
+      for (const { name, view } of car.presets) {
+        const shown = name === "default" ? "iracing default" : name;
+        names.set(view, names.has(view) ? `${names.get(view)}, ${shown}` : shown);
+      }
       heights = rings(car.views);
       shown = undefined;
       side.replaceChildren(
