@@ -20,11 +20,12 @@ export interface Prepared {
   paintable: Uint8Array;
 }
 
-/** The car's id as the pack spells it. */
-export function carId(query: string, env: EngineEnv): string {
-  const pack = Pack.open(env.pack);
+/** The car's id as the data spells it, and the data file that has its geometry. */
+export function findCar(query: string, env: EngineEnv): { id: string; file: string } {
+  const pack = Pack.openWith(env.pack, env.detailed);
   try {
-    return pack.car(query).info.id;
+    const car = pack.car(query);
+    return { id: car.info.id, file: car.pack.path };
   } finally {
     pack.close();
   }
@@ -36,7 +37,8 @@ export async function prepare(id: string, env: EngineEnv, signal?: AbortSignal):
   signal?.throwIfAborted();
   const template = new Template(await Bun.file(psd).bytes());
   const paintable = template.paintable();
-  const map = positionMap(id, env.pack, join(env.cache, "posmap"));
+  const { file } = findCar(id, env);
+  const map = positionMap(id, file, join(env.cache, "posmap"));
   const car = measure(id, map, paintable, template.numberLayer());
   return { template, psd, map, car, paintable };
 }

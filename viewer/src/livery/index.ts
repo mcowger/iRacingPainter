@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { decodeImage, encodeImage } from "../core/image.ts";
 import { rgbFromRgba } from "../core/rgb.ts";
-import { carId, check, encodeTga, missedOverlay, paintSheet, prepare, specSheet } from "./build.ts";
+import { check, encodeTga, findCar, missedOverlay, paintSheet, prepare, specSheet } from "./build.ts";
 import { positionMap } from "./posmap.ts";
 import { orthoImage, render } from "./preview.ts";
 import { type BuildResult, type Engine, SHEET } from "./types.ts";
@@ -17,7 +17,7 @@ const rounded = <T>(value: T): T =>
   JSON.parse(JSON.stringify(value, (_, v) => (typeof v === "number" ? Math.round(v * 1000) / 1000 : v)));
 
 export const describeCar: Engine["describeCar"] = async (query, env, signal, layer) => {
-  const id = carId(query, env);
+  const { id } = findCar(query, env);
   const { car, template, paintable } = await prepare(id, env, signal);
   let count = 0,
     missed = 0;
@@ -53,11 +53,11 @@ export const describeCar: Engine["describeCar"] = async (query, env, signal, lay
 };
 
 export const buildPaint: Engine["buildPaint"] = async ({ carId: query, design, out, env, signal }) => {
-  const id = carId(query, env);
+  const { id, file } = findCar(query, env);
   const { car, template, psd, map, paintable } = await prepare(id, env, signal);
   const output = await runDesign({
     design,
-    car: { id, pack: env.pack, psd, cache: join(env.cache, "posmap") },
+    car: { id, pack: file, psd, cache: join(env.cache, "posmap") },
     signal,
   });
   if (output.count !== car.count) throw new Error("the car changed while its design ran; build again");
@@ -91,7 +91,8 @@ export const renderPaint: Engine["renderPaint"] = render;
 
 export const orthoView: Engine["orthoView"] = async ({ carId: query, paint, out, env, signal }) => {
   signal?.throwIfAborted();
-  const map = positionMap(carId(query, env), env.pack, join(env.cache, "posmap"));
+  const { id, file } = findCar(query, env);
+  const map = positionMap(id, file, join(env.cache, "posmap"));
   const image = await decodeImage(await Bun.file(paint).bytes());
   if (image.width !== SHEET || image.height !== SHEET)
     throw new Error(`paint is ${image.width}x${image.height}; the car's sheet is ${SHEET} square`);

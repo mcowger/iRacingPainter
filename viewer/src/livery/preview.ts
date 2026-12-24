@@ -24,7 +24,7 @@ export async function render(input: {
   width?: number;
 }): Promise<string[]> {
   const { env, out, views, width } = input;
-  const packs = [Pack.open(env.pack)];
+  const packs = [Pack.openWith(env.pack, env.detailed)];
   try {
     let car = packs[0].car(input.carId);
     if (env.detailed) {

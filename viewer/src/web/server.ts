@@ -18,6 +18,7 @@ import {
   findPack,
   latestDataUrl,
   MissingDataError,
+  type Progress,
 } from "../core/data.ts";
 import { decodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
 import { specToMip } from "../core/mip.ts";
@@ -90,6 +91,7 @@ interface Slot {
   path: string;
   pack?: Pack; // absent until downloaded
   busy?: Promise<void>;
+  progress?: { received: number; total: number }; // of the download under way
 }
 
 const data: Slot = { path: downloadTarget(values.data) };
@@ -112,14 +114,16 @@ try {
 }
 
 /** Download into a slot and reopen it; requests made meanwhile share the one download. */
-function fill(slot: Slot, download: (release: () => void) => Promise<void>): Promise<void> {
+function fill(slot: Slot, download: (release: () => void, progress: Progress) => Promise<void>): Promise<void> {
   let released = false;
   const release = () => {
     slot.pack?.close();
     slot.pack = undefined;
     released = true;
   };
-  slot.busy ??= download(release).finally(() => {
+  const progress: Progress = (received, total) => (slot.progress = { received, total });
+  slot.busy ??= download(release, progress).finally(() => {
+    slot.progress = undefined;
     // Also after a failed replacement, which leaves the old file.
     if (released && existsSync(slot.path)) slot.pack = Pack.open(slot.path);
     slot.busy = undefined;
@@ -195,6 +199,9 @@ async function paintFile(path: string | null) {
   return found;
 }
 
+/** The data file that has a car: the regular one, or the detailed one for a car only that has. */
+const holding = (id: string) => (data.pack?.cars.some((c) => c.info.id === id) ? data.pack : detailed.pack);
+
 function car(id: string, from: Pack | undefined): Car {
   const found = from?.cars.find((c) => c.info.id === id);
   if (!found) throw new HttpError(404, `unknown car ${id}`);
@@ -203,7 +210,8 @@ function car(id: string, from: Pack | undefined): Car {
 
 /** Keep an uploaded paint, in a folder per car as iRacing lays out its own. */
 async function save(request: Request, url: URL): Promise<Response> {
-  const { id } = car(url.searchParams.get("car") ?? "", data.pack).info;
+  const query = url.searchParams.get("car") ?? "";
+  const { id } = car(query, holding(query)).info;
   const name = (url.searchParams.get("name") ?? "").replace(/[<>:"|?*\p{Cc}]/gu, "_");
   if (/[\\/]/.test(name) || name.startsWith(".") || !isPaint(name)) throw new HttpError(400, "not a paint file name");
   const bytes = await request.bytes();
@@ -374,8 +382,10 @@ async function api(request: Request, url: URL): Promise<Response> {
     const which = url.searchParams.get("which");
     const filled =
       which === "detailed"
-        ? fill(detailed, (release) => downloadDetailed(detailed.path, release))
-        : fill(data, (release) => downloadData(data.path, { url: data.pack ? latestDataUrl() : dataUrl(), release }));
+        ? fill(detailed, (release, progress) => downloadDetailed(detailed.path, release, progress))
+        : fill(data, (release, progress) =>
+            downloadData(data.path, { url: data.pack ? latestDataUrl() : dataUrl(), release, progress }),
+          );
     await filled.catch((error) => {
       throw new HttpError(502, error.message);
     });
@@ -391,6 +401,10 @@ async function api(request: Request, url: URL): Promise<Response> {
     return Response.json({ cars: carList(data.pack), detailed: carList(detailed.pack), roots, missing });
   }
   if (parts[0] === "updates") return Response.json(await updates());
+  if (parts[0] === "progress") {
+    const slot = url.searchParams.get("which") === "detailed" ? detailed : data;
+    return Response.json(slot.progress ?? { received: 0, total: 0 });
+  }
   if (parts[0] === "background" && Object.hasOwn(BACKGROUND_FILES, parts[1]))
     return new Response(Bun.file(BACKGROUND_FILES[parts[1]]), {
       headers: { "content-type": "image/jpeg", "cache-control": "no-cache" },
@@ -445,7 +459,7 @@ function aiRoutes() {
         if (!data.pack) throw new HttpError(503, "the car data has not been downloaded yet");
         return { pack: data.path, detailed: detailed.pack && detailed.path, cache };
       },
-      hasCar: (id) => !!data.pack?.cars.some((c) => c.info.id === id),
+      hasCar: (id) => !!holding(id)?.cars.some((c) => c.info.id === id),
     });
     // Commands the agent started run in their own process groups, so they have to be stopped by hand.
     for (const signal of ["SIGINT", "SIGTERM"] as const)

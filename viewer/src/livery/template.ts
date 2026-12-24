@@ -92,14 +92,16 @@ export async function templatePsd(
   fetcher: Fetch = fetch,
   signal?: AbortSignal,
 ): Promise<string> {
-  if (!/^[\w-]+$/.test(car)) throw new Error(`bad car id "${car}"`);
+  // Trading Paints writes an underscore where a paint folder has a space.
+  const name = car.replaceAll(" ", "_");
+  if (!/^[\w-]+$/.test(name)) throw new Error(`bad car id "${car}"`);
   const root = join(cache, "templates");
-  const folder = join(root, car);
+  const folder = join(root, name);
   const have = cached(folder);
   if (have) return have;
   let job = pending.get(folder);
   if (!job) {
-    job = download(car, root, fetcher).finally(() => pending.delete(folder));
+    job = download(name, root, fetcher).finally(() => pending.delete(folder));
     pending.set(folder, job);
   }
   if (!signal) return job;

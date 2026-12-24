@@ -79,6 +79,23 @@ form,
 .button {
   display: inline-block;
 }
+/* Offers of new car data, filled from the left as it downloads. */
+button.fetch {
+  --progress: 0%;
+  border-color: #4c8dff;
+  font-weight: bold;
+  background: linear-gradient(to right, #2f6feb var(--progress), #1d3f7a var(--progress));
+}
+button.fetch:disabled {
+  cursor: progress;
+}
+#car-data button {
+  width: 100%;
+  margin-bottom: 8px;
+}
+#car-data button[hidden] {
+  display: none;
+}
 .icon {
   flex: none;
   display: inline-flex;

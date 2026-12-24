@@ -55,7 +55,8 @@ const state = {
 };
 
 let cars: CarInfo[] = [];
-let detailedCars: CarInfo[] = []; // the same cars with their captured pictures, where the server has them
+let detailedCars: CarInfo[] = []; // cars with their captured pictures, where the server has them
+let regularIds = new Set<string>(); // the cars that the car data has
 let renderer: Renderer;
 let geometry: Geometry | undefined;
 let settle: ReturnType<typeof setTimeout>;
@@ -152,7 +153,7 @@ async function loadCar(car: CarInfo) {
   geometry = undefined;
   state.golden = state.golden && (car.views.find((v) => v.name === state.golden!.name) ?? car.views[0]);
   carSelect.value = car.id;
-  element("detail").hidden = !detailedCars.some((c) => c.id === car.id);
+  element("detail").hidden = !regularIds.has(car.id) || !detailedCars.some((c) => c.id === car.id);
   cameras.show(car);
   badge.textContent = `Loading ${car.name}…`;
   const orbits = [...new Set(car.views.map((v) => v.name.split("_")[0]))];
@@ -764,6 +765,16 @@ function offerFetch(button: HTMLButtonElement, which: "data" | "detailed", quest
     button.disabled = true;
     button.textContent = "Downloading…";
     message.hidden = true;
+    const poll = setInterval(async () => {
+      const { received, total } = await (await request(`/api/progress?which=${which}`)).json();
+      if (!button.disabled || !received) return;
+      const percent = total ? Math.min(100, Math.floor((100 * received) / total)) : 0;
+      const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
+      button.textContent = total
+        ? `Downloading… ${percent}% of ${megabytes(total)}`
+        : `Downloading… ${megabytes(received)}`;
+      button.style.setProperty("--progress", `${percent}%`);
+    }, 500);
     try {
       await request(`/api/download?which=${which}`, { method: "POST", headers: { "x-irpaint": "1" } });
       location.reload();
@@ -771,6 +782,9 @@ function offerFetch(button: HTMLButtonElement, which: "data" | "detailed", quest
       report(error);
       button.disabled = false;
       button.textContent = label;
+      button.style.removeProperty("--progress");
+    } finally {
+      clearInterval(poll);
     }
   };
 }
@@ -803,7 +817,11 @@ async function start() {
   const listing = await (await request("/api/cars")).json();
   if (listing.missing) return offerDownload(listing.missing);
   offerUpdates().catch(report);
-  ({ cars, detailed: detailedCars } = listing);
+  detailedCars = listing.detailed;
+  regularIds = new Set(listing.cars.map((car: CarInfo) => car.id));
+  // A car that only the detailed captures have, such as one newer than the car data, is listed too.
+  cars = [...listing.cars, ...detailedCars.filter((car) => !regularIds.has(car.id))];
+  cars.sort((a, b) => a.name.localeCompare(b.name));
   carSelect.replaceChildren(...cars.map((car) => new Option(car.name, car.id)));
   const query = new URLSearchParams(location.search);
   const wanted = query.get("paint");

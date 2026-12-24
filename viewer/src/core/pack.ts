@@ -26,7 +26,7 @@ export class Car {
   private cache = new Map<string, Promise<unknown>>();
 
   constructor(
-    private pack: Pack,
+    readonly pack: Pack,
     readonly info: CarEntry,
   ) {}
 
@@ -86,14 +86,35 @@ export class Car {
 
 export class Pack {
   readonly cars: Car[];
+  private extra?: Pack; // holds the cars that this file lacks
 
   private constructor(
+    readonly path: string,
     private fd: number,
     private start: number,
     private size: number,
     index: PackIndex,
   ) {
     this.cars = index.cars.map((info) => new Car(this, info));
+  }
+
+  /**
+   * The cars of the file at path, and those that only the detailed file has, so that a car is there
+   * as soon as either file has it.
+   */
+  static openWith(path: string, detailed?: string): Pack {
+    const pack = Pack.open(path);
+    if (!detailed) return pack;
+    try {
+      pack.extra = Pack.open(detailed);
+    } catch (error) {
+      pack.close();
+      throw error;
+    }
+    const known = new Set(pack.cars.map((c) => c.info.id));
+    pack.cars.push(...pack.extra.cars.filter((c) => !known.has(c.info.id)));
+    pack.cars.sort((a, b) => (a.info.id < b.info.id ? -1 : 1));
+    return pack;
   }
 
   static open(path: string): Pack {
@@ -113,11 +134,12 @@ export class Pack {
     const encoded = Buffer.alloc(length);
     readSync(fd, encoded, 0, length, HEADER_BYTES);
     const index = JSON.parse(Bun.zstdDecompressSync(encoded).toString()) as PackIndex;
-    return new Pack(fd, HEADER_BYTES + length, size, index);
+    return new Pack(path, fd, HEADER_BYTES + length, size, index);
   }
 
   close() {
     closeSync(this.fd);
+    this.extra?.close();
   }
 
   read(offset: number, length: number): Uint8Array<ArrayBuffer> {

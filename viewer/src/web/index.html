@@ -10,6 +10,10 @@
   <body>
     <aside>
       <button id="ai-toggle" type="button" aria-pressed="false" hidden>✦ AI Assisted Creation</button>
+      <div id="car-data">
+        <button id="get-detailed" class="fetch" type="button" hidden></button>
+        <button id="update" class="fetch" type="button" hidden>Update car data</button>
+      </div>
       <div class="row">
         <select id="car" aria-label="Car"></select>
         <label class="button icon viewer-only" title="Upload paint"
@@ -124,10 +128,6 @@
           <option value="">Paint Shop background</option>
         </select>
         <label id="detail" class="check" hidden><input id="detailed" type="checkbox" />Detailed captures</label>
-        <div class="row">
-          <button id="get-detailed" type="button" hidden></button>
-          <button id="update" type="button" hidden>Update car data</button>
-        </div>
         <label class="button viewer-only" title="Downloads the .mip file iRacing reads."
           >Spec map TGA to .mip<input id="spec-mip" type="file" accept=".tga" hidden
         /></label>
@@ -141,7 +141,7 @@
         <div id="message" role="alert" hidden></div>
         <div id="setup" hidden>
           <p>The car data (<code>cars.irpack</code>) is not installed yet.</p>
-          <button id="download">Download car data</button>
+          <button id="download" class="fetch">Download car data</button>
           <p id="setup-detail" class="hint"></p>
         </div>
       </div>

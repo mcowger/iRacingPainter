@@ -126,6 +126,17 @@ function preferDetailed(car: Car, options: Options, warnings: string[]): Car {
   }
 }
 
+/** The data file, with the cars that only the detailed captures have unless the options choose the data. */
+function openData(options: Options): Pack {
+  const path = findPack(options.data);
+  if (options["no-detailed"] || options.data) return Pack.open(path);
+  try {
+    return Pack.openWith(path, findDetailedPack());
+  } catch {
+    return Pack.open(path); // preferDetailed says why the detailed captures are unavailable
+  }
+}
+
 function listViews(regular: Car, options: Options) {
   const warnings: string[] = [];
   const car = preferDetailed(regular, options, warnings);
@@ -309,7 +320,7 @@ async function main() {
   const detailed = values.detailed ? findDetailedPack() : undefined;
   if (values.detailed && !detailed)
     throw new Error("detailed captures are not installed; leave out --detailed, or set IRPAINT_DETAILED_DATA");
-  const pack = Pack.open(detailed ?? findPack(values.data));
+  const pack = detailed ? Pack.open(detailed) : openData(values);
   if (command === "cars") return listCars(pack, values);
   if (command === "views") {
     if (!values.car) throw new UsageError("views needs --car <car>");

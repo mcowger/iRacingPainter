@@ -122,6 +122,13 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     expect(await views(car.id, partial, "--data", data)).toEqual({ count: regular, warnings: 0 });
     expect(await views(absent.id, partial)).toEqual({ count: absent.views.length, warnings: 0 });
     expect(await views(car.id, broken)).toEqual({ count: regular, warnings: 1 });
+    // A car newer than the car data is there once the detailed captures have it.
+    const newer = await spawn(["views", "-c", absent.id, "--json"], {
+      IRPAINT_DATA: partial,
+      IRPAINT_DETAILED_DATA: data,
+    });
+    expect(newer.code).toBe(0);
+    expect(JSON.parse(newer.stdout).views.length).toBe(absent.views.length);
     expect((await spawn(["cars", "--detailed", "--no-detailed"])).code).toBe(2);
   }, 30_000);
 

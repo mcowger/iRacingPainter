@@ -49,19 +49,35 @@ interface Download {
   source?: string;
   /** Called just before the target is replaced, to close it: Windows cannot replace an open file. */
   release?: () => void;
+  /** Called as the file arrives; total is 0 when the server does not say. */
+  progress?: Progress;
 }
+
+export type Progress = (received: number, total: number) => void;
 
 /** Download a data file, replacing the target only once the whole file has arrived and opens. */
 export async function downloadData(
   target: string,
-  { url = dataUrl(), headers, source = url, release }: Download = {},
+  { url = dataUrl(), headers, source = url, release, progress }: Download = {},
 ): Promise<void> {
   const partial = `${target}.${process.pid}.part`;
   try {
     const response = await fetch(url, { headers });
     if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
     mkdirSync(dirname(target), { recursive: true });
-    await Bun.write(partial, await response.bytes());
+    const total = Number(response.headers.get("content-length"));
+    const writer = Bun.file(partial).writer();
+    let received = 0;
+    try {
+      for await (const chunk of response.body!) {
+        writer.write(chunk);
+        await writer.flush();
+        received += chunk.length;
+        progress?.(received, total);
+      }
+    } finally {
+      await writer.end();
+    }
     Pack.open(partial).close();
     release?.();
     renameSync(partial, target);
@@ -132,7 +148,7 @@ export async function detailedOffer(path: string): Promise<"get" | "update" | nu
   return statSync(path).size !== published.size || (await fileSum(path)) !== published.oid ? "update" : null;
 }
 
-export async function downloadDetailed(target: string, release?: () => void): Promise<void> {
+export async function downloadDetailed(target: string, release?: () => void, progress?: Progress): Promise<void> {
   const published = await publishedDetailed();
   if (!published)
     throw new Error(`no access to ${CAPTURES}; run "gh auth login" or set GH_TOKEN to a token that can read it`);
@@ -161,6 +177,7 @@ export async function downloadDetailed(target: string, release?: () => void): Pr
     headers: action.header,
     source: `${DETAILED_NAME} from ${CAPTURES}`,
     release,
+    progress,
   });
 }
 
