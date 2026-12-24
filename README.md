@@ -257,15 +257,7 @@ Have nothing covering Paint Shop on the iRacing PC, and leave its mouse and keyb
 
 ### Cars captured by others
 
-Someone who owns a car can capture it on their own iRacing PC with `irpaint-capture.exe`, attached to each [release](https://github.com/mcowger/iRacingPainter/releases) and built by the [`capture`](.github/workflows/capture.yml) workflow. It is a single Windows x64 program with its OCR built in, so nothing has to be installed, and it needs no second machine. `bun run compile:capture` in `viewer/` builds it on any system. Instructions to send them:
-
-1. Use a main screen of at least 1920×1080 with Windows display scaling at 100%.
-2. Start the iRacing UI, on its main page.
-3. Run `irpaint-capture.exe`. Enter your customer ID, then part of the car's name, and pick the car from the matches. The program moves and resizes the iRacing window to 1920×1032 at the top left, and checks that Paint Shop offers the car before touching any paint.
-4. Press Enter, then leave the mouse and keyboard alone for up to half an hour. Ctrl+Alt+Q stops it, and running it again continues. Your own paint is set aside and restored.
-5. The program then processes the capture, which takes a few minutes. Upload `irpaint-<car>-processed.zip` from your Desktop (about 20 MB), and keep `irpaint-<car>.zip` (about 250 MB): we ask for it if the processed car has problems. The full zip holds screenshots of the Paint Shop, which may show your name and car number; so may the processed one's full-quality data.
-
-The program is not signed, so Windows SmartScreen asks for confirmation.
+Someone who owns a car can capture it on their own iRacing PC with `irpaint-capture.exe`, attached to each [release](https://github.com/mcowger/iRacingPainter/releases) and built by the [`capture`](.github/workflows/capture.yml) workflow. It is a single Windows x64 program with its OCR built in, so nothing has to be installed, and it needs no second machine. `bun run compile:capture` in `viewer/` builds it on any system. Send them [CAPTURE.md](CAPTURE.md), which has the steps from their side.
 
 To accept either kind of zip, run this in `viewer/`:
 
