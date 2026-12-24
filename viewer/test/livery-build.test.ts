@@ -264,12 +264,12 @@ describe("composition", () => {
   const dot = (left: number, rgba: number[]) => ({ left, top: 0, width: 1, height: 1, data: new Uint8Array(rgba) });
 
   test("the paint is the design on the car, clamped, with the trim over it", () => {
-    const paint = paintSheet(car, design as any, [dot(1, [9, 8, 7, 255])]);
+    const paint = paintSheet(car, design as Parameters<typeof paintSheet>[1], [dot(1, [9, 8, 7, 255])]);
     expect([...paint.subarray(0, 8)]).toEqual([255, 0, 10, 255, 9, 8, 7, 255]);
   });
 
   test("the spec map has metallic, roughness and the template's clear coat in that order", () => {
-    const spec = specSheet(car, design as any, {
+    const spec = specSheet(car, design as Parameters<typeof paintSheet>[1], {
       spec: (channel) => ({
         base: dot(0, [80, 80, 80, 255]),
         parts: channel === "green|rough" ? [dot(1, [7, 7, 7, 255])] : [],
@@ -290,7 +290,11 @@ describe("composition", () => {
     paintable.set([1, 1, 1]);
     covered.set([1, 1]);
     data.set([30, 30, 30, 0, 0, 0]);
-    const report = check({ onMesh, pos } as any, { covered }, paintable, { width: SHEET, height: SHEET, data });
+    const report = check({ onMesh, pos } as Parameters<typeof check>[0], { covered }, paintable, {
+      width: SHEET,
+      height: SHEET,
+      data,
+    });
     expect(report).toEqual({ paintable: 3, missed: 1, mirror: { pairs: 1, median: 30, mean: 30, p90: 30 } });
   });
 });

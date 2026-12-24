@@ -1,0 +1,18 @@
+# Installed by `bun install` in viewer/. Fixes what it can in the staged files and stages the result.
+pre-commit:
+  piped: true # one at a time: lint fixes, then formatting, then the type check of what results
+  jobs:
+    - name: lint
+      root: viewer/
+      glob: '*.{ts,tsx,js,jsx,mjs,cjs}'
+      run: bun run lint --max-warnings=0 {staged_files}
+      stage_fixed: true
+    - name: format
+      root: viewer/
+      glob: '*.{ts,tsx,js,jsx,mjs,cjs,json,css,html,md,yml,yaml}'
+      exclude: ['src/core/spec-model.json']
+      run: bun run format {staged_files}
+      stage_fixed: true
+    - name: check
+      root: viewer/
+      run: bun run typecheck

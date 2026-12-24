@@ -204,7 +204,7 @@ function car(id: string, from: Pack | undefined): Car {
 /** Keep an uploaded paint, in a folder per car as iRacing lays out its own. */
 async function save(request: Request, url: URL): Promise<Response> {
   const { id } = car(url.searchParams.get("car") ?? "", data.pack).info;
-  const name = (url.searchParams.get("name") ?? "").replace(/[<>:"|?*\x00-\x1f]/g, "_");
+  const name = (url.searchParams.get("name") ?? "").replace(/[<>:"|?*\p{Cc}]/gu, "_");
   if (/[\\/]/.test(name) || name.startsWith(".") || !isPaint(name)) throw new HttpError(400, "not a paint file name");
   const bytes = await request.bytes();
   await decodeImage(bytes).catch((error) => {

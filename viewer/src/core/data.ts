@@ -66,7 +66,7 @@ export async function downloadData(
     release?.();
     renameSync(partial, target);
   } catch (error) {
-    throw new Error(`cannot download ${source} to ${target}: ${(error as Error).message}`);
+    throw new Error(`cannot download ${source} to ${target}: ${(error as Error).message}`, { cause: error });
   } finally {
     rmSync(partial, { force: true });
   }

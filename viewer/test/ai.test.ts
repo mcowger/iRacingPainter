@@ -13,7 +13,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
-import type { ChatEntry, Project, ProjectEvent } from "../src/ai/api.ts";
+import type { AiState, ChatEntry, Project, ProjectEvent } from "../src/ai/api.ts";
+import type { Outline } from "../src/ai/artwork.ts";
 import { forModel, prunedImages } from "../src/ai/images.ts";
 import { Models } from "../src/ai/models.ts";
 import { Projects } from "../src/ai/projects.ts";
@@ -65,21 +66,30 @@ const engine: Engine = {
  * The model. The last user text picks what it does: "slow <ms>" calls a tool that takes that long, "tool <name> <json>" calls that
  * tool, "build" writes design.ts and builds it, "stall" stops partway through its reply, anything else is echoed. After a tool result it answers with the user texts it has seen.
  */
-const requests: any[] = [];
+type Model = AiState["models"][number];
+type Provider = AiState["providers"][number];
+/** What the tests read of a request to the model. */
+interface Sent {
+  role: string;
+  content?: string | { type: string; text?: string }[];
+}
+interface Request {
+  messages: Sent[];
+  tools: { function: { name: string } }[];
+}
+const requests: Request[] = [];
 const model = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   async fetch(request) {
-    const body = (await request.json()) as any;
+    const body = (await request.json()) as Request;
     requests.push(body);
-    const text = (m: any) =>
-      typeof m.content === "string" ? m.content : (m.content ?? []).map((c: any) => c.text ?? "").join("");
-    const users = body.messages.filter(
-      (m: any) => m.role === "user" && text(m) && !text(m).startsWith("Attached image"),
-    );
-    const asked: string = text(users.at(-1));
-    const after = body.messages.slice(body.messages.lastIndexOf(users.at(-1)) + 1);
-    const results = after.filter((m: any) => m.role === "tool").length;
+    const text = (m: Sent) =>
+      typeof m.content === "string" ? m.content : (m.content ?? []).map((c) => c.text ?? "").join("");
+    const users = body.messages.filter((m) => m.role === "user" && text(m) && !text(m).startsWith("Attached image"));
+    const asked: string = text(users.at(-1)!);
+    const after = body.messages.slice(body.messages.lastIndexOf(users.at(-1)!) + 1);
+    const results = after.filter((m) => m.role === "tool").length;
     const call = (name: string, args: object) => ({
       tool_calls: [
         {
@@ -216,8 +226,8 @@ describe("ai", () => {
     const text = await (await call("state")).text();
     expect(text).not.toContain(KEY);
     const state = JSON.parse(text);
-    expect(state.models.filter((m: any) => m.provider === "fake").map((m: any) => m.id)).toEqual(["fake", "wide"]);
-    expect(state.providers.find((p: any) => p.id === "fake").configured).toBe(true);
+    expect(state.models.filter((m: Model) => m.provider === "fake").map((m: Model) => m.id)).toEqual(["fake", "wide"]);
+    expect(state.providers.find((p: Provider) => p.id === "fake")!.configured).toBe(true);
   });
 
   test("sends nothing until a model is chosen", async () => {
@@ -271,11 +281,11 @@ describe("ai", () => {
     expect(events.some((e) => e.type === "version" && e.version.n === 1)).toBe(true);
     const shown = events.flatMap((e) => (e.type === "entry" ? [e.entry] : []));
     expect([...new Set(shown.map((e) => e.id))]).toEqual(project.transcript.map((e) => e.id));
-    const system = JSON.stringify(requests.at(-1).messages[0]);
+    const system = JSON.stringify(requests.at(-1)!.messages[0]);
     expect(system).toContain("iracing-livery-design");
     expect(system).toContain("A skill the user added.");
     // The render reached the model as an image.
-    expect(JSON.stringify(requests.at(-1).messages)).toContain("data:image/png;base64,");
+    expect(JSON.stringify(requests.at(-1)!.messages)).toContain("data:image/png;base64,");
 
     expect((await call(`projects/${id}/file?path=${build.images[0]}`)).headers.get("content-type")).toBe("image/png");
     expect((await call(`projects/${id}/pixels?version=1&kind=spec`)).headers.get("x-width")).toBe("1024");
@@ -378,9 +388,9 @@ describe("ai", () => {
     const id = await create("prompted");
     await message(id, "hello");
     await idle(id);
-    const { tools, messages } = requests.at(-1);
-    const declared = tools.map((t: any) => t.function.name).sort();
-    const prompt = String(typeof messages[0].content === "string" ? messages[0].content : messages[0].content[0].text);
+    const { tools, messages } = requests.at(-1)!;
+    const declared = tools.map((t) => t.function.name).sort();
+    const prompt = String(typeof messages[0].content === "string" ? messages[0].content : messages[0].content![0].text);
     const listed = prompt.slice(prompt.indexOf("# Tools"), prompt.indexOf("Call only these")).match(/^- (\w+):/gm)!;
     expect(listed.map((line) => line.slice(2, -1)).sort()).toEqual(declared);
     expect(declared).not.toContain("bash");
@@ -430,7 +440,7 @@ describe("ai", () => {
     const traced = await run("trace_image", { path: holed, name: "mark", colors: 2 });
     expect(traced.save).toEqual(["exports/mark.svg"]);
     const { shapes } = await Bun.file(join(project, "exports", "mark.json")).json();
-    const black = shapes.find((s: any) => s.color === "#000000");
+    const black = shapes.find((s: Outline) => s.color === "#000000");
     expect(black.holes).toHaveLength(1);
     expect(Math.min(...black.points.map((p: number[]) => p[0]))).toBeCloseTo(8 / 64, 1);
     expect((await call(`projects/${id}/file?path=exports/mark.svg`)).status).toBe(200);
@@ -506,7 +516,7 @@ describe("ai", () => {
     box(0, 0, 600, 600);
     box(200, 200, 400, 400, true);
     box(500, 250, 900, 350);
-    const glyph = (name: string, unicode: number, outline: any) =>
+    const glyph = (name: string, unicode: number, outline: InstanceType<typeof opentype.Path>) =>
       new opentype.Glyph({ name, unicode, advanceWidth: 1000, path: outline });
     const font = new opentype.Font({
       familyName: "Fixture",
@@ -528,7 +538,7 @@ describe("ai", () => {
     expect(made.tool!.error).toBe(false);
     expect(made.save).toEqual(["exports/word.svg"]);
     const { shapes } = await Bun.file(join(dir, "projects", id, "exports", "word.json")).json();
-    expect(shapes.map((s: any) => [s.color, s.holes.length])).toEqual([["#ff0000", 1]]);
+    expect(shapes.map((s: Outline) => [s.color, s.holes.length])).toEqual([["#ff0000", 1]]);
   });
 
   test("search_fonts filters the families and lists the most used first", async () => {
@@ -555,9 +565,9 @@ describe("ai", () => {
       return JSON.parse((await idle(id)).transcript.filter((e) => e.role === "tool").at(-1)!.text);
     };
     const named = await search({ query: "racing", category: "Display" });
-    expect(named.fonts.map((f: any) => f.family)).toEqual(["Racing One", "Racing Two"]);
+    expect(named.fonts.map((f: { family: string }) => f.family)).toEqual(["Racing One", "Racing Two"]);
     const bold = await search({ weight: 700, italic: true, limit: 2 });
-    expect([bold.matches, bold.fonts.map((f: any) => f.family)]).toEqual([3, ["Racing Sans", "Other"]]);
+    expect([bold.matches, bold.fonts.map((f: { family: string }) => f.family)]).toEqual([3, ["Racing Sans", "Other"]]);
   });
 
   test("notes are saved by name, deleted, and come back with project_info", async () => {
@@ -580,9 +590,9 @@ describe("ai", () => {
 
   test("the event stream says what a run is doing, also to a page that joins late", async () => {
     const id = await create("watched");
-    const watch = async (until: (event: any, i: number, all: any[]) => boolean) => {
+    const watch = async (until: (event: ProjectEvent, i: number, all: ProjectEvent[]) => boolean) => {
       const reader = (await call(`projects/${id}/events`)).body!.pipeThrough(new TextDecoderStream()).getReader();
-      const seen: any[] = [];
+      const seen: ProjectEvent[] = [];
       let text = "";
       while (!seen.some(until)) {
         text += (await reader.read()).value;
@@ -601,7 +611,7 @@ describe("ai", () => {
     await message(id, "slow 600");
     await Bun.sleep(300);
     const late = await watch((e) => e.type === "activity");
-    const joined = late.find((e) => e.type === "activity").activity;
+    const joined = late.find((e) => e.type === "activity")!.activity;
     expect([joined.phase, joined.tool]).toEqual(["executing", "describe_car"]);
     expect(joined.elapsed).toBeGreaterThan(0);
 

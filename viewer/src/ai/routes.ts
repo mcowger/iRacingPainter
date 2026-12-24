@@ -170,7 +170,7 @@ export async function createAi(options: AiOptions): Promise<Ai> {
     if (request.method !== "GET" && !request.headers.has("x-irpaint"))
       throw new HttpError(403, "missing x-irpaint header");
     const parts = url.pathname.split("/").slice(3).map(decodeURIComponent);
-    const [area, id, sub] = parts;
+    const [area, id] = parts;
     const { method } = request;
     const state = async () => Response.json(await models.state());
     if (area === "state" && method === "GET") return state();

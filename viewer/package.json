@@ -12,7 +12,9 @@
     "cars": "bun run bake && bun run pack && bun run bake:full && bun run pack:full",
     "publish-cars": "bash ../capture_tools/publish_cars.sh",
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check",
+    "lint": "bun lint --no-script --fix",
+    "format": "bun fmt --no-script"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.11.0",
@@ -30,6 +32,6 @@
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",
-    "typescript": "^7.1.2"
+    "lefthook": "^2.3.3"
   }
 }

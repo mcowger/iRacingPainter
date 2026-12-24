@@ -17,6 +17,7 @@ import { encode } from "fast-png";
 import { filter, HEADER_BYTES, type PackIndex, unfilter } from "../src/core/format.ts";
 import { decodeImage } from "../src/core/image.ts";
 import { Pack } from "../src/core/pack.ts";
+import type { ViewEntry } from "../src/core/format.ts";
 import { adjacentView } from "../src/core/presets.ts";
 
 const data = join(import.meta.dir, "../../dist/cars.irpack");
@@ -481,7 +482,7 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
 });
 
 test("steps to neighbouring captured views, around a ring and between heights", () => {
-  const view = (name: string, azimuth: number, elevation: number) => ({ name, azimuth, elevation }) as any;
+  const view = (name: string, azimuth: number, elevation: number) => ({ name, azimuth, elevation }) as ViewEntry;
   const views = [
     view("orbit0_00", 0, 7),
     view("orbit0_01", 240, 7),

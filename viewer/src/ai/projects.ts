@@ -87,7 +87,7 @@ export class Projects {
 
   /** Keep concept art, under a new name if the given one is taken. */
   async upload(id: string, requested: string, bytes: Uint8Array): Promise<string> {
-    const clean = requested.replace(/[<>:"|?*,\[\]\x00-\x1f]/g, "_");
+    const clean = requested.replace(/[<>:"|?*,[\]\p{Cc}]/gu, "_");
     if (/[\\/]/.test(clean) || clean.startsWith(".") || clean.length > 200) throw new HttpError(400, "not a file name");
     const ext = extname(clean);
     const type = EXTENSIONS[ext.toLowerCase()];
