@@ -241,7 +241,10 @@ def list_rows(client, scratch: Path) -> tuple[list[tuple[str, int]], bytes]:
     """Return each fully visible name in the open car list with its screen height, and the pixels."""
     picture = grab(client, LIST_REGION, scratch)
     width, height = picture.size
-    levels = picture.convert("L").tobytes()
+    gray = picture.convert("L")
+    if ImageStat.Stat(gray).median[0] > TEXT_LEVEL:  # the light theme: dark text on white
+        gray = ImageOps.invert(gray)
+    levels = gray.tobytes()
     lit = [max(levels[y * width:(y + 1) * width]) > TEXT_LEVEL for y in range(height)]
     rows, y = [], 0
     while y < height:
@@ -254,8 +257,8 @@ def list_rows(client, scratch: Path) -> tuple[list[tuple[str, int]], bytes]:
         # Rows near an edge may be cut off; scrolling brings every row clear of them.
         if top < LIST_EDGE or y > height - LIST_EDGE or y - top < MIN_TEXT_HEIGHT:
             continue
-        line = picture.crop((0, max(0, top - 5), width, min(height, y + 5)))
-        text = ocr_image(ImageOps.invert(line.convert("L")), scratch)
+        line = gray.crop((0, max(0, top - 5), width, min(height, y + 5)))
+        text = ocr_image(ImageOps.invert(line), scratch)
         if name_key(text) and not name_key(text).startswith("carname"):
             rows.append((text, LIST_REGION[1] + (top + y) // 2))
     return rows, levels
