@@ -6,6 +6,7 @@
  *   GET    state                                  -> AiState
  *   PUT    settings            Partial<Settings>  -> AiState
  *   PUT    auth/:provider      {apiKey}           -> AiState
+ *   PUT    search              {apiKey}           -> AiState (the Tavily key; empty forgets it)
  *
  *   GET    projects                               -> ProjectSummary[]
  *   POST   projects            {name, car}        -> ProjectSummary
@@ -34,6 +35,7 @@ export interface AiState {
   settings: Settings;
   providers: { id: string; name: string; configured: boolean; apiKey: boolean }[];
   models: { provider: string; id: string; name: string }[]; // image-capable models of configured providers
+  searchKey: boolean; // whether web searches use a Tavily key
 }
 
 export interface ProjectSummary {

@@ -30,6 +30,7 @@
     "fast-png": "^8.0.0",
     "fflate": "^0.8.4",
     "imagetracerjs": "^1.2.6",
+    "node-html-markdown": "2.0.0",
     "opentype.js": "^2.0.2",
     "pixelmatch": "^8.0.0",
     "quickjs-wasi": "3.6.2"

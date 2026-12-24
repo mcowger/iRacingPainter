@@ -1,5 +1,5 @@
 /** AI mode against a fake OpenAI-compatible model and a fake engine. */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test, spyOn } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -432,6 +432,108 @@ describe("ai", () => {
     expect(readFileSync(join(project, "b.txt"), "utf8")).toBe("one");
     expect(readFileSync(join(project, "sub", "c.txt"), "utf8")).toBe("one");
     expect(existsSync(join(project, "a.txt"))).toBe(false);
+  });
+
+  test("web_search is keyless until a key is saved, and never shows the key", async () => {
+    const id = await create("searching");
+    const fromEnvironment = process.env.TAVILY_API_KEY;
+    delete process.env.TAVILY_API_KEY;
+    const real = globalThis.fetch;
+    const sent: Headers[] = [];
+    let limited = false;
+    const tavily = spyOn(globalThis, "fetch").mockImplementation((async (input: string, init?: RequestInit) => {
+      if (input !== "https://api.tavily.com/search") return real(input, init);
+      sent.push(new Headers(init!.headers));
+      if (limited) return new Response("limit reached: get a key", { status: 429 });
+      // A reply that repeats the key must not carry it into the chat.
+      const content = sent.at(-1)!.get("authorization") ?? "none";
+      return Response.json({ results: [{ title: "Gulf", url: "https://a.test", content }], images: ["b.png"] });
+    }) as typeof fetch);
+    const run = async () => {
+      await message(id, `tool web_search ${JSON.stringify({ query: "gulf livery" })}`);
+      return (await idle(id)).transcript.filter((e) => e.role === "tool").at(-1)!.tool!.error;
+    };
+    const output = () =>
+      JSON.stringify(
+        requests
+          .at(-1)!
+          .messages.filter((m) => m.role === "tool")
+          .at(-1),
+      );
+    const save = async (apiKey: string) => (await (await send("PUT", "search", { apiKey })).json()) as AiState;
+    try {
+      expect(await run()).toBe(false);
+      expect(sent.at(-1)!.get("x-tavily-access-mode")).toBe("keyless");
+      expect(output()).toContain("b.png");
+
+      expect((await save("tvly-SECRET-0123456789")).searchKey).toBe(true);
+      expect(await run()).toBe(false);
+      expect(sent.at(-1)!.get("authorization")).toBe("Bearer tvly-SECRET-0123456789");
+      expect(output()).toContain("Bearer [redacted]");
+      expect(output()).not.toContain("tvly-SECRET");
+
+      limited = true;
+      expect(await run()).toBe(true);
+      expect(output()).toContain("limit reached: get a key");
+
+      limited = false;
+      expect((await save("")).searchKey).toBe(false);
+    } finally {
+      tavily.mockRestore();
+      if (fromEnvironment !== undefined) process.env.TAVILY_API_KEY = fromEnvironment;
+    }
+  });
+
+  test("fetch_url saves pictures, reads pages as Markdown and refuses other schemes", async () => {
+    const id = await create("fetching");
+    const project = join(dir, "projects", id);
+    const png = await encodeImage({ width: 4, height: 2, data: new Uint8Array(24) }, ".png");
+    const site = Bun.serve({
+      port: 0,
+      fetch: (request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/art/red%20car.png") return new Response(new Blob([png as Uint8Array<ArrayBuffer>]));
+        if (pathname === "/zip") return new Response("PK", { headers: { "content-type": "application/zip" } });
+        const long = pathname === "/long" ? `<p>${"x".repeat(30_000)}END</p>` : "";
+        const html = `<meta property="og:image" content="/og.png"><h1>Liveries</h1><img src="art/a.png" alt="A">`;
+        return new Response(html + long, { headers: { "content-type": "text/html" } });
+      },
+    });
+    const run = async (args: object) => {
+      await message(id, `tool fetch_url ${JSON.stringify(args)}`);
+      return (await idle(id)).transcript.filter((e) => e.role === "tool").at(-1)!;
+    };
+    const url = (path: string) => new URL(path, site.url).href;
+    const output = () =>
+      JSON.stringify(
+        requests
+          .at(-1)!
+          .messages.filter((m) => m.role === "tool")
+          .at(-1),
+      );
+    try {
+      const picture = await run({ url: url("/art/red%20car.png") });
+      expect(picture.tool!.error).toBe(false);
+      expect(picture.images).toHaveLength(1);
+      expect(output()).toContain("downloads/red-20car.png: 4x2");
+      expect(readFileSync(join(project, "downloads", "red-20car.png"))).toEqual(Buffer.from(png));
+
+      expect((await run({ url: url("/page") })).tool!.error).toBe(false);
+      expect(output()).toContain("# Liveries");
+      expect(output()).toContain(`![A](${url("/art/a.png")})`);
+      expect(output()).toContain(`Preview image: ${url("/og.png")}`);
+
+      await run({ url: url("/long") });
+      expect(output()).toContain("offset 20000");
+      expect(output()).not.toContain("xEND");
+      await run({ url: url("/long"), offset: 20000 });
+      expect(output()).toContain("xEND");
+
+      expect((await run({ url: url("/zip") })).tool!.error).toBe(true);
+      expect((await run({ url: "file:///etc/hostname" })).tool!.error).toBe(true);
+    } finally {
+      site.stop(true);
+    }
   });
 
   test("tracing, comparing and collages give pictures and files to save", async () => {

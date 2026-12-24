@@ -95,7 +95,7 @@ export class Models {
       })),
     );
     const models = (await this.available()).map((m) => ({ provider: m.provider, id: m.id, name: m.name }));
-    return { settings: await this.settings(), providers, models };
+    return { settings: await this.settings(), providers, models, searchKey: !!this.searchKey() };
   }
 
   /** The model the user picked. Never a default, so nothing is sent to a provider they did not choose. */
@@ -127,6 +127,18 @@ export class Models {
     });
   }
 
+  /** The web search key: the saved one, else TAVILY_API_KEY. Without either, search is keyless. */
+  searchKey(): string | undefined {
+    const saved = this.json("tavily.json") as { apiKey?: string } | undefined;
+    return saved?.apiKey || process.env.TAVILY_API_KEY || undefined;
+  }
+
+  /** An empty key forgets the saved one. */
+  async setSearchKey(key: unknown) {
+    if (typeof key !== "string") throw new HttpError(400, "missing apiKey");
+    await writeJson(join(this.dir, "tavily.json"), { apiKey: key.trim() }, 0o600);
+  }
+
   /** Every secret known here, stored or from the environment, so that none is passed on. */
   secrets(): string[] {
     const found: string[] = [];
@@ -142,6 +154,7 @@ export class Models {
     };
     this.json("auth.json", collect);
     this.json("models.json", collect);
+    this.json("tavily.json", collect);
     return found;
   }
 
