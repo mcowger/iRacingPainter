@@ -46,6 +46,10 @@ Use Bun 1.5 for everything; do not add Node, `tsc` or other test, lint or format
 After a change, run `typecheck`, `lint` and the tests that cover it, then `compile`: a bad import of a package can
 pass the type check and still fail to bundle. `src/core/render.ts` and `src/web/gl.ts` implement the same rendering steps; change them together.
 
+Do not build with `bun build --aot` (decided 2026-12, Bun 1.5.0, experimental): not worth it. It cut `irpaint`
+startup from 133 ms to 5 ms but renders only about 10%, made `mesh` about 7% slower, and needs source and
+`colmap-wasm` patch changes for worker paths and the `builtAt` macro.
+
 Let `bun fmt` and `bun lint --fix` make their own fixes: run `lint` and `format` rather than editing by hand, and
 fix only what they report and cannot fix. Formatting does not require retesting anything. `.prettierignore` leaves out the generated `src/core/spec-model.json`.
 
