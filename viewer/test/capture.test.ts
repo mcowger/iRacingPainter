@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { resolveCar, sameCar, searchCars } from "../src/capture/cars";
+import { findCustomer } from "../src/capture/customer";
 import { decodePng, difference, encodePng } from "../src/capture/image";
 import { Interrupted, sleep, watchForStop } from "../src/capture/interrupt";
 import { readLine } from "../src/capture/ocr";
@@ -26,6 +27,22 @@ test("stripe paints are the ones src/bake/uv.ts decodes", () => {
     new Bun.CryptoHasher("sha256").update(makePaint(name, 64).data).digest("hex").slice(0, 16),
   );
   expect(hashes).toEqual(EXPECTED_PAINTS);
+});
+
+test("the customer ID comes from Trading Paints, or else from the newest simulator log", async () => {
+  const find = () => findCustomer(join(folder, "appdata"), join(folder, "documents"));
+  expect(await find()).toBeUndefined();
+  const log = (name: string, id: string) =>
+    Bun.write(join(folder, "documents", "iRacing", name), `name:'A B' custID:${id} role:driver cIdx:1`);
+  await log("iRacingSim64DX11__old.log", "111");
+  await utimes(join(folder, "documents", "iRacing", "iRacingSim64DX11__old.log"), 1, 1);
+  await log("logs/iRacingSim64DX11__new.log", "222");
+  expect(await find()).toBe("222");
+  const config = join(folder, "appdata", "TradingPaints Downloader", "config.xml");
+  await Bun.write(config, "<configname>User ID</configname>\n    <configvalue></configvalue>");
+  expect(await find()).toBe("222");
+  await Bun.write(config, "<configname>User ID</configname>\n    <configvalue>333</configvalue>");
+  expect(await find()).toBe("333");
 });
 
 test("a TGA holds BGR rows from the bottom up", () => {
