@@ -5,7 +5,14 @@ import { basename, dirname, extname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { BACKGROUND_FILES } from "../core/background-files.ts";
 import { BACKGROUNDS, findBackground } from "../core/background.ts";
-import { detailedTarget, downloadData, downloadDetailed, downloadTarget, findDetailedPack, findPack } from "../core/data.ts";
+import {
+  detailedTarget,
+  downloadData,
+  downloadDetailed,
+  downloadTarget,
+  findDetailedPack,
+  findPack,
+} from "../core/data.ts";
 import { decodeImage, encodeImage, OUTPUT_EXTENSIONS } from "../core/image.ts";
 import { decodeSpec, specToMip } from "../core/mip.ts";
 import { type Car, Pack } from "../core/pack.ts";
@@ -122,8 +129,11 @@ function preferDetailed(car: Car, options: Options, warnings: string[]): Car {
 function listViews(regular: Car, options: Options) {
   const warnings: string[] = [];
   const car = preferDetailed(regular, options, warnings);
-  const describe = (v: { name: string; azimuth: number; elevation: number }) =>
-    ({ view: v.name, azimuth: rounded(v.azimuth), elevation: rounded(v.elevation) });
+  const describe = (v: { name: string; azimuth: number; elevation: number }) => ({
+    view: v.name,
+    azimuth: rounded(v.azimuth),
+    elevation: rounded(v.elevation),
+  });
   const named = presets(car.info).map((p) => ({ preset: p.name, ...describe(p.view) }));
   const views = car.info.views.map(describe);
   if (options.json) return console.log(JSON.stringify({ car: car.info.id, presets: named, views, warnings }));
@@ -153,7 +163,10 @@ async function loadScene(id: string): Promise<Scene> {
 function goldenShot(car: Car, paint: Texture, name: string, scene?: Scene, spec?: SpecMap): Shot {
   const view = findView(car.info, name);
   return {
-    label: name.toLowerCase(), view: view.name, azimuth: rounded(view.azimuth), elevation: rounded(view.elevation),
+    label: name.toLowerCase(),
+    view: view.name,
+    azimuth: rounded(view.azimuth),
+    elevation: rounded(view.elevation),
     render: () => renderGolden(car, view, paint, scene, spec),
   };
 }
@@ -189,15 +202,19 @@ async function render(pack: Pack, paintPath: string, options: Options) {
   if (free) {
     const azimuth = number(options.azimuth ?? "45", "azimuth", -3600, 3600);
     const elevation = number(options.elevation ?? "15", "elevation", 0, MAX_ELEVATION);
-    shots = [{
-      label: "free", azimuth, elevation,
-      render: async (target) => {
-        const { shell } = await car.geometry();
-        const scale = (target ?? car.info.width) / car.info.width;
-        const camera = orbitCamera(car.info, azimuth, elevation, shell.position, scale);
-        return renderCamera(car, paint, camera, undefined, scene, spec);
+    shots = [
+      {
+        label: "free",
+        azimuth,
+        elevation,
+        render: async (target) => {
+          const { shell } = await car.geometry();
+          const scale = (target ?? car.info.width) / car.info.width;
+          const camera = orbitCamera(car.info, azimuth, elevation, shell.position, scale);
+          return renderCamera(car, paint, camera, undefined, scene, spec);
+        },
       },
-    }];
+    ];
   } else {
     const names = options.view ?? (options.sheet ? SHEET_VIEWS : ["default"]);
     shots = names.map((name) => goldenShot(car, paint, name, scene, spec));
@@ -205,8 +222,12 @@ async function render(pack: Pack, paintPath: string, options: Options) {
 
   mkdirSync(dirname(resolve(output)), { recursive: true });
   const written: { output: string; view?: string; label: string; azimuth: number; elevation: number }[] = [];
-  const describe = (shot: Shot) =>
-    ({ label: shot.label, view: shot.view, azimuth: shot.azimuth, elevation: shot.elevation });
+  const describe = (shot: Shot) => ({
+    label: shot.label,
+    view: shot.view,
+    azimuth: shot.azimuth,
+    elevation: shot.elevation,
+  });
   let tiles: object[] | undefined;
   if (options.sheet) {
     const images = [];
@@ -226,7 +247,8 @@ async function render(pack: Pack, paintPath: string, options: Options) {
   }
 
   if (options.json) {
-    const result = tiles ? { car: car.info.id, output: written[0].output, tiles, warnings }
+    const result = tiles
+      ? { car: car.info.id, output: written[0].output, tiles, warnings }
       : { car: car.info.id, images: written, warnings };
     console.log(JSON.stringify(result));
     return;
@@ -234,11 +256,12 @@ async function render(pack: Pack, paintPath: string, options: Options) {
   for (const warning of warnings) console.error(`warning: ${warning}`);
   if (tiles) {
     console.log(`wrote ${written[0].output}`);
-    console.log("tiles, left to right then top to bottom:",
-      shots.map((s) => `${s.label} (${s.view})`).join(", "));
+    console.log("tiles, left to right then top to bottom:", shots.map((s) => `${s.label} (${s.view})`).join(", "));
   } else
     for (const image of written)
-      console.log(`wrote ${image.output} (${image.view ?? "free"}, azimuth ${image.azimuth}, elevation ${image.elevation})`);
+      console.log(
+        `wrote ${image.output} (${image.view ?? "free"}, azimuth ${image.azimuth}, elevation ${image.elevation})`,
+      );
 }
 
 async function loadSpec(path: string): Promise<SpecMap> {
@@ -280,7 +303,8 @@ async function main() {
     throw new UsageError(takesFile ? `${command} takes one file` : `${command} takes no arguments`);
   if (command === "spec2mip") return spec2mip(rest[0], values);
   if (values.detailed && values.data) throw new UsageError("--detailed cannot be combined with --data");
-  if (values.detailed && values["no-detailed"]) throw new UsageError("--detailed cannot be combined with --no-detailed");
+  if (values.detailed && values["no-detailed"])
+    throw new UsageError("--detailed cannot be combined with --no-detailed");
   if (command === "download") return download(values);
   const detailed = values.detailed ? findDetailedPack() : undefined;
   if (values.detailed && !detailed)

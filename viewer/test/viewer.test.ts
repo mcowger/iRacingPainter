@@ -1,7 +1,15 @@
 /** Tests that need dist/cars.irpack are skipped without it. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -36,7 +44,13 @@ test("filtering round-trips", () => {
 });
 
 test("TGA and PNG decode to the same RGB, dropping alpha", async () => {
-  const png = encode({ width: 4, height: 4, channels: 4, depth: 8, data: new Uint8Array(64).map((_, i) => [200, 100, 50, 0][i % 4]) });
+  const png = encode({
+    width: 4,
+    height: 4,
+    channels: 4,
+    depth: 8,
+    data: new Uint8Array(64).map((_, i) => [200, 100, 50, 0][i % 4]),
+  });
   const fromTga = await decodeImage(tga(4, [200, 100, 50]));
   expect(fromTga).toEqual(await decodeImage(png));
   expect([...fromTga.data.slice(0, 3)]).toEqual([200, 100, 50]);
@@ -52,16 +66,25 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
   const spawn = async (args: string[], env: Record<string, string> = {}) => {
     const child = Bun.spawn(["bun", cli, ...args], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
     const [stdout, stderr, code] = await Promise.all([
-      new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
     return { stdout, stderr, code };
   };
   const run = (...args: string[]) => spawn([...args, "--data", data]);
 
   test("--detailed reads the detailed data file, and fails without it", async () => {
     // Any data file will do: this checks which one is opened.
-    const found = await spawn(["views", "-c", "963", "--detailed", "--json"], { IRPAINT_DATA: "/missing", IRPAINT_DETAILED_DATA: data });
+    const found = await spawn(["views", "-c", "963", "--detailed", "--json"], {
+      IRPAINT_DATA: "/missing",
+      IRPAINT_DETAILED_DATA: data,
+    });
     expect(found.code).toBe(0);
-    const missing = await spawn(["views", "-c", "963", "--detailed", "--json"], { IRPAINT_DATA: data, IRPAINT_DETAILED_DATA: "/missing" });
+    const missing = await spawn(["views", "-c", "963", "--detailed", "--json"], {
+      IRPAINT_DATA: data,
+      IRPAINT_DETAILED_DATA: "/missing",
+    });
     expect(missing.code).toBe(1);
     expect((await run("cars", "--detailed")).code).toBe(2);
   }, 30_000);
@@ -69,10 +92,14 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
   test("detailed captures are used by default for the cars they have", async () => {
     // An index without blobs is enough to list views. One view fewer shows which file was read.
     const source = Buffer.from(await Bun.file(data).bytes());
-    const index = JSON.parse(Bun.zstdDecompressSync(source.subarray(HEADER_BYTES, HEADER_BYTES + source.readUInt32LE(8))).toString()) as PackIndex;
+    const index = JSON.parse(
+      Bun.zstdDecompressSync(source.subarray(HEADER_BYTES, HEADER_BYTES + source.readUInt32LE(8))).toString(),
+    ) as PackIndex;
     const [car, absent] = index.cars;
     const regular = car.views.length;
-    const encoded = Bun.zstdCompressSync(JSON.stringify({ ...index, cars: [{ ...car, views: car.views.slice(0, -1) }] }));
+    const encoded = Bun.zstdCompressSync(
+      JSON.stringify({ ...index, cars: [{ ...car, views: car.views.slice(0, -1) }] }),
+    );
     const header = Buffer.from(source.subarray(0, HEADER_BYTES));
     header.writeUInt32LE(encoded.length, 8);
     const partial = join(scratch, "partial.irpack");
@@ -81,7 +108,10 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     writeFileSync(broken, "not a data file");
 
     const views = async (id: string, detailed: string, ...args: string[]) => {
-      const { stdout, code } = await spawn(["views", "-c", id, "--json", ...args], { IRPAINT_DATA: data, IRPAINT_DETAILED_DATA: detailed });
+      const { stdout, code } = await spawn(["views", "-c", id, "--json", ...args], {
+        IRPAINT_DATA: data,
+        IRPAINT_DETAILED_DATA: detailed,
+      });
       expect(code).toBe(0);
       const result = JSON.parse(stdout);
       return { count: result.views.length, warnings: result.warnings.length };
@@ -100,13 +130,14 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     expect(code).toBe(0);
     const result = JSON.parse(stdout);
     expect(result.car).toBe("porsche963gtp");
-    expect(result.images.map((i: { output: string }) => i.output))
-      .toEqual([join(scratch, "shot-front.jpg"), join(scratch, "shot-rear.jpg")]);
+    expect(result.images.map((i: { output: string }) => i.output)).toEqual([
+      join(scratch, "shot-front.jpg"),
+      join(scratch, "shot-rear.jpg"),
+    ]);
     const image = await decodeImage(await Bun.file(result.images[0].output).bytes());
     expect([image.width, image.height]).toEqual([380, 147]);
     let red = 0;
-    for (let i = 0; i < image.data.length; i += 3)
-      if (image.data[i] > 100 && image.data[i + 1] < 60) red++;
+    for (let i = 0; i < image.data.length; i += 3) if (image.data[i] > 100 && image.data[i + 1] < 60) red++;
     expect(red).toBeGreaterThan(1000);
   }, 30_000);
 
@@ -121,7 +152,10 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
 
   test("puts the car in a background, and rejects unknown ones", async () => {
     const out = join(scratch, "placed.png");
-    for (const angle of [["-v", "front"], ["-a", "30"]]) {
+    for (const angle of [
+      ["-v", "front"],
+      ["-a", "30"],
+    ]) {
       const render = async (extra: string[]) => {
         expect((await run("render", paint, ...angle, ...extra, "-w", "380", "-o", out)).code).toBe(0);
         return (await decodeImage(await Bun.file(out).bytes())).data.slice(0, 380 * 3);
@@ -149,21 +183,25 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     expect(JSON.parse(unknown.stderr).error).toContain("ambiguous car");
   }, 30_000);
 
-  const served = () => Bun.serve({
-    port: 0,
-    fetch: (request) => new Response(request.url.endsWith("/cars.irpack") ? Bun.file(data) : "not a data file"),
-  });
+  const served = () =>
+    Bun.serve({
+      port: 0,
+      fetch: (request) => new Response(request.url.endsWith("/cars.irpack") ? Bun.file(data) : "not a data file"),
+    });
 
   const full = join(import.meta.dir, "../../captures/cars-full.irpack");
-  test.skipIf(!existsSync(full) || !existsSync(data))("the detailed captures hold the same cars as the data file", () => {
-    const ids = (path: string) => {
-      const pack = Pack.open(path);
-      const found = pack.cars.map((car) => car.info.id);
-      pack.close();
-      return found;
-    };
-    expect(ids(full)).toEqual(ids(data));
-  });
+  test.skipIf(!existsSync(full) || !existsSync(data))(
+    "the detailed captures hold the same cars as the data file",
+    () => {
+      const ids = (path: string) => {
+        const pack = Pack.open(path);
+        const found = pack.cars.map((car) => car.info.id);
+        pack.close();
+        return found;
+      };
+      expect(ids(full)).toEqual(ids(data));
+    },
+  );
 
   test("download writes the data file, and keeps nothing else", async () => {
     using host = served();
@@ -181,7 +219,12 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
   test("download puts the data in the user's data folder, where it is then found", async () => {
     using host = served();
     const home = join(scratch, "profile");
-    const env = { IRPAINT_DATA_URL: `${host.url}cars.irpack`, IRPAINT_DATA: "", XDG_DATA_HOME: home, LOCALAPPDATA: home };
+    const env = {
+      IRPAINT_DATA_URL: `${host.url}cars.irpack`,
+      IRPAINT_DATA: "",
+      XDG_DATA_HOME: home,
+      LOCALAPPDATA: home,
+    };
     expect((await spawn(["download"], env)).code).toBe(0);
     expect(Bun.file(join(home, "irpaint", "cars.irpack")).size).toBe(Bun.file(data).size);
     // A damaged file there must be the one that gets read, ahead of dist/.
@@ -191,8 +234,11 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
 
   test("a server without data offers to download it", async () => {
     using host = served();
-    const child = Bun.spawn(["bun", cli, "--web", "--data", join(scratch, "later", "cars.irpack"), "--port", "0"],
-      { stdout: "pipe", stderr: "inherit", env: { ...process.env, IRPAINT_DATA_URL: `${host.url}cars.irpack` } });
+    const child = Bun.spawn(["bun", cli, "--web", "--data", join(scratch, "later", "cars.irpack"), "--port", "0"], {
+      stdout: "pipe",
+      stderr: "inherit",
+      env: { ...process.env, IRPAINT_DATA_URL: `${host.url}cars.irpack` },
+    });
     try {
       const { value } = await child.stdout.getReader().read();
       const origin = new TextDecoder().decode(value).match(/http:\/\/[\d.]+:\d+/)![0];
@@ -221,8 +267,15 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     // Trailing bytes leave the file readable but different from the published one.
     writeFileSync(local, Buffer.concat([published, Buffer.from("old")]));
     const child = Bun.spawn(["bun", cli, "--web", "--root", scratch, "--data", local, "--port", "0"], {
-      stdout: "pipe", stderr: "inherit",
-      env: { ...process.env, IRPAINT_DATA_URL: `${release.url}cars.irpack`, GH_TOKEN: "", GITHUB_TOKEN: "", GH_CONFIG_DIR: scratch },
+      stdout: "pipe",
+      stderr: "inherit",
+      env: {
+        ...process.env,
+        IRPAINT_DATA_URL: `${release.url}cars.irpack`,
+        GH_TOKEN: "",
+        GITHUB_TOKEN: "",
+        GH_CONFIG_DIR: scratch,
+      },
     });
     try {
       const { value } = await child.stdout.getReader().read();
@@ -251,13 +304,18 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
   test("a separate uploads folder can be browsed and opened", async () => {
     const [root, kept] = [join(scratch, "read"), join(scratch, "kept")];
     mkdirSync(root);
-    const child = Bun.spawn(["bun", cli, "--web", "--root", root, "--uploads", kept, "--data", data, "--port", "0"],
-      { stdout: "pipe", stderr: "inherit" });
+    const child = Bun.spawn(["bun", cli, "--web", "--root", root, "--uploads", kept, "--data", data, "--port", "0"], {
+      stdout: "pipe",
+      stderr: "inherit",
+    });
     try {
       const { value } = await child.stdout.getReader().read();
       const origin = new TextDecoder().decode(value).match(/http:\/\/[\d.]+:\d+/)![0];
-      const saved = await fetch(`${origin}/api/save?car=porsche963gtp&name=mine.tga`,
-        { method: "POST", headers: { "x-irpaint": "1" }, body: tga(8, [1, 2, 3]) as Uint8Array<ArrayBuffer> });
+      const saved = await fetch(`${origin}/api/save?car=porsche963gtp&name=mine.tga`, {
+        method: "POST",
+        headers: { "x-irpaint": "1" },
+        body: tga(8, [1, 2, 3]) as Uint8Array<ArrayBuffer>,
+      });
       const { path } = await saved.json();
       expect(path).toBe(join(realpathSync(kept), "porsche963gtp", "mine.tga"));
       expect((await fetch(`${origin}/api/paint?path=${encodeURIComponent(path)}`)).status).toBe(200);
@@ -279,8 +337,10 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
       writeFileSync(join(root, "notes.txt"), "private");
       writeFileSync(join(scratch, "outside.tga"), tga(8, [1, 2, 3]));
       symlinkSync(join(scratch, "outside.tga"), join(root, "link.tga"));
-      child = Bun.spawn(["bun", cli, "--web", "--root", root, "--data", data, "--detailed-data", data, "--port", "0"],
-        { stdout: "pipe", stderr: "inherit" });
+      child = Bun.spawn(["bun", cli, "--web", "--root", root, "--data", data, "--detailed-data", data, "--port", "0"], {
+        stdout: "pipe",
+        stderr: "inherit",
+      });
       const { value } = await child.stdout.getReader().read();
       origin = new TextDecoder().decode(value).match(/http:\/\/[\d.]+:\d+/)![0];
     });
@@ -303,7 +363,9 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
       const paints = join(root, "paints");
       for (const name of ["audir18", "porsche963gtp", "custom"]) mkdirSync(join(paints, name), { recursive: true });
       const names = async (query: Record<string, string>) =>
-        (await (await fetch(`${origin}/api/browse?${new URLSearchParams(query)}`)).json()).entries.map((e: { name: string }) => e.name);
+        (await (await fetch(`${origin}/api/browse?${new URLSearchParams(query)}`)).json()).entries.map(
+          (e: { name: string }) => e.name,
+        );
       expect(await names({ dir: paints, car: "porsche963gtp" })).toEqual(["porsche963gtp"]);
       expect(await names({ dir: paints })).toEqual(["audir18", "custom", "porsche963gtp"]);
       // A folder with no car folders in it is never narrowed.
@@ -332,14 +394,25 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     });
 
     test("decodes uploads and refuses bad ones", async () => {
-      const good = await fetch(`${origin}/api/decode`, { method: "POST", body: tga(8, [9, 8, 7]) as Uint8Array<ArrayBuffer> });
+      const good = await fetch(`${origin}/api/decode`, {
+        method: "POST",
+        body: tga(8, [9, 8, 7]) as Uint8Array<ArrayBuffer>,
+      });
       expect(good.headers.get("x-width")).toBe("8");
       expect([...new Uint8Array(await good.arrayBuffer()).slice(0, 3)]).toEqual([9, 8, 7]);
       expect((await fetch(`${origin}/api/decode`, { method: "POST", body: "not an image" })).status).toBe(422);
     });
 
-    const post = (query: Record<string, string>, body: Uint8Array | string, headers: Record<string, string> = { "x-irpaint": "1" }) =>
-      fetch(`${origin}/api/save?${new URLSearchParams(query)}`, { method: "POST", headers, body: body as Uint8Array<ArrayBuffer> });
+    const post = (
+      query: Record<string, string>,
+      body: Uint8Array | string,
+      headers: Record<string, string> = { "x-irpaint": "1" },
+    ) =>
+      fetch(`${origin}/api/save?${new URLSearchParams(query)}`, {
+        method: "POST",
+        headers,
+        body: body as Uint8Array<ArrayBuffer>,
+      });
     const saving = { car: "porsche963gtp", name: "mine.tga" };
 
     test("saves an upload, and replaces it only when asked", async () => {
@@ -409,8 +482,13 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
 
 test("steps to neighbouring captured views, around a ring and between heights", () => {
   const view = (name: string, azimuth: number, elevation: number) => ({ name, azimuth, elevation }) as any;
-  const views = [view("orbit0_00", 0, 7), view("orbit0_01", 240, 7), view("orbit0_02", 120, 7),
-    view("orbit1_00", 10, 50), view("orbit1_01", 190, 50)];
+  const views = [
+    view("orbit0_00", 0, 7),
+    view("orbit0_01", 240, 7),
+    view("orbit0_02", 120, 7),
+    view("orbit1_00", 10, 50),
+    view("orbit1_01", 190, 50),
+  ];
   const next = (from: number, turn: number, climb: number) => adjacentView(views, views[from], turn, climb).name;
   expect([next(0, 1, 0), next(0, -1, 0), next(1, 1, 0)]).toEqual(["orbit0_02", "orbit0_01", "orbit0_00"]);
   expect([next(1, 0, 1), next(3, 0, -1)]).toEqual(["orbit1_01", "orbit0_00"]);

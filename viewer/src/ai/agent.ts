@@ -3,8 +3,14 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AssistantMessage, ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import {
-  type AgentSession, createAgentSession, createCodemodeExtension, DefaultResourceLoader, type SessionEntry,
-  SessionManager, SettingsManager, type ToolDefinition,
+  type AgentSession,
+  createAgentSession,
+  createCodemodeExtension,
+  DefaultResourceLoader,
+  type SessionEntry,
+  SessionManager,
+  SettingsManager,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 // Bun embeds the file in a compiled binary and gives its path there.
 import quickjsWasm from "quickjs-wasi/quickjs.wasm" with { type: "file" };
@@ -57,17 +63,29 @@ interface Run {
 }
 
 const summary = (args: Record<string, unknown>) =>
-  String(args.code ?? args.path ?? args.from ?? args.first ?? args.pattern ?? args.layer
-    ?? ((args.views ?? args.paths) as string[] | undefined)?.join(", ") ?? "").slice(0, 200);
+  String(
+    args.code ??
+      args.path ??
+      args.from ??
+      args.first ??
+      args.pattern ??
+      args.layer ??
+      ((args.views ?? args.paths) as string[] | undefined)?.join(", ") ??
+      "",
+  ).slice(0, 200);
 
 const textOf = (content: string | (TextContent | ImageContent | { type: string })[]) =>
-  typeof content === "string" ? content : content.flatMap((c) => c.type === "text" ? [(c as TextContent).text] : []).join("\n");
+  typeof content === "string"
+    ? content
+    : content.flatMap((c) => (c.type === "text" ? [(c as TextContent).text] : [])).join("\n");
 
 function userEntry(message: Extract<Message, { role: "user" }>): ChatEntry {
   const text = textOf(message.content);
   const attached = ATTACHED.exec(text);
   return {
-    id: `u${message.timestamp}`, role: "user", text: text.replace(ATTACHED, ""),
+    id: `u${message.timestamp}`,
+    role: "user",
+    text: text.replace(ATTACHED, ""),
     images: attached ? attached[1].split(", ") : [],
   };
 }
@@ -82,12 +100,15 @@ function assistantEntry(message: AssistantMessage): ChatEntry | undefined {
 }
 
 function toolEntry(
-  id: string, call: { name: string; summary: string },
-  result?: { content: (TextContent | ImageContent)[]; details?: unknown }, error = false,
+  id: string,
+  call: { name: string; summary: string },
+  result?: { content: (TextContent | ImageContent)[]; details?: unknown },
+  error = false,
 ): ChatEntry {
   const text = result ? textOf(result.content) : "";
   return {
-    id, role: "tool",
+    id,
+    role: "tool",
     text: text.length > MAX_CHAT_TEXT ? `${text.slice(0, MAX_CHAT_TEXT)}…` : text,
     images: (result?.details as { images?: string[] } | undefined)?.images ?? [],
     save: (result?.details as { save?: string[] } | undefined)?.save,
@@ -98,8 +119,10 @@ function toolEntry(
 function usageOf(entries: SessionEntry[]): Usage {
   const total = { input: 0, output: 0, cost: 0 };
   for (const entry of entries) {
-    const usage = entry.type === "message" ? (entry.message as Partial<AssistantMessage>).usage
-      : (entry as { usage?: AssistantMessage["usage"] }).usage;
+    const usage =
+      entry.type === "message"
+        ? (entry.message as Partial<AssistantMessage>).usage
+        : (entry as { usage?: AssistantMessage["usage"] }).usage;
     if (!usage) continue;
     total.input += usage.input + usage.cacheRead + usage.cacheWrite;
     total.output += usage.output;
@@ -117,7 +140,14 @@ export class Agents {
     let run = this.runs.get(id);
     if (!run) {
       run = {
-        id, listeners: new Set(), running: false, stopped: false, done: Promise.resolve(), calls: new Map(), heard: 0, activity: { phase: "waiting", since: 0, chars: 0 },
+        id,
+        listeners: new Set(),
+        running: false,
+        stopped: false,
+        done: Promise.resolve(),
+        calls: new Map(),
+        heard: 0,
+        activity: { phase: "waiting", since: 0, chars: 0 },
       };
       this.runs.set(id, run);
     }
@@ -140,9 +170,10 @@ export class Agents {
     // Nothing replaces "stopping" until the next run.
     if (run.stopped && phase !== "stopping") return;
     const before = run.activity;
-    run.activity = before.phase === phase && before.tool === tool && before.attempt === attempt
-      ? { ...before, chars: before.chars + chars }
-      : { phase, tool, attempt, chars, since: Date.now() };
+    run.activity =
+      before.phase === phase && before.tool === tool && before.attempt === attempt
+        ? { ...before, chars: before.chars + chars }
+        : { phase, tool, attempt, chars, since: Date.now() };
     this.reportActivity(run, this.emit.bind(this, run));
   }
 
@@ -165,7 +196,7 @@ export class Agents {
     const chat = new Map<string, ChatEntry>();
     const calls = new Map<string, { name: string; summary: string }>();
     const add = (entry: ChatEntry | undefined) => entry && chat.set(entry.id, entry);
-    const messages = entries.flatMap((e) => e.type === "message" ? [e.message as Message] : []);
+    const messages = entries.flatMap((e) => (e.type === "message" ? [e.message as Message] : []));
     for (const [at, message] of messages.entries()) {
       if (message.role === "user") add(userEntry(message));
       else if (message.role === "assistant") {
@@ -210,8 +241,9 @@ export class Agents {
   /** Start a run, or steer the one going. Resolves once the message is accepted. */
   async send(meta: Meta, text: string, uploads: string[]) {
     const { projects, models } = this.deps;
-    const images = await Promise.all(uploads.map(async (name) =>
-      imageContent(await projects.file(meta.id, `uploads/${name}`))));
+    const images = await Promise.all(
+      uploads.map(async (name) => imageContent(await projects.file(meta.id, `uploads/${name}`))),
+    );
     const message = uploads.length ? `${text}\n\n[attached: ${uploads.map((n) => `uploads/${n}`).join(", ")}]` : text;
     const chosen = await models.chosen();
     await projects.touch(meta.id);
@@ -232,22 +264,33 @@ export class Agents {
       try {
         const session = await (run.session ??= this.open(meta, run, chosen));
         const { model } = chosen;
-        if (session.model?.provider !== model.provider || session.model.id !== model.id || session.model.baseUrl !== model.baseUrl)
+        if (
+          session.model?.provider !== model.provider ||
+          session.model.id !== model.id ||
+          session.model.baseUrl !== model.baseUrl
+        )
           await session.setModel(chosen.model);
         session.setThinkingLevel(chosen.thinking);
         const { provider, id, contextWindow } = chosen.model;
-        session.settingsManager.applyOverrides({ compaction: { modelOverrides: {
-          [`${provider}/${id}`]: { reserveTokens: Math.max(MIN_RESERVE, contextWindow - COMPACT_AT) },
-        } } });
+        session.settingsManager.applyOverrides({
+          compaction: {
+            modelOverrides: {
+              [`${provider}/${id}`]: { reserveTokens: Math.max(MIN_RESERVE, contextWindow - COMPACT_AT) },
+            },
+          },
+        });
         const stallMs = this.deps.stallMs ?? STALL_MS;
         run.heard = Date.now();
-        watchdog = setInterval(() => {
-          // Tools may rightly be silent for long, and so may compaction.
-          if (run.calls.size || session.isCompacting || Date.now() - run.heard < stallMs) return;
-          clearInterval(watchdog);
-          this.emit(run, { type: "error", message: "the model stopped responding: send a message to continue" });
-          void session.abort();
-        }, Math.min(stallMs, 5000));
+        watchdog = setInterval(
+          () => {
+            // Tools may rightly be silent for long, and so may compaction.
+            if (run.calls.size || session.isCompacting || Date.now() - run.heard < stallMs) return;
+            clearInterval(watchdog);
+            this.emit(run, { type: "error", message: "the model stopped responding: send a message to continue" });
+            void session.abort();
+          },
+          Math.min(stallMs, 5000),
+        );
         if (!run.stopped) await session.prompt(message, { images });
       } catch (error) {
         if (!run.live) run.session = undefined; // try again next time
@@ -313,11 +356,19 @@ export class Agents {
   private async open(meta: Meta, run: Run, chosen: Chosen): Promise<AgentSession> {
     const { dir, projects, models } = this.deps;
     const cwd = projects.dir(meta.id);
-    const tools = [readTool(cwd), ...liveryTools({
-      meta, projects, engine: this.deps.engine, env: this.deps.env, emit: (event) => this.emit(run, event),
-    })];
+    const tools = [
+      readTool(cwd),
+      ...liveryTools({
+        meta,
+        projects,
+        engine: this.deps.engine,
+        env: this.deps.env,
+        emit: (event) => this.emit(run, event),
+      }),
+    ];
     const settingsManager = SettingsManager.inMemory({
-      images: { autoResize: false }, httpIdleTimeoutMs: HTTP_IDLE_MS,
+      images: { autoResize: false },
+      httpIdleTimeoutMs: HTTP_IDLE_MS,
     });
     const { session } = await createAgentSession({
       cwd,
@@ -338,14 +389,16 @@ export class Agents {
       const changed = await after?.(context, signal);
       const secrets = models.secrets();
       const content = (changed?.content ?? context.result.content).map((c) =>
-        c.type === "text" ? { ...c, text: models.redact(c.text, secrets) } : c);
+        c.type === "text" ? { ...c, text: models.redact(c.text, secrets) } : c,
+      );
       return { ...changed, content };
     };
     session.subscribe((event) => {
       run.heard = Date.now();
       // Calls made by a codemode script are not in the session, so the chat shows only the script.
       if ("parentToolCallId" in event && event.parentToolCallId) return;
-      const executing = () => this.doing(run, "executing", { tool: [...run.calls.values()].map((c) => c.name).join(", ") });
+      const executing = () =>
+        this.doing(run, "executing", { tool: [...run.calls.values()].map((c) => c.name).join(", ") });
       if (event.type === "message_update") {
         const update = event.assistantMessageEvent;
         if (update.type === "thinking_delta") this.doing(run, "thinking", { chars: update.delta.length });
@@ -364,7 +417,10 @@ export class Agents {
         this.doing(run, "retrying", { attempt: `${event.attempt}/${event.maxAttempts}` });
       if (event.type === "message_start" && event.message.role === "user") {
         this.emit(run, { type: "entry", entry: userEntry(event.message) });
-      } else if ((event.type === "message_update" || event.type === "message_end") && event.message.role === "assistant") {
+      } else if (
+        (event.type === "message_update" || event.type === "message_end") &&
+        event.message.role === "assistant"
+      ) {
         // A failure may yet be retried, so it is shown when the agent gives up (agent_end).
         const entry = event.message.stopReason !== "error" && assistantEntry(event.message);
         if (entry) this.emit(run, { type: "entry", entry });

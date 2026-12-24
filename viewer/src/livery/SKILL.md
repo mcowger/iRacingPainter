@@ -12,26 +12,26 @@ it into the paint and its spec map. Concept art the user uploaded is in `uploads
 
 These and the file tools are all there is. There is no shell, Python, Node or ImageMagick.
 
-| Tool | What it gives |
-|---|---|
-| `save_note`, `delete_note`, `read_all_notes` | named notes on the design: colours, fonts, the user's likes and decisions |
-| `project_info` | the car, the notes, the concept art with sizes, and every version with its check results |
-| `describe_car` | extents, body widths, wheel arches, wings, number panels and the template's layer names; with `layer` (a pattern such as `sponsor`), where those layers sit on the car |
-| `image_colors` | size and dominant colours of an image or a part of it: take the palette of concept art from here, not by eye |
-| `view_image` | several images stacked at one width, optionally cropped: compare the concept with `ortho_view`, or zoom in |
-| `codemode` | a JavaScript script calling `tools.read`, `tools.write`, `tools.edit`, `tools.ls`, `tools.copy_file`, `tools.move_file`, `tools.delete_file`, `tools.project_info`, `tools.save_note`, `tools.delete_note`, `tools.read_all_notes`, `tools.describe_car`, `tools.image_colors` and `tools.search_fonts`: batch calls and keep only what you need. The tools that show pictures are called directly |
-| `read`, `write`, `edit`, `ls`, `find`, `grep` | files |
-| `copy_file`, `move_file` | copy or rename within the project, such as `versions/3/design.ts` back to `design.ts` |
-| `delete_file` | remove a file within the project |
-| `search_fonts` | Google Fonts families by name, category, weight or italic, most used first |
-| `text_to_shapes` | names, numbers and sponsors in any Google Font, as shapes like `trace_image` |
-| `edit_image` | crop, resize, blur, recolour, remove a background, composite: saves `exports/<name>.png`, which `lib.loadImage` reads |
-| `trace_image` | a logo or artwork as vector shapes: an SVG for the user and polygons for `design.ts` |
-| `diff_images` | where two images differ, such as before and after a change |
-| `export_collage` | renders and concept art in one picture the user can save |
-| `build_paint` | runs `design.ts`: check report, a contact sheet of the car, an overlay of missed texels, whatever the design printed. Saves a version |
-| `render_paint` | the last build from views you name (`front`, `rear`, `right`, `left`, `top`, `front-right`, `rear-left-mid`, `right-high`, ...) |
-| `ortho_view` | flat unlit side views of the last build, right over left, with rulers in car units |
+| Tool                                          | What it gives                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `save_note`, `delete_note`, `read_all_notes`  | named notes on the design: colours, fonts, the user's likes and decisions                                                                                                                                                                                                                                                                                                                          |
+| `project_info`                                | the car, the notes, the concept art with sizes, and every version with its check results                                                                                                                                                                                                                                                                                                           |
+| `describe_car`                                | extents, body widths, wheel arches, wings, number panels and the template's layer names; with `layer` (a pattern such as `sponsor`), where those layers sit on the car                                                                                                                                                                                                                             |
+| `image_colors`                                | size and dominant colours of an image or a part of it: take the palette of concept art from here, not by eye                                                                                                                                                                                                                                                                                       |
+| `view_image`                                  | several images stacked at one width, optionally cropped: compare the concept with `ortho_view`, or zoom in                                                                                                                                                                                                                                                                                         |
+| `codemode`                                    | a JavaScript script calling `tools.read`, `tools.write`, `tools.edit`, `tools.ls`, `tools.copy_file`, `tools.move_file`, `tools.delete_file`, `tools.project_info`, `tools.save_note`, `tools.delete_note`, `tools.read_all_notes`, `tools.describe_car`, `tools.image_colors` and `tools.search_fonts`: batch calls and keep only what you need. The tools that show pictures are called directly |
+| `read`, `write`, `edit`, `ls`, `find`, `grep` | files                                                                                                                                                                                                                                                                                                                                                                                              |
+| `copy_file`, `move_file`                      | copy or rename within the project, such as `versions/3/design.ts` back to `design.ts`                                                                                                                                                                                                                                                                                                              |
+| `delete_file`                                 | remove a file within the project                                                                                                                                                                                                                                                                                                                                                                   |
+| `search_fonts`                                | Google Fonts families by name, category, weight or italic, most used first                                                                                                                                                                                                                                                                                                                         |
+| `text_to_shapes`                              | names, numbers and sponsors in any Google Font, as shapes like `trace_image`                                                                                                                                                                                                                                                                                                                       |
+| `edit_image`                                  | crop, resize, blur, recolour, remove a background, composite: saves `exports/<name>.png`, which `lib.loadImage` reads                                                                                                                                                                                                                                                                              |
+| `trace_image`                                 | a logo or artwork as vector shapes: an SVG for the user and polygons for `design.ts`                                                                                                                                                                                                                                                                                                               |
+| `diff_images`                                 | where two images differ, such as before and after a change                                                                                                                                                                                                                                                                                                                                         |
+| `export_collage`                              | renders and concept art in one picture the user can save                                                                                                                                                                                                                                                                                                                                           |
+| `build_paint`                                 | runs `design.ts`: check report, a contact sheet of the car, an overlay of missed texels, whatever the design printed. Saves a version                                                                                                                                                                                                                                                              |
+| `render_paint`                                | the last build from views you name (`front`, `rear`, `right`, `left`, `top`, `front-right`, `rear-left-mid`, `right-high`, ...)                                                                                                                                                                                                                                                                    |
+| `ortho_view`                                  | flat unlit side views of the last build, right over left, with rulers in car units                                                                                                                                                                                                                                                                                                                 |
 
 ## Workflow
 
@@ -43,6 +43,7 @@ These and the file tools are all there is. There is no shell, Python, Node or Im
    const palettes = await Promise.all(project.uploads.map((u) => tools.image_colors({ path: u.path })));
    return { project, car, palettes };
    ```
+
 2. Write `design.ts`, call `build_paint`, look at the contact sheet.
 3. Compare the side views of the concept with `ortho_view`. It has no lighting, no spec map and no
    tyres or number plates in the way; grey gaps are surfaces the car's mesh lacks.
@@ -59,9 +60,9 @@ export const CARBON: [number, number, number]; // colour of texels with no posit
 export default function (car, lib): Paint | Promise<Paint>;
 
 interface Paint {
-  colour: Float32Array;            // car.count * 3 values, 0..255
+  colour: Float32Array; // car.count * 3 values, 0..255
   metallic: Float32Array | number; // car.count values or one, 0..255
-  rough: Float32Array | number;    // likewise
+  rough: Float32Array | number; // likewise
 }
 ```
 
@@ -78,22 +79,22 @@ Everything is a function of 3D position, so sides match and patterns cross UV se
 (+ nose), lat (+ right), up. Per-texel arrays hold `car.count` texels; `p` and `nrm` hold 3 values
 per texel: texel `i` is at `car.p[i*3]`, `car.p[i*3+1]`, `car.p[i*3+2]`.
 
-| Member | Meaning |
-|---|---|
-| `id`, `count` | car id, number of texels |
-| `p`, `nrm` | `Float32Array`: position and normal per texel, folded onto the right side (lat >= 0) |
-| `lat` | signed lat, for anything that must not mirror, such as lettering |
-| `y`, `x` | sheet texel, for `lib.weave` |
-| `sharp` | 0 where the position is a guess that smears fine detail |
-| `tail`, `nose`, `half`, `floor`, `roof` | extents |
-| `canvas({long: [a, b], half, up: [c, d]})` | returns a function mapping points (3 per point) into your own layout space, stretched to fit the car |
-| `arches` | `{long, up, radius}`, rear then front; empty on open-wheel cars |
-| `wing` | rear wing `{front, low, span, plate: {longLow, longHigh, upLow, upHigh} or null}`, or null |
-| `frontWing` | open-wheel cars only `{back, front, top, span}`, otherwise null |
-| `wingPlane`, `endplate` | masks (`Uint8Array`) of the rear wing's and its endplates' texels |
-| `bodyHalf(long)` | half width of the body without wings |
-| `numbers` | panels where the sim draws car numbers: `{facing: "side"\|"top"\|"rear", low: [long, lat, up], high: [...]}` |
-| `regions(solid)` | where each region of a template layer sits: `{low, high, normal, share}[]`; `solid` comes from `lib.layer` |
+| Member                                     | Meaning                                                                                                      |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `id`, `count`                              | car id, number of texels                                                                                     |
+| `p`, `nrm`                                 | `Float32Array`: position and normal per texel, folded onto the right side (lat >= 0)                         |
+| `lat`                                      | signed lat, for anything that must not mirror, such as lettering                                             |
+| `y`, `x`                                   | sheet texel, for `lib.weave`                                                                                 |
+| `sharp`                                    | 0 where the position is a guess that smears fine detail                                                      |
+| `tail`, `nose`, `half`, `floor`, `roof`    | extents                                                                                                      |
+| `canvas({long: [a, b], half, up: [c, d]})` | returns a function mapping points (3 per point) into your own layout space, stretched to fit the car         |
+| `arches`                                   | `{long, up, radius}`, rear then front; empty on open-wheel cars                                              |
+| `wing`                                     | rear wing `{front, low, span, plate: {longLow, longHigh, upLow, upHigh} or null}`, or null                   |
+| `frontWing`                                | open-wheel cars only `{back, front, top, span}`, otherwise null                                              |
+| `wingPlane`, `endplate`                    | masks (`Uint8Array`) of the rear wing's and its endplates' texels                                            |
+| `bodyHalf(long)`                           | half width of the body without wings                                                                         |
+| `numbers`                                  | panels where the sim draws car numbers: `{facing: "side"\|"top"\|"rear", low: [long, lat, up], high: [...]}` |
+| `regions(solid)`                           | where each region of a template layer sits: `{low, high, normal, share}[]`; `solid` comes from `lib.layer`   |
 
 To find where a template layer sits, print it from a build:
 `console.log(car.regions(lib.layer(lib.layers.find((n) => /sponsor/i.test(n))!)))`.
@@ -102,28 +103,28 @@ To find where a template layer sits, print it from a build:
 
 Colours are `[r, g, b]`, 0..255. `AA` is the half width of a soft edge, about one texel in car units.
 
-| Function | Meaning |
-|---|---|
-| `rgb("0A0914")` | colour from hex |
-| `clamp(x, lo = 0, hi = 1)`, `smooth(e0, e1, x)` | scalar; `smooth` is the smoothstep |
-| `span(x, lo, hi, aa = AA)` | 1 between lo and hi, soft edges |
-| `mix(a, b, t)` | two colours blended |
-| `fill(count, colour)` | `Float32Array` of one colour |
-| `lay(colour, alpha, tint)` | lays `tint` over `colour` in place and returns it. It covers the whole car in one call, so never call it inside a loop; `alpha` is an array per texel or `(i) => number`; `tint` is one colour or an array per texel. `rgb`, `clamp`, `smooth`, `span` and `mix` work on one value; `lay`, `fill`, `weave`, `noise`, `fbm` and `sample` on whole arrays |
-| `random(seed)` | `{random(), uniform(lo, hi), integer(lo, hi), normal(mean, dev), choice(items)}`, repeatable. Never use `Math.random` |
-| `noise(points, scale, seed)`, `fbm(...)` | 3D value noise 0..1 at points (3 per point); `fbm` is four octaves |
-| `weave(y, x, colour)` | carbon twill per texel: `lib.weave(car.y, car.x, CARBON)` |
-| `numberPlates(colour, car, {plate, border, width, margin: [along, across], lean?, taper?})` | bordered plates behind the car numbers, in place |
-| `nearest(points).query(queries, k = 1, maxDistance)` | k-d tree; `{distance, index}`, k per query, `Infinity` and -1 where none |
-| `sheet([u0, v0], [u1, v1], pixel)` | an empty flat drawing `{width, height, origin, pixel, data}` in car units |
-| `line(sheet, [[u, v], ...], width, value = 1)` | polyline with round caps |
-| `disc(sheet, [u, v], radius, value = 1)`, `polygon(sheet, points, value = 1)` | filled shapes |
-| `blur(sheet, sigma)` | a blurred copy, for glows; sigma in car units |
-| `sample(sheet, u, v)` | the sheet read at per-texel `u` and `v` arrays |
-| `facingPlanes(car)` | `{end, top}` masks: texels to draw from the front or back, or from above; the rest are sides |
-| `await loadImage("uploads/logo.png")` | `{width, height, data}` RGBA |
-| `sampleImage(image, s, t)` | the image at fractions s (from left), t (from top) per texel; 4 values per texel, alpha 0 outside |
-| `layers`, `layer(path)` | template layer names, and the 2048x2048 mask of one |
+| Function                                                                                    | Meaning                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rgb("0A0914")`                                                                             | colour from hex                                                                                                                                                                                                                                                                                                                                         |
+| `clamp(x, lo = 0, hi = 1)`, `smooth(e0, e1, x)`                                             | scalar; `smooth` is the smoothstep                                                                                                                                                                                                                                                                                                                      |
+| `span(x, lo, hi, aa = AA)`                                                                  | 1 between lo and hi, soft edges                                                                                                                                                                                                                                                                                                                         |
+| `mix(a, b, t)`                                                                              | two colours blended                                                                                                                                                                                                                                                                                                                                     |
+| `fill(count, colour)`                                                                       | `Float32Array` of one colour                                                                                                                                                                                                                                                                                                                            |
+| `lay(colour, alpha, tint)`                                                                  | lays `tint` over `colour` in place and returns it. It covers the whole car in one call, so never call it inside a loop; `alpha` is an array per texel or `(i) => number`; `tint` is one colour or an array per texel. `rgb`, `clamp`, `smooth`, `span` and `mix` work on one value; `lay`, `fill`, `weave`, `noise`, `fbm` and `sample` on whole arrays |
+| `random(seed)`                                                                              | `{random(), uniform(lo, hi), integer(lo, hi), normal(mean, dev), choice(items)}`, repeatable. Never use `Math.random`                                                                                                                                                                                                                                   |
+| `noise(points, scale, seed)`, `fbm(...)`                                                    | 3D value noise 0..1 at points (3 per point); `fbm` is four octaves                                                                                                                                                                                                                                                                                      |
+| `weave(y, x, colour)`                                                                       | carbon twill per texel: `lib.weave(car.y, car.x, CARBON)`                                                                                                                                                                                                                                                                                               |
+| `numberPlates(colour, car, {plate, border, width, margin: [along, across], lean?, taper?})` | bordered plates behind the car numbers, in place                                                                                                                                                                                                                                                                                                        |
+| `nearest(points).query(queries, k = 1, maxDistance)`                                        | k-d tree; `{distance, index}`, k per query, `Infinity` and -1 where none                                                                                                                                                                                                                                                                                |
+| `sheet([u0, v0], [u1, v1], pixel)`                                                          | an empty flat drawing `{width, height, origin, pixel, data}` in car units                                                                                                                                                                                                                                                                               |
+| `line(sheet, [[u, v], ...], width, value = 1)`                                              | polyline with round caps                                                                                                                                                                                                                                                                                                                                |
+| `disc(sheet, [u, v], radius, value = 1)`, `polygon(sheet, points, value = 1)`               | filled shapes                                                                                                                                                                                                                                                                                                                                           |
+| `blur(sheet, sigma)`                                                                        | a blurred copy, for glows; sigma in car units                                                                                                                                                                                                                                                                                                           |
+| `sample(sheet, u, v)`                                                                       | the sheet read at per-texel `u` and `v` arrays                                                                                                                                                                                                                                                                                                          |
+| `facingPlanes(car)`                                                                         | `{end, top}` masks: texels to draw from the front or back, or from above; the rest are sides                                                                                                                                                                                                                                                            |
+| `await loadImage("uploads/logo.png")`                                                       | `{width, height, data}` RGBA                                                                                                                                                                                                                                                                                                                            |
+| `sampleImage(image, s, t)`                                                                  | the image at fractions s (from left), t (from top) per texel; 4 values per texel, alpha 0 outside                                                                                                                                                                                                                                                       |
+| `layers`, `layer(path)`                                                                     | template layer names, and the 2048x2048 mask of one                                                                                                                                                                                                                                                                                                     |
 
 ## Traced shapes and lettering
 
@@ -184,12 +185,18 @@ export default function (car: any, lib: any) {
 
   // A ring round each wheel arch, on the flanks.
   for (const arch of car.arches)
-    lay(colour, (i: number) => {
-      const long = car.p[i * 3], lat = car.p[i * 3 + 1], up = car.p[i * 3 + 2];
-      if (lat < 0.7 * car.half) return 0;
-      const r = Math.hypot(long - arch.long, up - arch.up);
-      return span(r, arch.radius + 0.01, arch.radius + 0.035, AA);
-    }, rgb("F2F2F2"));
+    lay(
+      colour,
+      (i: number) => {
+        const long = car.p[i * 3],
+          lat = car.p[i * 3 + 1],
+          up = car.p[i * 3 + 2];
+        if (lat < 0.7 * car.half) return 0;
+        const r = Math.hypot(long - arch.long, up - arch.up);
+        return span(r, arch.radius + 0.01, arch.radius + 0.035, AA);
+      },
+      rgb("F2F2F2"),
+    );
 
   // The wing and its endplates, where the car has them.
   lay(colour, car.wingPlane, lib.weave(car.y, car.x, CARBON));

@@ -4,14 +4,26 @@ import { NO_PAINT, UV_STEPS, type ViewEntry } from "./format.ts";
 import type { Car, GoldenLayers } from "./pack.ts";
 import type { Rgb } from "./rgb.ts";
 import {
-  type Camera, type Geometry, type Triangles, GAMMA, LINEAR, SHADOW_BLUR, SHELL_CLEARANCE, SURFACE_TOLERANCE,
-  TEXTURE_BLUR, backdropSources, nearestViews, shadowSlope, viewCamera,
+  type Camera,
+  type Geometry,
+  type Triangles,
+  GAMMA,
+  LINEAR,
+  SHADOW_BLUR,
+  SHELL_CLEARANCE,
+  SURFACE_TOLERANCE,
+  TEXTURE_BLUR,
+  backdropSources,
+  nearestViews,
+  shadowSlope,
+  viewCamera,
 } from "./scene.ts";
 import { type SpecMap, sampleSpec, shadeSpec, vertexNormals } from "./spec.ts";
 
 const ENCODE_STEPS = 8192;
 const ENCODE = Uint8Array.from({ length: ENCODE_STEPS }, (_, i) =>
-  Math.round((i / (ENCODE_STEPS - 1)) ** (1 / GAMMA) * 255));
+  Math.round((i / (ENCODE_STEPS - 1)) ** (1 / GAMMA) * 255),
+);
 const encodeLevel = (linear: number) =>
   ENCODE[Math.max(0, Math.min(ENCODE_STEPS - 1, (linear * (ENCODE_STEPS - 1) + 0.5) | 0))];
 
@@ -53,8 +65,15 @@ export function makeTexture(paint: Rgb): Texture {
 }
 
 /** Bilinear sample at pixel coordinates (centers at .5), repeating the edges. */
-function bilinear(data: ArrayLike<number>, width: number, height: number, x: number, y: number,
-                  out: Float32Array, lookup?: Float32Array) {
+function bilinear(
+  data: ArrayLike<number>,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  out: Float32Array,
+  lookup?: Float32Array,
+) {
   const px = Math.max(0, Math.min(width - 1, x - 0.5));
   const py = Math.max(0, Math.min(height - 1, y - 0.5));
   const x0 = px | 0;
@@ -109,8 +128,11 @@ function relighter({ spec, geometry, normals }: Gloss, camera: Camera, { surface
     for (let k = 0; k < 3; k++) ray[k] = rx[k] * x + ry[k] * y + rz[k];
     if (onMesh[pixel]) {
       const t = surface.triangle[pixel] * 3;
-      const a = index[t] * 3, b = index[t + 1] * 3, c = index[t + 2] * 3;
-      const second = surface.second[pixel], third = surface.third[pixel];
+      const a = index[t] * 3,
+        b = index[t + 1] * 3,
+        c = index[t + 2] * 3;
+      const second = surface.second[pixel],
+        third = surface.third[pixel];
       for (let k = 0; k < 3; k++)
         normal[k] = (1 - second - third) * normals[a + k] + second * normals[b + k] + third * normals[c + k];
     } else for (let k = 0; k < 3; k++) normal[k] = -ray[k]; // the paint map reaches a little past the mesh
@@ -120,8 +142,12 @@ function relighter({ spec, geometry, normals }: Gloss, camera: Camera, { surface
 }
 
 /** Apply the paint to a captured view, as preview.py does. */
-function goldenImage({ uv, white, black }: GoldenLayers, view: ViewEntry, paint: Texture,
-                     relight?: Relight): Uint8Array {
+function goldenImage(
+  { uv, white, black }: GoldenLayers,
+  view: ViewEntry,
+  paint: Texture,
+  relight?: Relight,
+): Uint8Array {
   const { x: left, y: top, width, height } = view.crop;
   const data = white.data.slice();
   const color = new Float32Array(3);
@@ -131,7 +157,8 @@ function goldenImage({ uv, white, black }: GoldenLayers, view: ViewEntry, paint:
     for (let column = 0; column < width; column++) {
       const i = row * width + column;
       if (uv[i * 2] === NO_PAINT) continue;
-      const u = (uv[i * 2] + 0.5) / UV_STEPS, v = (uv[i * 2 + 1] + 0.5) / UV_STEPS;
+      const u = (uv[i * 2] + 0.5) / UV_STEPS,
+        v = (uv[i * 2 + 1] + 0.5) / UV_STEPS;
       bilinear(paint.data, paint.width, paint.height, u * paint.width, v * paint.height, color);
       const pixel = (row + top) * white.width + column + left;
       for (let c = 0; c < 3; c++) {
@@ -159,10 +186,12 @@ function scenery(placed: Placement, image: Rgb, from: number[], dx: number, dy: 
   const near = Math.max(0, -(ox * dx + oy * dy) / Math.max(dx * dx + dy * dy, 1e-12));
   let wall = Infinity;
   for (let i = 0; i < walls.length; i += 4) {
-    const ex = walls[i + 2] - walls[i], ey = walls[i + 3] - walls[i + 1];
+    const ex = walls[i + 2] - walls[i],
+      ey = walls[i + 3] - walls[i + 1];
     const facing = dx * ey - dy * ex;
     if (facing >= 0) continue; // only where the ray leaves the outline
-    const rx = walls[i] - ox, ry = walls[i + 1] - oy;
+    const rx = walls[i] - ox,
+      ry = walls[i + 1] - oy;
     const t = (rx * ey - ry * ex) / facing;
     const along = (rx * dy - ry * dx) / facing;
     if (t >= near && t < wall && along >= 0 && along <= 1) wall = t;
@@ -170,17 +199,31 @@ function scenery(placed: Placement, image: Rgb, from: number[], dx: number, dy: 
   const floor = dz < 0 ? (ground - oz) / dz : Infinity;
   let t = Math.min(wall, floor);
   if (t === Infinity) t = near;
-  const x = ox + dx * t - center[0], y = oy + dy * t - center[1], z = oz + dz * t - center[2];
+  const x = ox + dx * t - center[0],
+    y = oy + dy * t - center[1],
+    z = oz + dz * t - center[2];
   const column = 0.5 - (Math.atan2(y, x) - turn) / (2 * Math.PI);
-  bilinear(image.data, image.width, image.height, (column - Math.floor(column)) * image.width,
-    (Math.acos(z / Math.hypot(x, y, z)) / Math.PI) * image.height, out, LINEAR);
+  bilinear(
+    image.data,
+    image.width,
+    image.height,
+    (column - Math.floor(column)) * image.width,
+    (Math.acos(z / Math.hypot(x, y, z)) / Math.PI) * image.height,
+    out,
+    LINEAR,
+  );
 }
 
 const brightness = (data: Uint8Array, i: number) => LINEAR[data[i]] + LINEAR[data[i + 1]] + LINEAR[data[i + 2]];
 
 /** The preview from a captured angle, exact to the pixel. */
-export async function renderGolden(car: Car, view: ViewEntry, paint: Texture, scene?: Scene,
-                                   spec?: SpecMap): Promise<Rgb> {
+export async function renderGolden(
+  car: Car,
+  view: ViewEntry,
+  paint: Texture,
+  scene?: Scene,
+  spec?: SpecMap,
+): Promise<Rgb> {
   const layers = await car.golden(view.name);
   const { white, outline } = layers;
   let relight: Relight | undefined;
@@ -203,7 +246,8 @@ export async function renderGolden(car: Car, view: ViewEntry, paint: Texture, sc
       const dz = a[2] * u + b[2] * v + c[2];
       scenery(placed, scene.image, camera.center, a[0] * u + b[0] * v + c[0], a[1] * u + b[1] * v + c[1], dz, color);
       // What the capture darkens of its empty backdrop is the car's shadow. Its blue tint is dropped.
-      const cast = dz < 0 ? 1 - Math.min(1, brightness(white.data, i * 3) / Math.max(brightness(plate.data, i * 3), 1e-3)) : 0;
+      const cast =
+        dz < 0 ? 1 - Math.min(1, brightness(white.data, i * 3) / Math.max(brightness(plate.data, i * 3), 1e-3)) : 0;
       const gain = placed.gain * (1 - cast * placed.shadow);
       for (let k = 0; k < 3; k++) data[i * 3 + k] = encodeLevel(color[k] * gain);
     }
@@ -220,8 +264,11 @@ interface Raster {
 }
 
 const emptyRaster = (pixels: number): Raster => ({
-  depth: new Float32Array(pixels), triangle: new Int32Array(pixels),
-  second: new Float32Array(pixels), third: new Float32Array(pixels), facing: new Uint8Array(pixels),
+  depth: new Float32Array(pixels),
+  triangle: new Int32Array(pixels),
+  second: new Float32Array(pixels),
+  third: new Float32Array(pixels),
+  facing: new Uint8Array(pixels),
 });
 
 function project(camera: Camera, position: Float32Array): Float32Array {
@@ -251,9 +298,12 @@ function rasterize(raster: Raster, camera: Camera, screen: Float32Array, index: 
     const wb = screen[b + 2];
     const wc = screen[c + 2];
     if (!wa || !wb || !wc) continue;
-    const ax = screen[a], ay = screen[a + 1];
-    const abx = screen[b] - ax, aby = screen[b + 1] - ay;
-    const acx = screen[c] - ax, acy = screen[c + 1] - ay;
+    const ax = screen[a],
+      ay = screen[a + 1];
+    const abx = screen[b] - ax,
+      aby = screen[b + 1] - ay;
+    const acx = screen[c] - ax,
+      acy = screen[c + 1] - ay;
     const area = abx * acy - aby * acx;
     if (Math.abs(area) < 1e-9) continue;
     const minX = Math.max(0, Math.ceil(ax + Math.min(0, abx, acx) - 0.501));
@@ -319,8 +369,11 @@ function surfaces({ mesh, shell }: Geometry, camera: Camera): Surfaces {
   const depth = new Float32Array(pixels);
   for (let i = 0; i < pixels; i++) {
     // The shell sits slightly outside the mesh. The back of a panel only shows through a hole.
-    onMesh[i] = surface.depth[i] > 0 && (under.depth[i] === 0
-      || (surface.facing[i] === 1 && 1 / surface.depth[i] < 1 / under.depth[i] + SHELL_CLEARANCE)) ? 1 : 0;
+    onMesh[i] =
+      surface.depth[i] > 0 &&
+      (under.depth[i] === 0 || (surface.facing[i] === 1 && 1 / surface.depth[i] < 1 / under.depth[i] + SHELL_CLEARANCE))
+        ? 1
+        : 0;
     const inverse = onMesh[i] ? surface.depth[i] : under.depth[i];
     depth[i] = inverse > 0 ? 1 / inverse : 0;
   }
@@ -365,21 +418,37 @@ function fillGaps(sum: Float32Array, weight: Float32Array, width: number, height
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
       if (weight[i] > 0) continue;
-      bilinear(coarse, halfWidth, halfHeight, ((x + 0.5) * halfWidth) / width, ((y + 0.5) * halfHeight) / height, color);
+      bilinear(
+        coarse,
+        halfWidth,
+        halfHeight,
+        ((x + 0.5) * halfWidth) / width,
+        ((y + 0.5) * halfHeight) / height,
+        color,
+      );
       out.set(color, i * 3);
     }
   return out;
 }
 
 /** The preview from any camera. `supersample` renders larger and averages down. */
-export async function renderCamera(car: Car, paint: Texture, camera: Camera, supersample = 2,
-                                   scene?: Scene, spec?: SpecMap): Promise<Rgb> {
+export async function renderCamera(
+  car: Car,
+  paint: Texture,
+  camera: Camera,
+  supersample = 2,
+  scene?: Scene,
+  spec?: SpecMap,
+): Promise<Rgb> {
   const geometry = await car.geometry();
   const { mesh } = geometry;
   const shiny = spec && gloss(spec, geometry);
   const large: Camera = {
-    ...camera, focal: camera.focal * supersample, width: camera.width * supersample,
-    height: camera.height * supersample, principal: camera.principal.map((v) => v * supersample),
+    ...camera,
+    focal: camera.focal * supersample,
+    width: camera.width * supersample,
+    height: camera.height * supersample,
+    principal: camera.principal.map((v) => v * supersample),
   };
   const { width, height } = large;
   const pixels = width * height;
@@ -414,8 +483,7 @@ export async function renderCamera(car: Car, paint: Texture, camera: Camera, sup
     const sourceSurface = sourceDepth(car, geometry, view);
     const layers = await car.golden(view.name);
     const { uv, white, black, outline } = layers;
-    const appearance = goldenImage(layers, view, paint,
-      shiny && relighter(shiny, source, surfaces(geometry, source)));
+    const appearance = goldenImage(layers, view, paint, shiny && relighter(shiny, source, surfaces(geometry, source)));
     const { x: left, y: top, width: cropWidth, height: cropHeight } = view.crop;
     // Details off the paint are only roughly placed, so blending views would ghost.
     const sharp = (weight / strongest) ** 4;
@@ -439,8 +507,15 @@ export async function renderCamera(car: Car, paint: Texture, camera: Camera, sup
       for (let k = 0; k < 3; k++) other[i * 3 + k] += color[k] * sharp;
       const column = (sx | 0) - left;
       const row = (sy | 0) - top;
-      if (!onMesh[i] || column < 0 || column >= cropWidth || row < 0 || row >= cropHeight
-          || uv[(row * cropWidth + column) * 2] === NO_PAINT) continue;
+      if (
+        !onMesh[i] ||
+        column < 0 ||
+        column >= cropWidth ||
+        row < 0 ||
+        row >= cropHeight ||
+        uv[(row * cropWidth + column) * 2] === NO_PAINT
+      )
+        continue;
       painted[i] += weight;
       bilinear(white.data, white.width, white.height, sx, sy, color, LINEAR);
       for (let k = 0; k < 3; k++) light[i * 3 + k] += color[k] * weight;
@@ -469,14 +544,15 @@ export async function renderCamera(car: Car, paint: Texture, camera: Camera, sup
       if (depth[i]) {
         if (onMesh[i] && painted[i] >= seen[i] / 2) {
           const t = surface.triangle[i] * 3;
-          const a = mesh.index[t], b = mesh.index[t + 1], c = mesh.index[t + 2];
+          const a = mesh.index[t],
+            b = mesh.index[t + 1],
+            c = mesh.index[t + 2];
           const second = surface.second[i];
           const third = surface.third[i];
           const first = 1 - second - third;
           const u = first * mesh.uv[a * 2] + second * mesh.uv[b * 2] + third * mesh.uv[c * 2];
           const v = first * mesh.uv[a * 2 + 1] + second * mesh.uv[b * 2 + 1] + third * mesh.uv[c * 2 + 1];
-          bilinear(paint.data, paint.width, paint.height,
-            (u / 65535) * paint.width, (v / 65535) * paint.height, color);
+          bilinear(paint.data, paint.width, paint.height, (u / 65535) * paint.width, (v / 65535) * paint.height, color);
           for (let k = 0; k < 3; k++) {
             low[k] = filledShade[i * 3 + k];
             high[k] = filledLight[i * 3 + k];

@@ -36,7 +36,13 @@ function provider({ id, name, configured, apiKey }: AiState["providers"][number]
   key?.setAttribute("aria-label", `${name} API key`);
   const override = node("input", { type: "checkbox", id: `ai-override-${id}`, checked: !!saved?.on });
   const caption = node("label", { htmlFor: override.id }, "Override endpoint");
-  const url = node("input", { type: "text", placeholder: "Endpoint", autocomplete: "off", spellcheck: false, value: saved?.url ?? "" });
+  const url = node("input", {
+    type: "text",
+    placeholder: "Endpoint",
+    autocomplete: "off",
+    spellcheck: false,
+    value: saved?.url ?? "",
+  });
   url.setAttribute("aria-label", `${name} endpoint host or URL`);
   const show = () => {
     url.hidden = !override.checked;
@@ -73,20 +79,24 @@ function render(next: AiState) {
   });
   const chosen = models.findIndex((m) => m.provider === settings.provider && m.id === settings.model);
   modelSelect.replaceChildren(
-    new Option(models.length ? "Choose a model" : "Set up a provider first", ""), ...new Set(options));
+    new Option(models.length ? "Choose a model" : "Set up a provider first", ""),
+    ...new Set(options),
+  );
   modelSelect.value = chosen < 0 ? "" : String(chosen);
   thinkingSelect.value = settings.thinking;
   if (document.activeElement !== customerInput) customerInput.value = settings.customerId;
   const open = new Set([...providerList.querySelectorAll("details[open]")].map((d) => (d as HTMLElement).dataset.id));
-  providerList.replaceChildren(...providers
-    .filter((p) => p.apiKey || p.configured) // the rest only offer a login, which the page does not do
-    .sort((a, b) => Number(b.configured) - Number(a.configured) || a.name.localeCompare(b.name))
-    .map((p) => {
-      const made = provider(p);
-      made.dataset.id = p.id;
-      made.open = open.has(p.id);
-      return made;
-    }));
+  providerList.replaceChildren(
+    ...providers
+      .filter((p) => p.apiKey || p.configured) // the rest only offer a login, which the page does not do
+      .sort((a, b) => Number(b.configured) - Number(a.configured) || a.name.localeCompare(b.name))
+      .map((p) => {
+        const made = provider(p);
+        made.dataset.id = p.id;
+        made.open = open.has(p.id);
+        return made;
+      }),
+  );
   changed(state);
 }
 

@@ -41,8 +41,11 @@ function sample({ size, blocks }: { size: number; blocks: Buffer }, x: number, y
   const at = (Math.floor(y / 4) * Math.ceil(size / 4) + Math.floor(x / 4)) * 16;
   const i = (y % 4) * 4 + (x % 4);
   const alpha = Number((blocks.readBigUInt64LE(at) >> BigInt(i * 4)) & 15n) * 17;
-  const [first, second] = [blocks.readUInt16LE(at + 8), blocks.readUInt16LE(at + 10)].map((c) =>
-    [((c >> 11) * 255) / 31, (((c >> 5) & 63) * 255) / 63, ((c & 31) * 255) / 31]);
+  const [first, second] = [blocks.readUInt16LE(at + 8), blocks.readUInt16LE(at + 10)].map((c) => [
+    ((c >> 11) * 255) / 31,
+    (((c >> 5) & 63) * 255) / 63,
+    ((c & 31) * 255) / 31,
+  ]);
   const weight = [1, 0, 2 / 3, 1 / 3][(blocks.readUInt32LE(at + 12) >>> (i * 2)) & 3];
   return [...first.map((v, c) => v * weight + second[c] * (1 - weight)), alpha].map(Math.round);
 }

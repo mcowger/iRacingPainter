@@ -52,7 +52,10 @@ interface Download {
 }
 
 /** Download a data file, replacing the target only once the whole file has arrived and opens. */
-export async function downloadData(target: string, { url = dataUrl(), headers, source = url, release }: Download = {}): Promise<void> {
+export async function downloadData(
+  target: string,
+  { url = dataUrl(), headers, source = url, release }: Download = {},
+): Promise<void> {
   const partial = `${target}.${process.pid}.part`;
   try {
     const response = await fetch(url, { headers });
@@ -88,9 +91,13 @@ async function fileSum(path: string): Promise<string> {
 export async function dataOutdated(path: string): Promise<boolean> {
   const url = latestDataUrl();
   const response = await fetch(new URL("SHA256SUMS", url));
-  if (!response.ok) throw new Error(`cannot read the checksums beside ${url}: ${response.status} ${response.statusText}`);
+  if (!response.ok)
+    throw new Error(`cannot read the checksums beside ${url}: ${response.status} ${response.statusText}`);
   const name = basename(new URL(url).pathname);
-  const line = (await response.text()).split("\n").map((l) => l.trim().split(/\s+\*?/)).find(([, file]) => file === name);
+  const line = (await response.text())
+    .split("\n")
+    .map((l) => l.trim().split(/\s+\*?/))
+    .find(([, file]) => file === name);
   if (!line) throw new Error(`SHA256SUMS beside ${url} does not list ${name}`);
   return (await fileSum(path)) !== line[0];
 }
@@ -107,8 +114,9 @@ async function githubToken(): Promise<string | undefined> {
 async function publishedDetailed() {
   const token = await githubToken();
   if (!token) return;
-  const response = await fetch(`https://api.github.com/repos/${CAPTURES}/contents/${DETAILED_NAME}`,
-    { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github.raw+json" } });
+  const response = await fetch(`https://api.github.com/repos/${CAPTURES}/contents/${DETAILED_NAME}`, {
+    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github.raw+json" },
+  });
   if ([401, 403, 404].includes(response.status)) return;
   if (!response.ok) throw new Error(`cannot look up ${DETAILED_NAME}: ${response.status} ${response.statusText}`);
   const pointer = (await response.text()).match(/^oid sha256:([0-9a-f]{64})\nsize (\d+)$/m);
@@ -139,12 +147,21 @@ export async function downloadDetailed(target: string, release?: () => void): Pr
     body: JSON.stringify({ operation: "download", transfers: ["basic"], objects: [{ oid, size }] }),
   });
   if (!response.ok) throw new Error(`cannot download ${DETAILED_NAME}: ${response.status} ${response.statusText}`);
-  const { objects } = await response.json() as
-    { objects: { actions?: { download: { href: string; header?: Record<string, string> } }; error?: { message: string } }[] };
+  const { objects } = (await response.json()) as {
+    objects: {
+      actions?: { download: { href: string; header?: Record<string, string> } };
+      error?: { message: string };
+    }[];
+  };
   const action = objects[0]?.actions?.download;
   if (!action) throw new Error(`cannot download ${DETAILED_NAME}: ${objects[0]?.error?.message ?? "not offered"}`);
   // The address is signed, so it is kept out of error messages.
-  await downloadData(target, { url: action.href, headers: action.header, source: `${DETAILED_NAME} from ${CAPTURES}`, release });
+  await downloadData(target, {
+    url: action.href,
+    headers: action.header,
+    source: `${DETAILED_NAME} from ${CAPTURES}`,
+    release,
+  });
 }
 
 /** --data, then IRPAINT_DATA, then the user's data folder, next to the executable, ./ and ./dist. */
@@ -162,7 +179,8 @@ export function findPack(explicit?: string): string {
     join(import.meta.dir, "../../../dist", NAME), // running from source
   ];
   const found = candidates.find((path) => existsSync(path));
-  if (!found) throw new MissingDataError(`cannot find ${NAME}; run "irpaint download", pass --data <file> or set IRPAINT_DATA`);
+  if (!found)
+    throw new MissingDataError(`cannot find ${NAME}; run "irpaint download", pass --data <file> or set IRPAINT_DATA`);
   return found;
 }
 

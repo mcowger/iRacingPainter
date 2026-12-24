@@ -41,7 +41,10 @@ export async function render(input: {
     if (!views?.length) {
       const shots = [];
       for (const name of SHEET_VIEWS)
-        shots.push({ image: await shoot(name), crop: bounds((await car.golden(findView(car.info, name).name)).outline) });
+        shots.push({
+          image: await shoot(name),
+          crop: bounds((await car.golden(findView(car.info, name).name)).outline),
+        });
       const { image } = await contactSheet(shots, width ?? SHEET_WIDTH);
       await Bun.write(out, await encodeImage(image, extension));
       return [out];
@@ -65,11 +68,26 @@ const BACKGROUND = [200, 205, 212];
 
 /** 3x5 glyphs, rows top to bottom, for the ruler numbers and side names. */
 const GLYPHS: Record<string, string> = {
-  "0": "111101101101111", "1": "010110010010111", "2": "111001111100111", "3": "111001111001111",
-  "4": "101101111001001", "5": "111100111001111", "6": "111100111101111", "7": "111001001001001",
-  "8": "111101111101111", "9": "111101111001111", "-": "000000111000000", ".": "000000000000010",
-  e: "111100111100111", f: "111100110100100", g: "111100101101111", h: "101101111101101",
-  i: "111010010010111", l: "100100100100111", r: "110101110101101", t: "111010010010010",
+  "0": "111101101101111",
+  "1": "010110010010111",
+  "2": "111001111100111",
+  "3": "111001111001111",
+  "4": "101101111001001",
+  "5": "111100111001111",
+  "6": "111100111101111",
+  "7": "111001001001001",
+  "8": "111101111101111",
+  "9": "111101111001111",
+  "-": "000000111000000",
+  ".": "000000000000010",
+  e: "111100111100111",
+  f: "111100110100100",
+  g: "111100101101111",
+  h: "101101111101101",
+  i: "111010010010111",
+  l: "100100100100111",
+  r: "110101110101101",
+  t: "111010010010010",
 };
 
 function text(image: Rgb, x: number, y: number, label: string) {
@@ -89,7 +107,10 @@ function box(image: Rgb, x: number, y: number, width: number, height: number) {
 }
 
 const ticks = (low: number, high: number, step: number) =>
-  Array.from({ length: Math.floor(high / step) - Math.ceil(low / step) + 1 }, (_, i) => (Math.ceil(low / step) + i) * step);
+  Array.from(
+    { length: Math.floor(high / step) - Math.ceil(low / step) + 1 },
+    (_, i) => (Math.ceil(low / step) + i) * step,
+  );
 
 /**
  * Side-facing texels of each side in (long, up), outermost on top, as a viewer of that side sees
@@ -98,7 +119,8 @@ const ticks = (low: number, high: number, step: number) =>
  */
 export function orthoImage(map: PositionMap, paint: Rgb): Rgb {
   const { pos, nrm, onMesh } = map;
-  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+  const low = [Infinity, Infinity, Infinity],
+    high = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < onMesh.length; i++) {
     if (!onMesh[i]) continue;
     for (let c = 0; c < 3; c++) {
@@ -106,8 +128,12 @@ export function orthoImage(map: PositionMap, paint: Rgb): Rgb {
       high[c] = Math.max(high[c], pos[i * 3 + c]);
     }
   }
-  const tail = low[0] - PAD, nose = high[0] + PAD, bottom = low[2] - PAD, top = high[2] + PAD;
-  const width = Math.floor((nose - tail) * SCALE), height = Math.floor((top - bottom) * SCALE);
+  const tail = low[0] - PAD,
+    nose = high[0] + PAD,
+    bottom = low[2] - PAD,
+    top = high[2] + PAD;
+  const width = Math.floor((nose - tail) * SCALE),
+    height = Math.floor((top - bottom) * SCALE);
   const image: Rgb = { width, height: height * 2, data: new Uint8Array(width * height * 2 * 3) };
   for (let i = 0; i < width * height * 2; i++) image.data.set(BACKGROUND, i * 3);
 
@@ -119,10 +145,12 @@ export function orthoImage(map: PositionMap, paint: Rgb): Rgb {
     texels.sort((a, b) => Math.abs(pos[a * 3 + 1]) - Math.abs(pos[b * 3 + 1]));
     const offset = row * height;
     for (const t of texels) {
-      const u = Math.trunc((sign * pos[t * 3] - left) * SCALE), v = Math.trunc((top - pos[t * 3 + 2]) * SCALE);
+      const u = Math.trunc((sign * pos[t * 3] - left) * SCALE),
+        v = Math.trunc((top - pos[t * 3 + 2]) * SCALE);
       // A 2x2 splat.
       for (let k = 0; k < 4; k++) {
-        const x = Math.min(width - 1, Math.max(0, u + (k & 1))), y = Math.min(height - 1, Math.max(0, v + (k >> 1)));
+        const x = Math.min(width - 1, Math.max(0, u + (k & 1))),
+          y = Math.min(height - 1, Math.max(0, v + (k >> 1)));
         image.data.set(paint.data.subarray(t * 3, t * 3 + 3), ((y + offset) * width + x) * 3);
       }
     }

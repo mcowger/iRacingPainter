@@ -3,8 +3,18 @@ import { type Background, MAX_WALLS, type Placement, placeBackground } from "../
 import { NO_PAINT, UV_STEPS, type CarEntry, type ViewEntry } from "../core/format.ts";
 import type { Rgb } from "../core/rgb.ts";
 import {
-  type Camera, type Geometry, GAMMA, SHADOW_BLUR, SHELL_CLEARANCE, SURFACE_TOLERANCE,
-  TEXTURE_BLUR, backdropSources, nearestViews, rankViews, shadowSlope, viewCamera,
+  type Camera,
+  type Geometry,
+  GAMMA,
+  SHADOW_BLUR,
+  SHELL_CLEARANCE,
+  SURFACE_TOLERANCE,
+  TEXTURE_BLUR,
+  backdropSources,
+  nearestViews,
+  rankViews,
+  shadowSlope,
+  viewCamera,
 } from "../core/scene.ts";
 import { LAYERS, type SpecMap, vertexNormals } from "../core/spec.ts";
 
@@ -422,7 +432,20 @@ type Format = "rgb8" | "rgba8" | "r8" | "r32f" | "rgba16f" | "rgba32f";
 
 export class Renderer {
   private gl: WebGL2RenderingContext;
-  private programs: Record<"geometry" | "resolve" | "paint" | "golden" | "goldenScene" | "source" | "depth" | "shadow" | "blur" | "composite" | "blit", Program>;
+  private programs: Record<
+    | "geometry"
+    | "resolve"
+    | "paint"
+    | "golden"
+    | "goldenScene"
+    | "source"
+    | "depth"
+    | "shadow"
+    | "blur"
+    | "composite"
+    | "blit",
+    Program
+  >;
   private car?: CarEntry;
   private points?: Float32Array; // the car's shell
   private background?: { background: Background; panorama: WebGLTexture };
@@ -478,7 +501,10 @@ export class Renderer {
   private link(vertex: string, fragment: string): Program {
     const gl = this.gl;
     const program = gl.createProgram();
-    for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, vertex],
+      [gl.FRAGMENT_SHADER, fragment],
+    ] as const) {
       const shader = gl.createShader(type)!;
       gl.shaderSource(shader, source);
       gl.compileShader(shader);
@@ -534,8 +560,13 @@ export class Renderer {
     } satisfies Record<string, [number, number, number]>;
   }
 
-  private texture(width: number, height: number, format: Format | "rg16ui", data: ArrayBufferView | ImageBitmap | null = null,
-                  filter: "linear" | "nearest" | "mipmap" = "linear"): WebGLTexture {
+  private texture(
+    width: number,
+    height: number,
+    format: Format | "rg16ui",
+    data: ArrayBufferView | ImageBitmap | null = null,
+    filter: "linear" | "nearest" | "mipmap" = "linear",
+  ): WebGLTexture {
     const gl = this.gl;
     const [internal, layout, type] = this.formats[format];
     const texture = gl.createTexture();
@@ -544,8 +575,11 @@ export class Renderer {
     if (data instanceof ImageBitmap) gl.texImage2D(gl.TEXTURE_2D, 0, internal, layout, type, data);
     else gl.texImage2D(gl.TEXTURE_2D, 0, internal, width, height, 0, layout, type, data);
     const near = filter === "nearest";
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER,
-      near ? gl.NEAREST : filter === "mipmap" ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER,
+      near ? gl.NEAREST : filter === "mipmap" ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR,
+    );
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, near ? gl.NEAREST : gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -553,14 +587,27 @@ export class Renderer {
     return texture;
   }
 
-  private target(width: number, height: number, formats: Format[], options: { depth?: boolean; filter?: "linear" | "nearest" | "mipmap" } = {}): Target {
+  private target(
+    width: number,
+    height: number,
+    formats: Format[],
+    options: { depth?: boolean; filter?: "linear" | "nearest" | "mipmap" } = {},
+  ): Target {
     const gl = this.gl;
-    const textures = formats.map((format) => this.texture(width, height, format, null,
-      options.filter ?? (format === "rgba32f" || format === "r32f" ? "nearest" : "linear")));
+    const textures = formats.map((format) =>
+      this.texture(
+        width,
+        height,
+        format,
+        null,
+        options.filter ?? (format === "rgba32f" || format === "r32f" ? "nearest" : "linear"),
+      ),
+    );
     const framebuffer = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     textures.forEach((texture, i) =>
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, texture, 0));
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, texture, 0),
+    );
     gl.drawBuffers(textures.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
     let depth: WebGLRenderbuffer | undefined;
     if (options.depth) {
@@ -569,7 +616,8 @@ export class Renderer {
       gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT32F, width, height);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
     }
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("cannot create a render target");
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+      throw new Error("cannot create a render target");
     return { framebuffer, textures, depth, width, height };
   }
 
@@ -639,10 +687,16 @@ export class Renderer {
     for (const plate of this.plates.values()) gl.deleteTexture(plate);
     this.car = car;
     this.points = geometry.shell.position;
-    this.mesh = this.upload(geometry.mesh.position, geometry.mesh.index, geometry.mesh.uv,
-      vertexNormals(geometry.mesh.position, geometry.mesh.index));
+    this.mesh = this.upload(
+      geometry.mesh.position,
+      geometry.mesh.index,
+      geometry.mesh.uv,
+      vertexNormals(geometry.mesh.position, geometry.mesh.index),
+    );
     this.shell = this.upload(geometry.shell.position, geometry.shell.index);
-    this.plates = new Map([...plates].map(([orbit, image]) => [orbit, this.texture(image.width, image.height, "rgba8", image)]));
+    this.plates = new Map(
+      [...plates].map(([orbit, image]) => [orbit, this.texture(image.width, image.height, "rgba8", image)]),
+    );
     this.place();
   }
 
@@ -671,8 +725,14 @@ export class Renderer {
   private sceneryUniforms(strength: number): Record<string, Value> {
     const placed = this.placed!;
     return {
-      panorama: this.background!.panorama, "walls[0]": placed.walls, wallCount: placed.walls.length / 4,
-      pivot: placed.center, ground: placed.ground, turn: placed.turn, gain: placed.gain, strength,
+      panorama: this.background!.panorama,
+      "walls[0]": placed.walls,
+      wallCount: placed.walls.length / 4,
+      pivot: placed.center,
+      ground: placed.ground,
+      turn: placed.turn,
+      gain: placed.gain,
+      strength,
     };
   }
 
@@ -685,7 +745,8 @@ export class Renderer {
     const blurred = this.target(width, height, ["rgba16f"]);
     const sigma = (TEXTURE_BLUR * width) / 2048;
     for (const [target, image, direction, encoded] of [
-      [across, source, [1, 0], 1], [blurred, across.textures[0], [0, 1], 0],
+      [across, source, [1, 0], 1],
+      [blurred, across.textures[0], [0, 1], 0],
     ] as const) {
       this.bind(target);
       this.use(this.programs.paint, { image, direction: [...direction], sigma, encoded });
@@ -701,7 +762,10 @@ export class Renderer {
 
   /** Which of the `count` views closest to a camera position have not been added, closest first. */
   missing(center: number[], count: number): ViewEntry[] {
-    return rankViews(this.car!, center).slice(0, count).map((r) => this.car!.views[r.view]).filter((v) => !this.has(v));
+    return rankViews(this.car!, center)
+      .slice(0, count)
+      .map((r) => this.car!.views[r.view])
+      .filter((v) => !this.has(v));
   }
 
   get empty(): boolean {
@@ -751,8 +815,20 @@ export class Renderer {
 
   /** Replace the top left of a texture. */
   private overwrite(texture: WebGLTexture, format: keyof typeof this.formats, data: ImageBitmap): void;
-  private overwrite(texture: WebGLTexture, format: keyof typeof this.formats, data: Uint16Array, width: number, height: number): void;
-  private overwrite(texture: WebGLTexture, format: keyof typeof this.formats, data: ImageBitmap | Uint16Array, width = 0, height = 0) {
+  private overwrite(
+    texture: WebGLTexture,
+    format: keyof typeof this.formats,
+    data: Uint16Array,
+    width: number,
+    height: number,
+  ): void;
+  private overwrite(
+    texture: WebGLTexture,
+    format: keyof typeof this.formats,
+    data: ImageBitmap | Uint16Array,
+    width = 0,
+    height = 0,
+  ) {
     const gl = this.gl;
     const [, layout, type] = this.formats[format];
     gl.activeTexture(gl.TEXTURE0);
@@ -762,7 +838,8 @@ export class Renderer {
   }
 
   private dropSource(source: Source) {
-    for (const texture of [source.white, source.black, source.outline, source.coordinates]) this.gl.deleteTexture(texture);
+    for (const texture of [source.white, source.black, source.outline, source.coordinates])
+      this.gl.deleteTexture(texture);
     this.free(source.depths);
     this.free(source.appearance);
   }
@@ -778,15 +855,21 @@ export class Renderer {
 
   private cameraUniforms(camera: Camera): Record<string, Value> {
     return {
-      rotation: camera.rotation.flat(), center: camera.center, focal: camera.focal,
-      principal: camera.principal, size: [camera.width, camera.height],
+      rotation: camera.rotation.flat(),
+      center: camera.center,
+      focal: camera.focal,
+      principal: camera.principal,
+      size: [camera.width, camera.height],
     };
   }
 
   /** Render which surface each pixel of a camera sees. */
   private surfaces(camera: Camera, targets: { mesh: Target; shell: Target; surfaces: Target }) {
     const gl = this.gl;
-    for (const [mesh, target] of [[this.mesh!, targets.mesh], [this.shell!, targets.shell]] as const) {
+    for (const [mesh, target] of [
+      [this.mesh!, targets.mesh],
+      [this.shell!, targets.shell],
+    ] as const) {
       this.bind(target);
       gl.enable(gl.DEPTH_TEST);
       this.use(this.programs.geometry, this.cameraUniforms(camera));
@@ -795,7 +878,9 @@ export class Renderer {
     }
     this.bind(targets.surfaces);
     this.use(this.programs.resolve, {
-      meshPoint: targets.mesh.textures[0], meshPaint: targets.mesh.textures[1], meshNormal: targets.mesh.textures[2],
+      meshPoint: targets.mesh.textures[0],
+      meshPaint: targets.mesh.textures[1],
+      meshNormal: targets.mesh.textures[2],
       shellPoint: targets.shell.textures[0],
     });
     this.fullscreen();
@@ -813,7 +898,10 @@ export class Renderer {
       if (this.spec) this.surfaces(camera, this.native!);
       this.bind(source.appearance);
       this.use(this.programs.golden, {
-        white: source.white, black: source.black, paint: this.paint!, coordinates: source.coordinates,
+        white: source.white,
+        black: source.black,
+        paint: this.paint!,
+        coordinates: source.coordinates,
         crop: new Int32Array([x, y, width, height]),
         ...(this.spec && { normals: this.native!.surfaces.textures[2], ...this.cameraUniforms(camera) }),
         ...this.specUniforms(),
@@ -833,8 +921,12 @@ export class Renderer {
     const size = [this.canvas.width, this.canvas.height];
     if (this.placed)
       this.use(this.programs.goldenScene, {
-        appearance: image, white: source.white, outline: source.outline, plate: this.plates.get(view.name.split("_")[0])!,
-        ...this.cameraUniforms(viewCamera(this.car!, view)), ...this.sceneryUniforms(this.placed.shadow),
+        appearance: image,
+        white: source.white,
+        outline: source.outline,
+        plate: this.plates.get(view.name.split("_")[0])!,
+        ...this.cameraUniforms(viewCamera(this.car!, view)),
+        ...this.sceneryUniforms(this.placed.shadow),
       });
     else this.use(this.programs.blit, { image, size });
     this.fullscreen();
@@ -854,7 +946,10 @@ export class Renderer {
     const { width, height } = camera;
     this.resize(width, height);
     if (this.frame?.surfaces.width !== width || this.frame.surfaces.height !== height) {
-      if (this.frame) [this.frame.mesh, this.frame.shell, this.frame.surfaces, this.frame.sum, ...this.frame.shadow].forEach((t) => this.free(t));
+      if (this.frame)
+        [this.frame.mesh, this.frame.shell, this.frame.surfaces, this.frame.sum, ...this.frame.shadow].forEach((t) =>
+          this.free(t),
+        );
       this.frame = {
         ...this.surfaceTargets(width, height),
         sum: this.target(width, height, ["rgba16f", "rgba16f", "rgba16f"], { filter: "mipmap" }),
@@ -877,12 +972,22 @@ export class Renderer {
       const from = viewCamera(car, view);
       const { x, y, width: w, height: h } = view.crop;
       this.use(this.programs.source, {
-        points: frame.surfaces.textures[0], attributes: frame.surfaces.textures[1],
-        appearance: source.appearance.textures[0], white: source.white, black: source.black, outline: source.outline,
-        depths: source.depths.textures[0], coordinates: source.coordinates, crop: new Int32Array([x, y, w, h]),
-        rotation: from.rotation.flat(), center: from.center, focal: from.focal, principal: from.principal,
+        points: frame.surfaces.textures[0],
+        attributes: frame.surfaces.textures[1],
+        appearance: source.appearance.textures[0],
+        white: source.white,
+        black: source.black,
+        outline: source.outline,
+        depths: source.depths.textures[0],
+        coordinates: source.coordinates,
+        crop: new Int32Array([x, y, w, h]),
+        rotation: from.rotation.flat(),
+        center: from.center,
+        focal: from.focal,
+        principal: from.principal,
         // Half floats cannot hold the fourth power of a tiny weight.
-        weight, sharp: Math.max((weight / strongest) ** 4, 1e-3),
+        weight,
+        sharp: Math.max((weight / strongest) ** 4, 1e-3),
       });
       this.fullscreen();
     });
@@ -893,13 +998,26 @@ export class Renderer {
     }
 
     const [cast, blurred] = frame.shadow;
-    const half: Camera = { ...camera, focal: camera.focal / 2, principal: camera.principal.map((v) => v / 2), width: cast.width, height: cast.height };
+    const half: Camera = {
+      ...camera,
+      focal: camera.focal / 2,
+      principal: camera.principal.map((v) => v / 2),
+      width: cast.width,
+      height: cast.height,
+    };
     this.bind(cast);
-    this.use(this.programs.shadow, { ...this.cameraUniforms(half), ground: car.ground, slope: shadowSlope(car, camera.center) });
+    this.use(this.programs.shadow, {
+      ...this.cameraUniforms(half),
+      ground: car.ground,
+      slope: shadowSlope(car, camera.center),
+    });
     gl.bindVertexArray(this.shell!.array);
     gl.drawElements(gl.TRIANGLES, this.shell!.count, gl.UNSIGNED_INT, 0);
     const sigma = (SHADOW_BLUR * half.width) / car.width;
-    for (const [from, to, direction] of [[cast, blurred, [1, 0]], [blurred, cast, [0, 1]]] as const) {
+    for (const [from, to, direction] of [
+      [cast, blurred, [1, 0]],
+      [blurred, cast, [0, 1]],
+    ] as const) {
       this.bind(to);
       this.use(this.programs.blur, { image: from.textures[0], direction: [...direction], sigma });
       this.fullscreen();
@@ -910,17 +1028,28 @@ export class Renderer {
     const dim = car.shadow.map((v) => 1 - v ** GAMMA);
     this.bind(null);
     this.use(this.programs.composite, {
-      points: frame.surfaces.textures[0], attributes: frame.surfaces.textures[1], normals: frame.surfaces.textures[2],
-      light: frame.sum.textures[0], shade: frame.sum.textures[1], other: frame.sum.textures[2],
+      points: frame.surfaces.textures[0],
+      attributes: frame.surfaces.textures[1],
+      normals: frame.surfaces.textures[2],
+      light: frame.sum.textures[0],
+      shade: frame.sum.textures[1],
+      other: frame.sum.textures[2],
       ...this.specUniforms(),
-      paint: this.paint!, shadow: cast.textures[0],
-      plate0: this.plates.get(first.orbit)!, plate1: this.plates.get(second.orbit)!,
+      paint: this.paint!,
+      shadow: cast.textures[0],
+      plate0: this.plates.get(first.orbit)!,
+      plate1: this.plates.get(second.orbit)!,
       ...this.cameraUniforms(camera),
-      rotation0: first.camera.rotation.flat(), center0: first.camera.center,
-      rotation1: second.camera.rotation.flat(), center1: second.camera.center,
+      rotation0: first.camera.rotation.flat(),
+      center0: first.camera.center,
+      rotation1: second.camera.rotation.flat(),
+      center1: second.camera.center,
       share: [first.share, backdrops.length > 1 ? second.share : 0],
-      sourceFocal: [first.camera.focal, second.camera.focal], sourcePrincipal: first.camera.principal,
-      plateSize: [car.width, car.height], ground: car.ground, dim,
+      sourceFocal: [first.camera.focal, second.camera.focal],
+      sourcePrincipal: first.camera.principal,
+      plateSize: [car.width, car.height],
+      ground: car.ground,
+      dim,
       scene: this.placed ? 1 : 0,
       ...(this.placed && this.sceneryUniforms(((dim[0] + dim[1] + dim[2]) / 3) * this.placed.shadow)),
     });

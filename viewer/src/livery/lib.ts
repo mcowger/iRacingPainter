@@ -26,8 +26,11 @@ export function smooth(edge0: number, edge1: number, x: number): number {
 export const span = (x: number, low: number, high: number, aa = AA) =>
   smooth(low - aa, low + aa, x) * (1 - smooth(high - aa, high + aa, x));
 
-export const mix = (a: Vec3, b: Vec3, t: number): Vec3 =>
-  [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+export const mix = (a: Vec3, b: Vec3, t: number): Vec3 => [
+  a[0] + (b[0] - a[0]) * t,
+  a[1] + (b[1] - a[1]) * t,
+  a[2] + (b[2] - a[2]) * t,
+];
 
 /** `count` texels of one colour. */
 export function fill(count: number, colour: Vec3): Float32Array {
@@ -92,15 +95,23 @@ export function noise(p: Float32Array, scale: number, seed: number): Float32Arra
   const table = Float32Array.from({ length: 4096 }, next);
   const out = new Float32Array(p.length / 3);
   for (let n = 0; n < out.length; n++) {
-    const qx = p[n * 3] * scale + 100, qy = p[n * 3 + 1] * scale + 100, qz = p[n * 3 + 2] * scale + 100;
-    const x = Math.floor(qx), y = Math.floor(qy), z = Math.floor(qz);
-    let u = qx - x, v = qy - y, w = qz - z;
+    const qx = p[n * 3] * scale + 100,
+      qy = p[n * 3 + 1] * scale + 100,
+      qz = p[n * 3 + 2] * scale + 100;
+    const x = Math.floor(qx),
+      y = Math.floor(qy),
+      z = Math.floor(qz);
+    let u = qx - x,
+      v = qy - y,
+      w = qz - z;
     u = u * u * (3 - 2 * u);
     v = v * v * (3 - 2 * v);
     w = w * w * (3 - 2 * w);
     let sum = 0;
     for (let corner = 0; corner < 8; corner++) {
-      const a = corner & 1, b = (corner >> 1) & 1, c = corner >> 2;
+      const a = corner & 1,
+        b = (corner >> 1) & 1,
+        c = corner >> 2;
       const hash = (Math.imul(x + a, 73856093) ^ Math.imul(y + b, 19349663) ^ Math.imul(z + c, 83492791)) & 4095;
       sum += table[hash] * (a ? u : 1 - u) * (b ? v : 1 - v) * (c ? w : 1 - w);
     }
@@ -145,7 +156,8 @@ export type Point = [number, number];
 
 /** An empty sheet covering low..high in steps of `pixel` car units. */
 export function sheet(low: Point, high: Point, pixel: number): Sheet {
-  const width = Math.ceil((high[0] - low[0]) / pixel), height = Math.ceil((high[1] - low[1]) / pixel);
+  const width = Math.ceil((high[0] - low[0]) / pixel),
+    height = Math.ceil((high[1] - low[1]) / pixel);
   if (!(width > 0 && height > 0 && width * height <= 1 << 26)) throw new Error(`bad sheet size ${width}x${height}`);
   return { width, height, origin: [low[0], low[1]], pixel, data: new Float32Array(width * height) };
 }
@@ -157,9 +169,14 @@ export function sample(s: Sheet, u: ArrayLike<number>, v: ArrayLike<number>): Fl
   for (let i = 0; i < out.length; i++) {
     const x = clamp((u[i] - origin[0]) / pixel - 0.5, 0, width - 1);
     const y = clamp((v[i] - origin[1]) / pixel - 0.5, 0, height - 1);
-    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
-    const x1 = Math.min(x0 + 1, width - 1), y1 = Math.min(y0 + 1, height - 1);
-    out[i] = (data[y0 * width + x0] * (1 - fx) + data[y0 * width + x1] * fx) * (1 - fy) +
+    const x0 = Math.floor(x),
+      y0 = Math.floor(y),
+      fx = x - x0,
+      fy = y - y0;
+    const x1 = Math.min(x0 + 1, width - 1),
+      y1 = Math.min(y0 + 1, height - 1);
+    out[i] =
+      (data[y0 * width + x0] * (1 - fx) + data[y0 * width + x1] * fx) * (1 - fy) +
       (data[y1 * width + x0] * (1 - fx) + data[y1 * width + x1] * fx) * fy;
   }
   return out;
@@ -170,11 +187,22 @@ function capsules(s: Sheet, points: Point[], radius: number, value: number) {
   const cover = new Map<number, number>(); // joined segments must not add up at their joints
   const local = points.map(([u, v]) => [(u - s.origin[0]) / s.pixel - 0.5, (v - s.origin[1]) / s.pixel - 0.5]);
   for (let n = 0; n < Math.max(1, local.length - 1); n++) {
-    const [ax, ay] = local[n], [bx, by] = local[n + 1] ?? local[n];
-    const dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy || 1;
+    const [ax, ay] = local[n],
+      [bx, by] = local[n + 1] ?? local[n];
+    const dx = bx - ax,
+      dy = by - ay,
+      length = dx * dx + dy * dy || 1;
     const reach = radius + 1;
-    for (let y = Math.max(0, Math.floor(Math.min(ay, by) - reach)); y <= Math.min(s.height - 1, Math.max(ay, by) + reach); y++)
-      for (let x = Math.max(0, Math.floor(Math.min(ax, bx) - reach)); x <= Math.min(s.width - 1, Math.max(ax, bx) + reach); x++) {
+    for (
+      let y = Math.max(0, Math.floor(Math.min(ay, by) - reach));
+      y <= Math.min(s.height - 1, Math.max(ay, by) + reach);
+      y++
+    )
+      for (
+        let x = Math.max(0, Math.floor(Math.min(ax, bx) - reach));
+        x <= Math.min(s.width - 1, Math.max(ax, bx) + reach);
+        x++
+      ) {
         const t = clamp(((x - ax) * dx + (y - ay) * dy) / length);
         const a = clamp(radius + 0.5 - Math.hypot(x - ax - t * dx, y - ay - t * dy));
         const index = y * s.width + x;
@@ -207,12 +235,14 @@ export function polygon(s: Sheet, points: Point[], value = 1) {
       const at = y + (sub + 0.5) / SUBROWS;
       const cuts: number[] = [];
       for (let n = 0; n < local.length; n++) {
-        const [ax, ay] = local[n], [bx, by] = local[(n + 1) % local.length];
-        if ((ay <= at) !== (by <= at)) cuts.push(ax + ((at - ay) / (by - ay)) * (bx - ax));
+        const [ax, ay] = local[n],
+          [bx, by] = local[(n + 1) % local.length];
+        if (ay <= at !== by <= at) cuts.push(ax + ((at - ay) / (by - ay)) * (bx - ax));
       }
       cuts.sort((a, b) => a - b);
       for (let n = 0; n + 1 < cuts.length; n += 2) {
-        const from = clamp(cuts[n], 0, s.width), to = clamp(cuts[n + 1], 0, s.width);
+        const from = clamp(cuts[n], 0, s.width),
+          to = clamp(cuts[n + 1], 0, s.width);
         for (let x = Math.floor(from); x < to; x++) cover[x] += (Math.min(to, x + 1) - Math.max(from, x)) / SUBROWS;
       }
     }
@@ -233,7 +263,9 @@ export function blur(s: Sheet, sigma: number): Sheet {
   const deviation = sigma / s.pixel;
   if (!(deviation > 0)) return { ...s, data: s.data.slice() };
   const reach = Math.ceil(4 * deviation);
-  const kernel = Float32Array.from({ length: 2 * reach + 1 }, (_, i) => Math.exp(-0.5 * ((i - reach) / deviation) ** 2));
+  const kernel = Float32Array.from({ length: 2 * reach + 1 }, (_, i) =>
+    Math.exp(-0.5 * ((i - reach) / deviation) ** 2),
+  );
   const total = kernel.reduce((a, b) => a + b);
   for (let i = 0; i < kernel.length; i++) kernel[i] /= total;
 
@@ -283,7 +315,8 @@ export function facingPlanes(car: Pick<Car, "count" | "x" | "y" | "nrm">): { end
     for (let k = -reach; k <= reach; k++)
       for (let x = 0; x < SHEET; x++) running[x] += rows[reflect(k, SHEET) * SHEET + x];
     for (let y = 0; y < SHEET; y++) {
-      const add = reflect(y + reach + 1, SHEET) * SHEET, drop = reflect(y - reach, SHEET) * SHEET;
+      const add = reflect(y + reach + 1, SHEET) * SHEET,
+        drop = reflect(y - reach, SHEET) * SHEET;
       for (let x = 0; x < SHEET; x++) {
         plane[y * SHEET + x] = running[x];
         running[x] += rows[add + x] - rows[drop + x];
@@ -292,7 +325,8 @@ export function facingPlanes(car: Pick<Car, "count" | "x" | "y" | "nrm">): { end
     smoothed.push(Float32Array.from({ length: car.count }, (_, i) => plane[car.y[i] * SHEET + car.x[i]]));
   }
   const [long, lat, up] = smoothed;
-  const end = new Uint8Array(car.count), top = new Uint8Array(car.count);
+  const end = new Uint8Array(car.count),
+    top = new Uint8Array(car.count);
   for (let i = 0; i < car.count; i++) {
     end[i] = long[i] > Math.max(lat[i], up[i]) ? 1 : 0;
     top[i] = !end[i] && up[i] > 0.95 * lat[i] ? 1 : 0;
@@ -318,17 +352,26 @@ export function numberPlates(colour: Float32Array, car: Car, options: Plates): F
     const side = panel.facing === "side";
     const [long0, lat0, up0] = [0, 1, 2].map((c) => (panel.low[c] + panel.high[c]) / 2);
     const half = [0, 1, 2].map((c) => (panel.high[c] - panel.low[c]) / 2);
-    for (const [grow, tint] of [[width, border], [0, plate]] as const) {
-      const a = half[0] + margin[0] + grow, b = half[side ? 2 : 1] + margin[1] + grow;
-      lay(colour, (i) => {
-        const long = p[i * 3], up = p[i * 3 + 2];
-        if (side) {
-          if (!(lat[i] * Math.sign(lat0) > Math.abs(lat0) - 0.1 && Math.abs(nrm[i * 3 + 1]) > 0.3)) return 0;
-          return span(long - long0 - lean * (up - up0), -a, a) * span(up - up0, -b, b);
-        }
-        if (!(Math.abs(up - up0) < half[2] + 0.08 && Math.abs(nrm[i * 3 + 2]) > 0.3)) return 0;
-        return span(long - long0 + taper * Math.abs(lat[i] - lat0), -a, a) * span(lat[i] - lat0, -b, b);
-      }, tint);
+    for (const [grow, tint] of [
+      [width, border],
+      [0, plate],
+    ] as const) {
+      const a = half[0] + margin[0] + grow,
+        b = half[side ? 2 : 1] + margin[1] + grow;
+      lay(
+        colour,
+        (i) => {
+          const long = p[i * 3],
+            up = p[i * 3 + 2];
+          if (side) {
+            if (!(lat[i] * Math.sign(lat0) > Math.abs(lat0) - 0.1 && Math.abs(nrm[i * 3 + 1]) > 0.3)) return 0;
+            return span(long - long0 - lean * (up - up0), -a, a) * span(up - up0, -b, b);
+          }
+          if (!(Math.abs(up - up0) < half[2] + 0.08 && Math.abs(nrm[i * 3 + 2]) > 0.3)) return 0;
+          return span(long - long0 + taper * Math.abs(lat[i] - lat0), -a, a) * span(lat[i] - lat0, -b, b);
+        },
+        tint,
+      );
     }
   }
   return colour;
@@ -348,10 +391,12 @@ export function nearest(points: Float32Array) {
   const build = (low: number, high: number, axis: number) => {
     if (high - low <= LEAF) return;
     const middle = (low + high) >> 1;
-    let left = low, right = high - 1;
+    let left = low,
+      right = high - 1;
     while (left < right) {
       const pivot = points[order[(left + right) >> 1] * 3 + axis];
-      let i = left, j = right;
+      let i = left,
+        j = right;
       while (i <= j) {
         while (points[order[i] * 3 + axis] < pivot) i++;
         while (points[order[j] * 3 + axis] > pivot) j--;
@@ -378,7 +423,9 @@ export function nearest(points: Float32Array) {
       const index = new Int32Array(count * k).fill(-1);
       const best = new Float64Array(k); // squared, ascending
       const found = new Int32Array(k);
-      let qx = 0, qy = 0, qz = 0;
+      let qx = 0,
+        qy = 0,
+        qz = 0;
       const consider = (n: number) => {
         const d = (points[n * 3] - qx) ** 2 + (points[n * 3 + 1] - qy) ** 2 + (points[n * 3 + 2] - qz) ** 2;
         if (!(d < best[k - 1])) return;
@@ -454,8 +501,12 @@ export function sampleImage(image: Picture, s: ArrayLike<number>, t: ArrayLike<n
   const out = new Float32Array(s.length * 4);
   for (let i = 0; i < s.length; i++) {
     if (!(s[i] >= 0 && s[i] <= 1 && t[i] >= 0 && t[i] <= 1)) continue;
-    const x = clamp(s[i] * width - 0.5, 0, width - 1), y = clamp(t[i] * height - 0.5, 0, height - 1);
-    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+    const x = clamp(s[i] * width - 0.5, 0, width - 1),
+      y = clamp(t[i] * height - 0.5, 0, height - 1);
+    const x0 = Math.floor(x),
+      y0 = Math.floor(y),
+      fx = x - x0,
+      fy = y - y0;
     let alpha = 0;
     // Colour is weighted by alpha, so that clear pixels do not tint the edges.
     for (let corner = 0; corner < 4; corner++) {
@@ -476,8 +527,29 @@ export interface Layers {
 }
 
 const helpers = {
-  AA, SHEET, rgb, clamp, smooth, span, mix, fill, lay, random, noise, fbm, weave,
-  sheet, sample, line, disc, polygon, blur, facingPlanes, numberPlates, nearest, sampleImage,
+  AA,
+  SHEET,
+  rgb,
+  clamp,
+  smooth,
+  span,
+  mix,
+  fill,
+  lay,
+  random,
+  noise,
+  fbm,
+  weave,
+  sheet,
+  sample,
+  line,
+  disc,
+  polygon,
+  blur,
+  facingPlanes,
+  numberPlates,
+  nearest,
+  sampleImage,
 };
 
 /** The `lib` a design receives. */

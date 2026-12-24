@@ -55,7 +55,8 @@ function outline({ segments }: TracePath): Point[] {
     points.push([s.x1, s.y1]);
     if (s.type !== "Q") continue;
     for (let i = 1; i < CURVE_STEPS; i++) {
-      const t = i / CURVE_STEPS, u = 1 - t;
+      const t = i / CURVE_STEPS,
+        u = 1 - t;
       points.push([u * u * s.x1 + 2 * u * t * s.x2 + t * t * s.x3, u * u * s.y1 + 2 * u * t * s.y2 + t * t * s.y3]);
     }
   }
@@ -63,15 +64,18 @@ function outline({ segments }: TracePath): Point[] {
 }
 
 const area = (points: Point[]) =>
-  Math.abs(points.reduce((sum, [x, y], i) => {
-    const [nx, ny] = points[(i + 1) % points.length];
-    return sum + x * ny - nx * y;
-  }, 0)) / 2;
+  Math.abs(
+    points.reduce((sum, [x, y], i) => {
+      const [nx, ny] = points[(i + 1) % points.length];
+      return sum + x * ny - nx * y;
+    }, 0),
+  ) / 2;
 
 /** Trace a bitmap into an SVG, its outlines as polygons (largest first) and a picture of them. */
 export async function trace(bytes: Uint8Array, colors: number) {
   const source = new Bun.Image(bytes as Uint8Array<ArrayBuffer>).resize(TRACE_SIDE, TRACE_SIDE, {
-    fit: "inside", withoutEnlargement: true,
+    fit: "inside",
+    withoutEnlargement: true,
   });
   const picture = await decodePicture(await source.png().bytes());
   const options = { numberofcolors: colors, colorquantcycles: 3, pathomit: 8 };
@@ -79,14 +83,20 @@ export async function trace(bytes: Uint8Array, colors: number) {
   const { width, height } = traced;
 
   // Fully transparent colours are background, not shapes.
-  traced.layers = traced.layers.map((layer, i) => traced.palette[i].a < 128 ? [] : layer);
-  const found = traced.layers.flatMap((layer, i) => {
-    const { r, g, b } = traced.palette[i];
-    const color = "#" + [r, g, b].map((c) => c.toString(16).padStart(2, "0")).join("");
-    return layer.filter((path) => !path.isholepath).map((path) => ({
-      color, points: outline(path), holes: path.holechildren.map((h) => outline(layer[h])),
-    }));
-  }).sort((a, b) => area(b.points) - area(a.points));
+  traced.layers = traced.layers.map((layer, i) => (traced.palette[i].a < 128 ? [] : layer));
+  const found = traced.layers
+    .flatMap((layer, i) => {
+      const { r, g, b } = traced.palette[i];
+      const color = "#" + [r, g, b].map((c) => c.toString(16).padStart(2, "0")).join("");
+      return layer
+        .filter((path) => !path.isholepath)
+        .map((path) => ({
+          color,
+          points: outline(path),
+          holes: path.holechildren.map((h) => outline(layer[h])),
+        }));
+    })
+    .sort((a, b) => area(b.points) - area(a.points));
 
   return {
     svg: tracer.getsvgstring(traced, { ...options, viewbox: true, strokewidth: 0 }),
@@ -115,8 +125,11 @@ export function outlined(found: Outline[], width: number, height: number) {
   }
   const fraction = (points: Point[]) =>
     points.map(([x, y]): Point => [Number((x / width).toFixed(4)), Number((y / height).toFixed(4))]);
-  const shapes: Outline[] = found.map(({ color, points, holes }) =>
-    ({ color, points: fraction(points), holes: holes.map(fraction) }));
+  const shapes: Outline[] = found.map(({ color, points, holes }) => ({
+    color,
+    points: fraction(points),
+    holes: holes.map(fraction),
+  }));
   return { width, height, shapes, preview: { width, height, data } as Rgb };
 }
 
@@ -138,7 +151,11 @@ export async function differences(first: Rgb, second: Rgb, threshold: number) {
   const { width, height } = first;
   const out = new Uint8Array(width * height * 4);
   const count = pixelmatch(rgba(first), rgba(await resized(second, width, height)), out, width, height, {
-    threshold, alpha: 0.4, diffColor: DIFF_COLOUR, aaColor: DIFF_COLOUR, includeAA: true,
+    threshold,
+    alpha: 0.4,
+    diffColor: DIFF_COLOUR,
+    aaColor: DIFF_COLOUR,
+    includeAA: true,
   });
   const data = new Uint8Array(width * height * 3);
   for (let i = 0; i < width * height; i++) data.set(out.subarray(i * 4, i * 4 + 3), i * 3);
@@ -156,7 +173,11 @@ export async function collage(images: Rgb[], columns = Math.ceil(Math.sqrt(image
   for (let i = 0; i < data.length; i += 3) data.set(BACKGROUND, i);
   for (const [i, image] of images.entries()) {
     const scale = Math.min(CELL_WIDTH / image.width, cellHeight / image.height);
-    const fitted = await resized(image, Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)));
+    const fitted = await resized(
+      image,
+      Math.max(1, Math.round(image.width * scale)),
+      Math.max(1, Math.round(image.height * scale)),
+    );
     const left = GAP + (i % columns) * (CELL_WIDTH + GAP) + Math.floor((CELL_WIDTH - fitted.width) / 2);
     const top = GAP + Math.floor(i / columns) * (cellHeight + GAP) + Math.floor((cellHeight - fitted.height) / 2);
     for (let y = 0; y < fitted.height; y++)

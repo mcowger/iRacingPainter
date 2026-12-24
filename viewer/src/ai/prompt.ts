@@ -12,10 +12,13 @@ export const PI_TOOLS = {
 };
 
 export function systemPrompt(
-  project: { name: string; car: string }, skill: string, tools: Pick<ToolDefinition, "name" | "description">[],
+  project: { name: string; car: string },
+  skill: string,
+  tools: Pick<ToolDefinition, "name" | "description">[],
 ): string {
   const listed = [...tools.map((t) => [t.name, t.description]), ...Object.entries(PI_TOOLS)]
-    .map(([name, description]) => `- ${name}: ${description}`).join("\n");
+    .map(([name, description]) => `- ${name}: ${description}`)
+    .join("\n");
   return `You are the livery designer built into irpaint, a tool that previews iRacing car paints on a 3D car in the browser without running iRacing. The user chats with you in a web page beside that live view.
 
 Your goal is a finished paint for the user's car that matches what they describe or the concept art they attach: a paint and spec map they can download and use in iRacing. You write ./design.ts; build_paint runs it, checks the result and saves a version, which the page shows on the car. Look at what you built before saying it is done, and refine it when it does not match.

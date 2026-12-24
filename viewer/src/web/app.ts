@@ -139,10 +139,12 @@ async function loadNearby(center: number[]) {
 /** Download every view, compressed, so that turning the car never waits for the network. */
 async function prefetch(car: CarInfo) {
   const queue = [...car.views];
-  await Promise.all(Array.from({ length: PREFETCH_CONNECTIONS }, async () => {
-    for (let view = queue.shift(); view && state.car === car; view = queue.shift())
-      await download(car, view).catch(() => {}); // retried, and reported, when the view is needed
-  }));
+  await Promise.all(
+    Array.from({ length: PREFETCH_CONNECTIONS }, async () => {
+      for (let view = queue.shift(); view && state.car === car; view = queue.shift())
+        await download(car, view).catch(() => {}); // retried, and reported, when the view is needed
+    }),
+  );
 }
 
 async function loadCar(car: CarInfo) {
@@ -156,8 +158,11 @@ async function loadCar(car: CarInfo) {
   const orbits = [...new Set(car.views.map((v) => v.name.split("_")[0]))];
   const [response, plates] = await Promise.all([
     request(`${base(car)}/geometry`),
-    Promise.all(orbits.map(async (orbit) =>
-      [orbit, await bitmap(await (await request(`${base(car)}/backdrop/${orbit}`)).blob())] as const)),
+    Promise.all(
+      orbits.map(
+        async (orbit) => [orbit, await bitmap(await (await request(`${base(car)}/backdrop/${orbit}`)).blob())] as const,
+      ),
+    ),
   ]);
   const lengths = response.headers.get("x-lengths")!.split(",").map(Number);
   const buffer = await response.arrayBuffer();
@@ -193,7 +198,11 @@ async function chooseBackground(id: string) {
     const limit = renderer.maxTextureSize;
     if (image.width > limit) {
       image.close();
-      image = await createImageBitmap(blob, { colorSpaceConversion: "none", resizeWidth: limit, resizeQuality: "high" });
+      image = await createImageBitmap(blob, {
+        colorSpaceConversion: "none",
+        resizeWidth: limit,
+        resizeQuality: "high",
+      });
     }
     if (serial === backgroundSerial) renderer.setBackground(background, image);
     image.close();
@@ -245,8 +254,14 @@ async function draw() {
         // Sharpen with supersampling once the camera rests.
         const sharpening = Math.min(2, MAX_DENSITY / devicePixelRatio);
         const width = Math.round(Math.min(MAX_WIDTH, Math.max(640, shown * (state.moving ? 1 : sharpening))));
-        const camera = orbitCamera(car as unknown as CarEntry, state.azimuth, state.elevation, geometry.shell.position,
-          width / car.width, state.zoom);
+        const camera = orbitCamera(
+          car as unknown as CarEntry,
+          state.azimuth,
+          state.elevation,
+          geometry.shell.position,
+          width / car.width,
+          state.zoom,
+        );
         if (renderer.empty) {
           await addView(car, renderer.missing(camera.center, 1)[0]);
           dirty = true;
@@ -272,7 +287,9 @@ function changed() {
   elevationInput.value = String(Math.round(elevation));
   element("azimuth-value").textContent = `${Math.round(azimuth) % 360}°`;
   element("elevation-value").textContent = `${Math.round(elevation)}°`;
-  badge.textContent = golden ? `${state.car?.screenshots ? "Exact · captured" : "Captured"} view ${golden.name}` : "Interpolated · free angle";
+  badge.textContent = golden
+    ? `${state.car?.screenshots ? "Exact · captured" : "Captured"} view ${golden.name}`
+    : "Interpolated · free angle";
   cameras.update(golden, state.azimuth, state.elevation);
   draw();
   saveLocation();
@@ -304,13 +321,19 @@ function showView(view: ViewEntry) {
 
 // Paint
 
-const paint = { path: undefined as string | undefined, label: "", events: undefined as EventSource | undefined, serial: 0 };
+const paint = {
+  path: undefined as string | undefined,
+  label: "",
+  events: undefined as EventSource | undefined,
+  serial: 0,
+};
 
 const fileName = (path: string) => path.split(/[\\/]/).at(-1);
 
 async function readPixels(response: Response): Promise<Rgb> {
   return {
-    width: Number(response.headers.get("x-width")), height: Number(response.headers.get("x-height")),
+    width: Number(response.headers.get("x-width")),
+    height: Number(response.headers.get("x-height")),
     data: new Uint8Array(await response.arrayBuffer()),
   };
 }
@@ -431,7 +454,10 @@ function showSpecLine(text: string) {
 
 function markFiles() {
   for (const button of element("files").querySelectorAll<HTMLButtonElement>("button[data-path]"))
-    button.setAttribute("aria-pressed", String(button.dataset.path === paint.path || button.dataset.path === spec.path));
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.path === paint.path || button.dataset.path === spec.path),
+    );
 }
 
 /** Forget the current spec map, and return the number of the one that replaces it. */
@@ -445,13 +471,21 @@ function newSpec(path?: string) {
   return ++spec.serial;
 }
 
-async function loadSpec(serial: number, name: string, send: () => Promise<Response>, upload?: File, attempt = 0): Promise<void> {
+async function loadSpec(
+  serial: number,
+  name: string,
+  send: () => Promise<Response>,
+  upload?: File,
+  attempt = 0,
+): Promise<void> {
   try {
     const response = await send();
     const image: SpecMap = await readPixels(response);
     if (serial !== spec.serial) return;
     applySpec(image);
-    showSpecLine(`${name} · ${image.width}×${image.height} · ${upload ? "not saved" : new Date().toLocaleTimeString()}`);
+    showSpecLine(
+      `${name} · ${image.width}×${image.height} · ${upload ? "not saved" : new Date().toLocaleTimeString()}`,
+    );
     offerSave("spec", upload);
   } catch (error) {
     if (serial !== spec.serial) return;
@@ -580,7 +614,8 @@ async function browse(folder?: string) {
   };
   element("files").replaceChildren(
     ...(parent === null ? [] : [item("..", parent, true)]),
-    ...(entries as Entry[]).map(listed));
+    ...(entries as Entry[]).map(listed),
+  );
 }
 
 async function remove({ name, path }: Entry, folder: string) {
@@ -665,13 +700,17 @@ canvas.addEventListener("pointermove", (event) => {
   orbit(dragging.azimuth + dx * degrees, dragging.elevation + dy * degrees);
 });
 for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, () => (dragging = undefined));
-canvas.addEventListener("wheel", (event) => {
-  event.preventDefault();
-  if (lockInput.checked) return; // captured views cannot be zoomed
-  const { azimuth, elevation } = current();
-  state.zoom = Math.max(0.5, Math.min(4, state.zoom * Math.exp(-event.deltaY * 0.0012)));
-  orbit(azimuth, elevation);
-}, { passive: false });
+canvas.addEventListener(
+  "wheel",
+  (event) => {
+    event.preventDefault();
+    if (lockInput.checked) return; // captured views cannot be zoomed
+    const { azimuth, elevation } = current();
+    state.zoom = Math.max(0.5, Math.min(4, state.zoom * Math.exp(-event.deltaY * 0.0012)));
+    orbit(azimuth, elevation);
+  },
+  { passive: false },
+);
 canvas.addEventListener("keydown", (event) => {
   const move = { ArrowLeft: [5, 0], ArrowRight: [-5, 0], ArrowUp: [0, 3], ArrowDown: [0, -3] }[event.key];
   if (!move) return;
@@ -746,13 +785,16 @@ function offerDownload({ url, target }: { url: string; target: string }) {
 /** Offer newer car data, and the detailed captures to those who can have them. */
 async function offerUpdates() {
   const { data, detailed } = await (await request("/api/updates")).json();
-  if (data)
-    offerFetch(element("update"), "data", "Replace the car data on the server with the latest release?");
+  if (data) offerFetch(element("update"), "data", "Replace the car data on the server with the latest release?");
   if (!detailed) return;
   const button = element<HTMLButtonElement>("get-detailed");
   const update = detailed === "update";
   button.textContent = update ? "Update detailed captures" : "Get detailed captures";
-  offerFetch(button, "detailed", update ? "Replace the detailed captures on the server with the latest ones?" : undefined);
+  offerFetch(
+    button,
+    "detailed",
+    update ? "Replace the detailed captures on the server with the latest ones?" : undefined,
+  );
 }
 
 async function start() {

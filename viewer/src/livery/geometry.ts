@@ -2,8 +2,16 @@
 import { Distance, fill, label } from "./holes.ts";
 import { type PositionMap, positionMap } from "./posmap.ts";
 import {
-  type Arch, type Canvas, type Car, type FrontWing, type MeasureInput, type Panel, type Region, type Vec3,
-  type Wing, SHEET,
+  type Arch,
+  type Canvas,
+  type Car,
+  type FrontWing,
+  type MeasureInput,
+  type Panel,
+  type Region,
+  type Vec3,
+  type Wing,
+  SHEET,
 } from "./types.ts";
 
 const MIN_REGION = 500; // texels; smaller guide-layer regions are ignored
@@ -30,8 +38,10 @@ export function measure(id: string, map: PositionMap, paintable: Uint8Array, num
   // a position that repeats the next texel's was clamped to the nearest known one
   const repeats = (at: number, next: number) =>
     covered[next] &&
-    (pos[next * 3] - pos[at * 3]) ** 2 + (pos[next * 3 + 1] - pos[at * 3 + 1]) ** 2 +
-      (pos[next * 3 + 2] - pos[at * 3 + 2]) ** 2 < 1e-10;
+    (pos[next * 3] - pos[at * 3]) ** 2 +
+      (pos[next * 3 + 1] - pos[at * 3 + 1]) ** 2 +
+      (pos[next * 3 + 2] - pos[at * 3 + 2]) ** 2 <
+      1e-10;
   for (let at = 0, m = 0; at < covered.length; at++) {
     if (!covered[at]) continue;
     x[m] = at % SHEET;
@@ -89,15 +99,34 @@ export function measure(id: string, map: PositionMap, paintable: Uint8Array, num
       const fin = a < 0.04 && Math.abs(nrm[m * 3 + 1]) > 0.7;
       wingPlane[m] = l < wing.front && u > wing.low - 0.02 && a <= wing.span - 0.04 && !fin ? 1 : 0;
       endplate[m] =
-        plate && l < plate.longHigh + 0.01 && u >= plate.upLow - 0.005 && a > wing.span - 0.04 && a < wing.span + 0.05 ? 1 : 0;
+        plate && l < plate.longHigh + 0.01 && u >= plate.upLow - 0.005 && a > wing.span - 0.04 && a < wing.span + 0.05
+          ? 1
+          : 0;
     }
   }
 
   const regions = (solid: Uint8Array) => findRegions(map, solid);
   return {
-    id, count, covered, y, x, p, nrm, lat, sharp, tail, nose, half, floor, roof,
+    id,
+    count,
+    covered,
+    y,
+    x,
+    p,
+    nrm,
+    lat,
+    sharp,
+    tail,
+    nose,
+    half,
+    floor,
+    roof,
     canvas(canvas: Canvas) {
-      const source = [[tail, nose], [0, half], [floor, roof]];
+      const source = [
+        [tail, nose],
+        [0, half],
+        [floor, roof],
+      ];
       const target = [canvas.long, [0, canvas.half], canvas.up];
       const scale = source.map(([a, b], k) => Math.abs(target[k][1] - target[k][0]) / Math.abs(b - a));
       return (at: Float32Array) => {
@@ -204,7 +233,11 @@ function fitCircle(rim: Rim, start: number[]): number[] {
   let damping = 1e-3;
   for (let iteration = 0; iteration < 200 && damping < 1e8; iteration++) {
     // reweighted Gauss-Newton step, Levenberg-Marquardt damped
-    const a = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+    const a = [
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+    ];
     for (let i = 0; i < rim.count; i++) {
       const dx = circle[0] - rim.long[i];
       const dy = circle[1] - rim.up[i];
@@ -431,7 +464,12 @@ function findRegions({ pos: meshPos, nrm, onMesh }: PositionMap, solid: Uint8Arr
         }
       }
     if (!placed) continue;
-    found.push({ low, high, normal: [normal[0] / faced, normal[1] / faced, normal[2] / faced], share: placed / box.size });
+    found.push({
+      low,
+      high,
+      normal: [normal[0] / faced, normal[1] / faced, normal[2] / faced],
+      share: placed / box.size,
+    });
   }
   return found;
 }
@@ -445,7 +483,9 @@ function findNumbers(regions: Region[]): Panel[] {
       normal[1] === Math.max(...normal) ? "side" : normal[2] > 0.6 || (low[0] + high[0]) / 2 > 0 ? "top" : "rear";
     // digits can be separate regions
     const other = panels.find(
-      (o) => o.facing === facing && Math.max(...[0, 1, 2].map((k) => Math.max(o.low[k] - high[k], low[k] - o.high[k]))) < 0.04,
+      (o) =>
+        o.facing === facing &&
+        Math.max(...[0, 1, 2].map((k) => Math.max(o.low[k] - high[k], low[k] - o.high[k]))) < 0.04,
     );
     if (other) {
       other.low = other.low.map((v, k) => Math.min(low[k], v)) as Vec3;

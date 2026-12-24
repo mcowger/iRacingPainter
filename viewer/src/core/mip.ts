@@ -105,21 +105,26 @@ function alphaBlock(block: Uint8Array, out: Uint8Array): void {
 }
 
 const to565 = (r: number, g: number, b: number) =>
-  (clamp(r * 31 / 255, 31) << 11) | (clamp(g * 63 / 255, 63) << 5) | clamp(b * 31 / 255, 31);
+  (clamp((r * 31) / 255, 31) << 11) | (clamp((g * 63) / 255, 63) << 5) | clamp((b * 31) / 255, 31);
 const clamp = (value: number, max: number) => Math.max(0, Math.min(max, Math.round(value)));
 const from565 = (c: number) => [
-  ((c >> 11) << 3) | (c >> 13), (((c >> 5) & 63) << 2) | ((c >> 9) & 3), ((c & 31) << 3) | ((c >> 2) & 7),
+  ((c >> 11) << 3) | (c >> 13),
+  (((c >> 5) & 63) << 2) | ((c >> 9) & 3),
+  ((c & 31) << 3) | ((c >> 2) & 7),
 ];
 /** How much of the first endpoint each index stands for. */
 const WEIGHTS = [1, 0, 2 / 3, 1 / 3];
 
 /** The nearest of the four colors between two endpoints, for every pixel, and the total squared error. */
 function match(block: Uint8Array, c0: number, c1: number) {
-  const a = from565(c0), b = from565(c1);
+  const a = from565(c0),
+    b = from565(c1);
   const palette = WEIGHTS.map((w) => a.map((value, c) => value * w + b[c] * (1 - w)));
-  let bits = 0, error = 0;
+  let bits = 0,
+    error = 0;
   for (let i = 0; i < 16; i++) {
-    let best = 0, distance = Infinity;
+    let best = 0,
+      distance = Infinity;
     for (let k = 0; k < 4; k++) {
       const [r, g, bl] = palette[k];
       const d = (block[i * 4] - r) ** 2 + (block[i * 4 + 1] - g) ** 2 + (block[i * 4 + 2] - bl) ** 2;
@@ -146,12 +151,17 @@ function colorBlock(block: Uint8Array, out: Uint8Array): void {
   const widest = [0, 1, 2].reduce((best, c) => (spread[c * 4] > spread[best * 4] ? c : best), 0);
   let axis = [0, 1, 2].map((c) => spread[widest * 3 + c]);
   for (let step = 0; step < 4; step++) {
-    const next = [0, 1, 2].map((r) => spread[r * 3] * axis[0] + spread[r * 3 + 1] * axis[1] + spread[r * 3 + 2] * axis[2]);
+    const next = [0, 1, 2].map(
+      (r) => spread[r * 3] * axis[0] + spread[r * 3 + 1] * axis[1] + spread[r * 3 + 2] * axis[2],
+    );
     const length = Math.hypot(...next);
     if (!length) break;
     axis = next.map((v) => v / length);
   }
-  let first = 0, last = 0, low = Infinity, high = -Infinity;
+  let first = 0,
+    last = 0,
+    low = Infinity,
+    high = -Infinity;
   for (let i = 0; i < 64; i += 4) {
     const along = block[i] * axis[0] + block[i + 1] * axis[1] + block[i + 2] * axis[2];
     if (along > high) [high, first] = [along, i];
@@ -161,10 +171,14 @@ function colorBlock(block: Uint8Array, out: Uint8Array): void {
   let best = match(block, at(first), at(last));
 
   if (best.error) {
-    let aa = 0, ab = 0, bb = 0;
-    const ax = [0, 0, 0], bx = [0, 0, 0];
+    let aa = 0,
+      ab = 0,
+      bb = 0;
+    const ax = [0, 0, 0],
+      bx = [0, 0, 0];
     for (let i = 0; i < 16; i++) {
-      const a = WEIGHTS[(best.bits >>> (i * 2)) & 3], b = 1 - a;
+      const a = WEIGHTS[(best.bits >>> (i * 2)) & 3],
+        b = 1 - a;
       aa += a * a;
       ab += a * b;
       bb += b * b;
@@ -181,6 +195,14 @@ function colorBlock(block: Uint8Array, out: Uint8Array): void {
       if (refitted.error < best.error) best = refitted;
     }
   }
-  out.set([best.c0 & 255, best.c0 >> 8, best.c1 & 255, best.c1 >> 8,
-    best.bits & 255, (best.bits >> 8) & 255, (best.bits >> 16) & 255, best.bits >>> 24]);
+  out.set([
+    best.c0 & 255,
+    best.c0 >> 8,
+    best.c1 & 255,
+    best.c1 >> 8,
+    best.bits & 255,
+    (best.bits >> 8) & 255,
+    (best.bits >> 16) & 255,
+    best.bits >>> 24,
+  ]);
 }

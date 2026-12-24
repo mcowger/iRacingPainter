@@ -1,0 +1,3 @@
+# The line width the code is written to.
+[fmt]
+printWidth = 120

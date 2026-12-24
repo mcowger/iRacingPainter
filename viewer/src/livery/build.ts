@@ -43,7 +43,8 @@ export async function prepare(id: string, env: EngineEnv, signal?: AbortSignal):
 
 /** The paint, as RGBA: the design where the car has positions, carbon elsewhere, the trim on top. */
 export function paintSheet(car: Pick<Car, "count" | "x" | "y">, design: DesignOutput, trim: Pixels[]): Uint8Array {
-  const xs = new Int32Array(TEXELS), ys = new Int32Array(TEXELS);
+  const xs = new Int32Array(TEXELS),
+    ys = new Int32Array(TEXELS);
   for (let i = 0; i < TEXELS; i++) {
     xs[i] = i % SHEET;
     ys[i] = (i / SHEET) | 0;
@@ -66,7 +67,8 @@ export function paintSheet(car: Pick<Car, "count" | "x" | "y">, design: DesignOu
 function place({ left, top, width, height, data }: Pixels): Uint8Array {
   const out = new Uint8Array(TEXELS * 4);
   for (let y = Math.max(0, -top); y < Math.min(height, SHEET - top); y++) {
-    const from = Math.max(0, -left), to = Math.min(width, SHEET - left);
+    const from = Math.max(0, -left),
+      to = Math.min(width, SHEET - left);
     if (to > from)
       out.set(data.subarray((y * width + from) * 4, (y * width + to) * 4), ((y + top) * SHEET + left + from) * 4);
   }
@@ -74,10 +76,17 @@ function place({ left, top, width, height, data }: Pixels): Uint8Array {
 }
 
 /** Red metallic, green roughness, blue clear coat; the clear coat is the template's own. */
-export function specSheet(car: Pick<Car, "count" | "x" | "y">, design: DesignOutput,
-                          template: Pick<Template, "spec">): Rgb {
+export function specSheet(
+  car: Pick<Car, "count" | "x" | "y">,
+  design: DesignOutput,
+  template: Pick<Template, "spec">,
+): Rgb {
   const data = new Uint8Array(TEXELS * 3);
-  const channels = [["red|metal", design.metallic, 0], ["green|rough", design.rough, 100], ["blue", null, 0]] as const;
+  const channels = [
+    ["red|metal", design.metallic, 0],
+    ["green|rough", design.rough, 100],
+    ["blue", null, 0],
+  ] as const;
   channels.forEach(([pattern, finish, elsewhere], channel) => {
     const { base, parts } = template.spec(pattern);
     let plane: Uint8Array;
@@ -110,7 +119,8 @@ export function encodeTga({ width, height, data }: Rgb): Uint8Array {
 
 /** Linearly interpolated, q in 0..1, of values in ascending order. */
 function quantile(sorted: Float32Array, q: number): number {
-  const at = (sorted.length - 1) * q, low = Math.floor(at);
+  const at = (sorted.length - 1) * q,
+    low = Math.floor(at);
   return sorted[low] + (sorted[Math.ceil(at)] - sorted[low]) * (at - low);
 }
 
@@ -119,8 +129,10 @@ function quantile(sorted: Float32Array, q: number): number {
  * right-side texel on the mesh against the left-side texel nearest its mirror image.
  */
 export function check(map: PositionMap, car: Pick<Car, "covered">, paintable: Uint8Array, paint: Rgb): CheckReport {
-  let count = 0, missed = 0;
-  const left: number[] = [], right: number[] = [];
+  let count = 0,
+    missed = 0;
+  const left: number[] = [],
+    right: number[] = [];
   for (let i = 0; i < paintable.length; i++) {
     if (paintable[i]) {
       count++;
@@ -158,8 +170,12 @@ export function check(map: PositionMap, car: Pick<Car, "covered">, paintable: Ui
 }
 
 /** The paint with missed texels green, the unpaintable area dimmed and the wireframe white, as PNG. */
-export function missedOverlay(car: Pick<Car, "covered">, paintable: Uint8Array, wire: Uint8Array,
-                              paint: Rgb): Promise<Uint8Array> {
+export function missedOverlay(
+  car: Pick<Car, "covered">,
+  paintable: Uint8Array,
+  wire: Uint8Array,
+  paint: Rgb,
+): Promise<Uint8Array> {
   const data = paint.data.slice();
   for (let i = 0; i < paintable.length; i++) {
     if (wire[i]) data.fill(255, i * 3, i * 3 + 3);

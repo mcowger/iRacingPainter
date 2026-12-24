@@ -54,7 +54,8 @@ function beside(elevation: number, radius = ARC): [number, number] {
   return [PIVOT[0] - radius * Math.cos(rise), PIVOT[1] - radius * Math.sin(rise)];
 }
 
-const aboveTransform = (azimuth: number) => `translate(${above(azimuth).join(" ")}) rotate(${azimuth}) scale(${CAMERA_SCALE})`;
+const aboveTransform = (azimuth: number) =>
+  `translate(${above(azimuth).join(" ")}) rotate(${azimuth}) scale(${CAMERA_SCALE})`;
 const besideTransform = (elevation: number) =>
   `translate(${beside(elevation).join(" ")}) rotate(${elevation - 90}) scale(${CAMERA_SCALE})`;
 function shape(tag: string, attributes: Record<string, string | number>): SVGElement {
@@ -69,7 +70,12 @@ function group(content: string, attributes: Record<string, string> = {}) {
   return made;
 }
 
-export function cameraMap(side: SVGSVGElement, top: SVGSVGElement, caption: HTMLElement, pick: (view: ViewEntry) => void) {
+export function cameraMap(
+  side: SVGSVGElement,
+  top: SVGSVGElement,
+  caption: HTMLElement,
+  pick: (view: ViewEntry) => void,
+) {
   const names = new Map<string, string>();
   let heights: Height[] = [];
   let shown: Height | undefined; // the height whose cameras are in the view from above
@@ -114,8 +120,13 @@ export function cameraMap(side: SVGSVGElement, top: SVGSVGElement, caption: HTML
 
   function showHeight(height: Height) {
     shown = height;
-    around.replaceChildren(...height.views.map((view) =>
-      camera(label(names.get(view.name), view), aboveTransform(view.azimuth), { "data-view": view.name }, () => pick(view))));
+    around.replaceChildren(
+      ...height.views.map((view) =>
+        camera(label(names.get(view.name), view), aboveTransform(view.azimuth), { "data-view": view.name }, () =>
+          pick(view),
+        ),
+      ),
+    );
   }
 
   return {
@@ -134,10 +145,15 @@ export function cameraMap(side: SVGSVGElement, top: SVGSVGElement, caption: HTML
           const [x, y] = beside(height.elevation, LABEL_ARC);
           const degrees = shape("text", { x, y: y + 4 });
           degrees.textContent = `${Math.round(height.elevation)}°`;
-          return [degrees, camera(`${degrees.textContent} up`, besideTransform(height.elevation),
-            { "data-height": String(i) }, () => climb(height))];
+          return [
+            degrees,
+            camera(`${degrees.textContent} up`, besideTransform(height.elevation), { "data-height": String(i) }, () =>
+              climb(height),
+            ),
+          ];
         }),
-        sideFree);
+        sideFree,
+      );
       top.replaceChildren(shape("circle", { class: "ring", r: AROUND }), group(TOP_CAR), topSight, around, topFree);
     },
 
@@ -147,13 +163,17 @@ export function cameraMap(side: SVGSVGElement, top: SVGSVGElement, caption: HTML
       const height = golden
         ? heights.find((h) => h.views.some((v) => v.name === golden.name))!
         : heights.reduce((best, h) =>
-          (Math.abs(h.elevation - elevation) < Math.abs(best.elevation - elevation) ? h : best));
+            Math.abs(h.elevation - elevation) < Math.abs(best.elevation - elevation) ? h : best,
+          );
       if (height !== shown) showHeight(height);
       for (const made of side.querySelectorAll("[data-height]"))
         made.setAttribute("aria-pressed", String(heights[Number((made as SVGElement).dataset.height)] === height));
       for (const made of top.querySelectorAll("[data-view]"))
         made.setAttribute("aria-pressed", String((made as SVGElement).dataset.view === golden?.name));
-      for (const [line, [x, y]] of [[sideSight, beside(at.elevation)], [topSight, above(at.azimuth)]] as const) {
+      for (const [line, [x, y]] of [
+        [sideSight, beside(at.elevation)],
+        [topSight, above(at.azimuth)],
+      ] as const) {
         line.setAttribute("x1", String(x));
         line.setAttribute("y1", String(y));
       }

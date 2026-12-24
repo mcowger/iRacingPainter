@@ -37,10 +37,11 @@ type Part = { type: string; data?: string };
 export function prunedImages<T>(messages: T[]): T[] {
   const parts = (message: T) => {
     const content = (message as { content?: unknown }).content;
-    return Array.isArray(content) ? content as Part[] : [];
+    return Array.isArray(content) ? (content as Part[]) : [];
   };
   let total = 0;
-  for (const message of messages) for (const part of parts(message)) if (part.type === "image") total += part.data!.length;
+  for (const message of messages)
+    for (const part of parts(message)) if (part.type === "image") total += part.data!.length;
   let excess = Math.ceil((total - MAX_HISTORY) / DROP_STEP) * DROP_STEP;
   if (excess <= 0) return messages;
   return messages.map((message) => {

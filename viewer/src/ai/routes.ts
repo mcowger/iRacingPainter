@@ -11,7 +11,11 @@ import { MAX_UPLOAD_IMAGE, type Meta, Projects } from "./projects.ts";
 const HEARTBEAT_MS = 5000; // well under the server's idleTimeout
 // Only images are shown by the browser: the agent can write any file, and none may run as a page here.
 const IMAGES: Record<string, string> = {
-  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
 };
 
 export interface AiOptions {
@@ -73,7 +77,11 @@ export async function createAi(options: AiOptions): Promise<Ai> {
   const projects = new Projects(join(dir, "projects"));
   const models = await Models.create(join(dir, "agent"));
   const agents = new Agents({
-    dir, projects, models, engine: options.engine, env: () => options.env(join(dir, "cache")),
+    dir,
+    projects,
+    models,
+    engine: options.engine,
+    env: () => options.env(join(dir, "cache")),
     stallMs: options.stallMs,
   });
   const summary = (meta: Meta): ProjectSummary => ({ ...meta, running: agents.running(meta.id) });
@@ -97,18 +105,21 @@ export async function createAi(options: AiOptions): Promise<Ai> {
       return none();
     }
     if (route === "POST uploads") {
-      if (Number(request.headers.get("content-length")) > MAX_UPLOAD_IMAGE) throw new HttpError(413, "image is too large");
+      if (Number(request.headers.get("content-length")) > MAX_UPLOAD_IMAGE)
+        throw new HttpError(413, "image is too large");
       const name = await projects.upload(id, url.searchParams.get("name") ?? "", await request.bytes());
       return Response.json({ name });
     }
     if (route === "GET file") {
       const path = await projects.file(id, url.searchParams.get("path"));
       const type = IMAGES[extname(path).toLowerCase()];
-      return new Response(Bun.file(path), { headers: {
-        "content-type": type ?? "application/octet-stream",
-        "x-content-type-options": "nosniff",
-        ...(!type && { "content-disposition": "attachment" }),
-      } });
+      return new Response(Bun.file(path), {
+        headers: {
+          "content-type": type ?? "application/octet-stream",
+          "x-content-type-options": "nosniff",
+          ...(!type && { "content-disposition": "attachment" }),
+        },
+      });
     }
     if (route === "GET pixels") {
       const version = await projects.version(id, Number(url.searchParams.get("version")));
@@ -142,9 +153,12 @@ export async function createAi(options: AiOptions): Promise<Ai> {
       if (request.method === "GET" && sub === "download") {
         const zip = await projects.zip(id, n, (await models.settings()).customerId);
         const name = `${meta.name.replace(/[^\w.-]+/g, "_")}-v${n}.zip`;
-        return new Response(zip as Uint8Array<ArrayBuffer>, { headers: {
-          "content-type": "application/zip", "content-disposition": `attachment; filename="${name}"`,
-        } });
+        return new Response(zip as Uint8Array<ArrayBuffer>, {
+          headers: {
+            "content-type": "application/zip",
+            "content-disposition": `attachment; filename="${name}"`,
+          },
+        });
       }
     }
     throw new HttpError(404, "not found");
@@ -153,7 +167,8 @@ export async function createAi(options: AiOptions): Promise<Ai> {
   async function route(request: Request, url: URL): Promise<Response> {
     guard(request, url);
     // As for the server's own writes: other sites cannot send this header without permission, never given.
-    if (request.method !== "GET" && !request.headers.has("x-irpaint")) throw new HttpError(403, "missing x-irpaint header");
+    if (request.method !== "GET" && !request.headers.has("x-irpaint"))
+      throw new HttpError(403, "missing x-irpaint header");
     const parts = url.pathname.split("/").slice(3).map(decodeURIComponent);
     const [area, id, sub] = parts;
     const { method } = request;

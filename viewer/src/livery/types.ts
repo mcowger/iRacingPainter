@@ -139,5 +139,11 @@ export interface Engine {
     width?: number;
   }): Promise<string[]>;
   /** Flat unlit side views with rulers in car units, right over left. */
-  orthoView(input: { carId: string; paint: string; out: string; env: EngineEnv; signal?: AbortSignal }): Promise<string>;
+  orthoView(input: {
+    carId: string;
+    paint: string;
+    out: string;
+    env: EngineEnv;
+    signal?: AbortSignal;
+  }): Promise<string>;
 }

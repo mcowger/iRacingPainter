@@ -41,7 +41,8 @@ export async function encodeImage(image: Rgb, extension = ".png", width?: number
   const format = extension.toLowerCase();
   if (format === ".png" && (!width || width === image.width)) return png;
   let pipeline = new Bun.Image(png);
-  if (width && width !== image.width) pipeline = pipeline.resize(width, Math.round((image.height * width) / image.width));
+  if (width && width !== image.width)
+    pipeline = pipeline.resize(width, Math.round((image.height * width) / image.width));
   if (format === ".jpg" || format === ".jpeg") return pipeline.jpeg({ quality: 92 }).bytes();
   if (format === ".webp") return pipeline.webp({ quality: 92 }).bytes();
   return pipeline.png().bytes();

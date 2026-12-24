@@ -64,7 +64,8 @@ export function presets(car: CarEntry): Preset[] {
   const named: Preset[] = [{ name: "default", view: car.views[0] }];
   for (const { suffix, elevation } of HEIGHTS)
     DIRECTIONS.forEach((direction, i) =>
-      named.push({ name: direction + suffix, view: closestView(car, i * 45, elevation) }));
+      named.push({ name: direction + suffix, view: closestView(car, i * 45, elevation) }),
+    );
   named.push({ name: "top", view: closestView(car, 90, TOP_ELEVATION) });
   return named;
 }
@@ -74,7 +75,10 @@ export function findView(car: CarEntry, name: string): ViewEntry {
   const wanted = name.toLowerCase();
   const found = presets(car).find((p) => p.name === wanted)?.view ?? car.views.find((v) => v.name === wanted);
   if (!found)
-    throw new Error(`unknown view "${name}"; presets: ${presets(car).map((p) => p.name).join(", ")}; `
-      + "or a captured view such as orbit0_03 (see `irpaint views`)");
+    throw new Error(
+      `unknown view "${name}"; presets: ${presets(car)
+        .map((p) => p.name)
+        .join(", ")}; ` + "or a captured view such as orbit0_03 (see `irpaint views`)",
+    );
   return found;
 }

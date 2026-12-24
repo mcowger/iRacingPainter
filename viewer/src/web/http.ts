@@ -3,7 +3,10 @@ import { decodeImage } from "../core/image.ts";
 import { decodeSpec } from "../core/mip.ts";
 
 export class HttpError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
     super(message);
   }
 }

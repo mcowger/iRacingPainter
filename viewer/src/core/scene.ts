@@ -33,9 +33,12 @@ export interface Camera {
 
 export function viewCamera(car: CarEntry, view: ViewEntry, scale = 1): Camera {
   return {
-    rotation: view.rotation, center: view.center, focal: car.focal * scale,
+    rotation: view.rotation,
+    center: view.center,
+    focal: car.focal * scale,
     principal: [car.principal[0] * scale, car.principal[1] * scale],
-    width: Math.round(car.width * scale), height: Math.round(car.height * scale),
+    width: Math.round(car.width * scale),
+    height: Math.round(car.height * scale),
   };
 }
 
@@ -45,15 +48,22 @@ const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2
  * Place a camera around the car: azimuth 0 is the front, 90 the car's right side. It keeps
  * the captured distance unless the car needs more room to fit. `zoom` scales the distance down.
  */
-export function orbitCamera(car: CarEntry, azimuth: number, elevation: number, points: Float32Array,
-                            scale = 1, zoom = 1): Camera {
+export function orbitCamera(
+  car: CarEntry,
+  azimuth: number,
+  elevation: number,
+  points: Float32Array,
+  scale = 1,
+  zoom = 1,
+): Camera {
   const [fx, fy] = car.front;
   const front = [fx, fy, 0];
   const right = [fy, -fx, 0];
   const turn = (azimuth * Math.PI) / 180;
   const rise = (elevation * Math.PI) / 180;
   const outward = [0, 1, 2].map(
-    (i) => Math.cos(rise) * (Math.cos(turn) * front[i] + Math.sin(turn) * right[i]) + (i === 2 ? Math.sin(rise) : 0));
+    (i) => Math.cos(rise) * (Math.cos(turn) * front[i] + Math.sin(turn) * right[i]) + (i === 2 ? Math.sin(rise) : 0),
+  );
   const side = [0, 1, 2].map((i) => Math.sin(turn) * front[i] - Math.cos(turn) * right[i]);
   const forward = outward.map((v) => -v);
   const down = [
@@ -65,13 +75,16 @@ export function orbitCamera(car: CarEntry, azimuth: number, elevation: number, p
   const base = viewCamera(car, car.views[0], scale);
   const margin = FRAME_MARGIN * scale;
   const [across, up] = [0, 1].map((i) => [
-    base.focal / (base.principal[i] - margin), base.focal / ([base.width, base.height][i] - margin - base.principal[i]),
+    base.focal / (base.principal[i] - margin),
+    base.focal / ([base.width, base.height][i] - margin - base.principal[i]),
   ]);
   // side and down are perpendicular to the camera's position, so only depth depends on distance.
   let distance = car.views.reduce((sum, v) => sum + Math.hypot(...v.center), 0) / car.views.length;
   const [s0, s1, s2, d0, d1, d2, f0, f1, f2] = rotation.flat();
   for (let i = 0; i < points.length; i += 3) {
-    const x = points[i], y = points[i + 1], z = points[i + 2];
+    const x = points[i],
+      y = points[i + 1],
+      z = points[i + 2];
     const lx = s0 * x + s1 * y + s2 * z;
     const ly = d0 * x + d1 * y + d2 * z;
     const depth = f0 * x + f1 * y + f2 * z;
@@ -98,10 +111,13 @@ export function rankViews(car: CarEntry, center: number[]): { view: number; angl
 
 /** The closest usable captured views, with weights that fade to zero with angle. */
 export function nearestViews(car: CarEntry, center: number[], usable = (_: ViewEntry) => true): ViewWeight[] {
-  const ranked = rankViews(car, center).filter(({ view }) => usable(car.views[view])).slice(0, SOURCES + 1);
+  const ranked = rankViews(car, center)
+    .filter(({ view }) => usable(car.views[view]))
+    .slice(0, SOURCES + 1);
   const limit = Math.max(ranked[ranked.length - 1].angle, 1e-6);
   return ranked.slice(0, SOURCES).map(({ view, angle }) => ({
-    view, weight: (1 - angle / limit) ** 2 / (angle + 0.1) + 1e-4,
+    view,
+    weight: (1 - angle / limit) ** 2 / (angle + 0.1) + 1e-4,
   }));
 }
 
@@ -133,7 +149,10 @@ export function backdropSources(car: CarEntry, center: number[]): BackdropSource
   else {
     const low = rise(below[1].center);
     const share = (target - low) / (rise(above[1].center) - low);
-    shares = [[below, 1 - share], [above, share]];
+    shares = [
+      [below, 1 - share],
+      [above, share],
+    ];
   }
   return shares.map(([[orbit, view], share]) => {
     const turn = Math.atan2(center[1], center[0]) - Math.atan2(view.center[1], view.center[0]);

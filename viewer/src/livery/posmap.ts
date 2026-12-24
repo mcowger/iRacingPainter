@@ -32,8 +32,7 @@ class Tree {
     this.axis = new Uint8Array(count);
     this.split(source, order, 0, count);
     this.points = new Float64Array(count * 3);
-    for (let i = 0; i < count; i++)
-      for (let k = 0; k < 3; k++) this.points[i * 3 + k] = source[order[i] * 3 + k];
+    for (let i = 0; i < count; i++) for (let k = 0; k < 3; k++) this.points[i * 3 + k] = source[order[i] * 3 + k];
   }
 
   /** Median split on the widest axis; the node of [lo, hi) is at its middle. */
@@ -52,7 +51,7 @@ class Tree {
       if (high - low > widest) [axis, widest] = [k, high - low];
     }
     const middle = (lo + hi) >> 1;
-    for (let left = lo, right = hi - 1; left < right; ) {
+    for (let left = lo, right = hi - 1; left < right;) {
       const pivot = source[order[(left + right) >> 1] * 3 + axis];
       let i = left;
       let j = right;
@@ -176,7 +175,16 @@ export function fitSymmetry(position: Float32Array, front: [number, number]): [n
     return sum / samples;
   };
   const a = Math.atan2(front[1], front[0]);
-  const [angle, offset] = minimize(cost, [[a, 0], [a + 0.03, 0], [a, 0.03]], 1e-6, 1e-8);
+  const [angle, offset] = minimize(
+    cost,
+    [
+      [a, 0],
+      [a + 0.03, 0],
+      [a, 0.03],
+    ],
+    1e-6,
+    1e-8,
+  );
   return [angle, offset];
 }
 
@@ -257,7 +265,9 @@ function load(path: string, stamp: number[]): PositionMap | undefined {
     const bytes = Bun.zstdDecompressSync(file.subarray(HEADER));
     if (bytes.length !== SHEET * SHEET + count * 24) return;
     const onMesh = new Uint8Array(bytes.buffer, bytes.byteOffset, SHEET * SHEET);
-    const values = new Float32Array(bytes.buffer.slice(bytes.byteOffset + SHEET * SHEET, bytes.byteOffset + bytes.length));
+    const values = new Float32Array(
+      bytes.buffer.slice(bytes.byteOffset + SHEET * SHEET, bytes.byteOffset + bytes.length),
+    );
     const pos = new Float32Array(SHEET * SHEET * 3);
     const nrm = new Float32Array(SHEET * SHEET * 3);
     for (let at = 0, m = 0; at < onMesh.length; at++) {

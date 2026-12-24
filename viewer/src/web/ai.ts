@@ -82,18 +82,23 @@ function draft(id: string) {
 // Projects
 
 function renderProjects() {
-  projectList.replaceChildren(...projects.map((p) => {
-    const running = p.running
-      ? node("span", { className: "running", title: "Running" }) : "";
-    const choose = node("button", { type: "button", className: "choose" },
-      node("span", {}, p.name, running), node("small", {}, carName(p.car)));
-    choose.setAttribute("aria-pressed", String(p.id === openId));
-    choose.addEventListener("click", () => open(p.id));
-    const remove = node("button", { type: "button", className: "delete", title: `Delete ${p.name}` }, "✕");
-    remove.setAttribute("aria-label", `Delete ${p.name}`);
-    remove.addEventListener("click", () => removeProject(p).catch(fail));
-    return node("li", {}, choose, remove);
-  }));
+  projectList.replaceChildren(
+    ...projects.map((p) => {
+      const running = p.running ? node("span", { className: "running", title: "Running" }) : "";
+      const choose = node(
+        "button",
+        { type: "button", className: "choose" },
+        node("span", {}, p.name, running),
+        node("small", {}, carName(p.car)),
+      );
+      choose.setAttribute("aria-pressed", String(p.id === openId));
+      choose.addEventListener("click", () => open(p.id));
+      const remove = node("button", { type: "button", className: "delete", title: `Delete ${p.name}` }, "✕");
+      remove.setAttribute("aria-label", `Delete ${p.name}`);
+      remove.addEventListener("click", () => removeProject(p).catch(fail));
+      return node("li", {}, choose, remove);
+    }),
+  );
 }
 
 async function listProjects() {
@@ -245,8 +250,11 @@ async function preview(n: number) {
   shown = n;
   renderVersions();
   try {
-    const [paint, spec] = await Promise.all(["paint", "spec"].map(async (kind) =>
-      viewer.readPixels(await call(`${route(id)}/pixels?version=${n}&kind=${kind}`))));
+    const [paint, spec] = await Promise.all(
+      ["paint", "spec"].map(async (kind) =>
+        viewer.readPixels(await call(`${route(id)}/pixels?version=${n}&kind=${kind}`)),
+      ),
+    );
     if (serial === pixelSerial) viewer.show(paint, spec as SpecMap);
   } catch (error) {
     if (serial === pixelSerial) fail(error);
@@ -255,23 +263,27 @@ async function preview(n: number) {
 
 function describe({ n, created, report }: Version) {
   const { missed, paintable, mirror } = report;
-  return `Version ${n}, ${new Date(created).toLocaleString()}\n` +
-    `${missed} of ${paintable} texels missed, left/right difference ${mirror.mean.toFixed(1)}`;
+  return (
+    `Version ${n}, ${new Date(created).toLocaleString()}\n` +
+    `${missed} of ${paintable} texels missed, left/right difference ${mirror.mean.toFixed(1)}`
+  );
 }
 
 function renderVersions() {
   const versions = project?.versions ?? [];
   element("ai-versions").hidden = !project;
   element("ai-no-versions").hidden = versions.length > 0;
-  versionList.replaceChildren(...versions.toReversed().map((version) => {
-    const button = node("button", { type: "button", title: describe(version) });
-    if (version.previews[0])
-      button.append(node("img", { src: fileUrl(project!.id)(version.previews[0]), alt: "", loading: "lazy" }));
-    button.append(node("span", {}, `v${version.n}`));
-    button.setAttribute("aria-pressed", String(version.n === shown));
-    button.addEventListener("click", () => preview(version.n));
-    return node("li", {}, button);
-  }));
+  versionList.replaceChildren(
+    ...versions.toReversed().map((version) => {
+      const button = node("button", { type: "button", title: describe(version) });
+      if (version.previews[0])
+        button.append(node("img", { src: fileUrl(project!.id)(version.previews[0]), alt: "", loading: "lazy" }));
+      button.append(node("span", {}, `v${version.n}`));
+      button.setAttribute("aria-pressed", String(version.n === shown));
+      button.addEventListener("click", () => preview(version.n));
+      return node("li", {}, button);
+    }),
+  );
   versionActions.hidden = !project || shown === undefined;
   if (!project || shown === undefined) return;
   download.href = `/api/ai/${route(project.id)}/versions/${shown}/download`;
@@ -294,8 +306,10 @@ async function restore() {
 
 // Chat
 
-const tokens = (n: number) => (n < 1000 ? String(n) : n < 1e6 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1e6).toFixed(2)}M`);
-const spent = ({ input, output, cost }: Usage) => `${tokens(input)} in · ${tokens(output)} out · $${cost.toFixed(cost < 1 ? 3 : 2)}`;
+const tokens = (n: number) =>
+  n < 1000 ? String(n) : n < 1e6 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1e6).toFixed(2)}M`;
+const spent = ({ input, output, cost }: Usage) =>
+  `${tokens(input)} in · ${tokens(output)} out · $${cost.toFixed(cost < 1 ? 3 : 2)}`;
 
 function activityLine(): string {
   if (offline) return "Reconnecting…";
@@ -306,14 +320,22 @@ function activityLine(): string {
   // The first moments would give a wild rate.
   const rate = `~${Math.round(doing.chars / CHARS_PER_TOKEN / (Math.max(elapsed, STATUS_MS) / 1000))} tok/s`;
   switch (doing.phase) {
-    case "waiting": return `Waiting… ${time}`;
-    case "thinking": return `Thinking… ${rate}`;
-    case "receiving": return `Receiving… ${rate}`;
-    case "preparing": return `Writing call… (${doing.tool ?? "tool"}, ${rate})`;
-    case "executing": return `Executing… (${doing.tool}, ${time})`;
-    case "retrying": return `Retrying ${doing.attempt}… ${time}`;
-    case "compacting": return `Compacting history… ${time}`;
-    case "stopping": return `Stopping… ${time}`;
+    case "waiting":
+      return `Waiting… ${time}`;
+    case "thinking":
+      return `Thinking… ${rate}`;
+    case "receiving":
+      return `Receiving… ${rate}`;
+    case "preparing":
+      return `Writing call… (${doing.tool ?? "tool"}, ${rate})`;
+    case "executing":
+      return `Executing… (${doing.tool}, ${time})`;
+    case "retrying":
+      return `Retrying ${doing.attempt}… ${time}`;
+    case "compacting":
+      return `Compacting history… ${time}`;
+    case "stopping":
+      return `Stopping… ${time}`;
   }
 }
 
@@ -342,17 +364,19 @@ const previews = new Map<File, string>();
 
 function renderAttachments() {
   const files = openId ? draft(openId).files : [];
-  attachments.replaceChildren(...files.map((file) => {
-    let src = previews.get(file);
-    if (!src) previews.set(file, (src = URL.createObjectURL(file)));
-    const remove = node("button", { type: "button", title: `Remove ${file.name}` }, "✕");
-    remove.addEventListener("click", () => {
-      files.splice(files.indexOf(file), 1);
-      release(file);
-      renderAttachments();
-    });
-    return node("li", { title: file.name }, node("img", { src, alt: file.name }), remove);
-  }));
+  attachments.replaceChildren(
+    ...files.map((file) => {
+      let src = previews.get(file);
+      if (!src) previews.set(file, (src = URL.createObjectURL(file)));
+      const remove = node("button", { type: "button", title: `Remove ${file.name}` }, "✕");
+      remove.addEventListener("click", () => {
+        files.splice(files.indexOf(file), 1);
+        release(file);
+        renderAttachments();
+      });
+      return node("li", { title: file.name }, node("img", { src, alt: file.name }), remove);
+    }),
+  );
 }
 
 function release(file: File) {
@@ -420,13 +444,15 @@ function enter() {
   poll = setInterval(() => listProjects().catch(console.error), POLL_MS);
   showNote("Choose a project, or create one.");
   renderStatus();
-  listProjects().then(() => {
-    if (!active() || openId) return;
-    const last = localStorage.getItem("ai-project");
-    const found = projects.find((p) => p.id === last) ?? projects[0];
-    newBox.open = !found;
-    if (found) return open(found.id);
-  }).catch(fail);
+  listProjects()
+    .then(() => {
+      if (!active() || openId) return;
+      const last = localStorage.getItem("ai-project");
+      const found = projects.find((p) => p.id === last) ?? projects[0];
+      newBox.open = !found;
+      if (found) return open(found.id);
+    })
+    .catch(fail);
 }
 
 function leave(remember = true) {

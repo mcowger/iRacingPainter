@@ -19,7 +19,8 @@ const rounded = <T>(value: T): T =>
 export const describeCar: Engine["describeCar"] = async (query, env, signal, layer) => {
   const id = carId(query, env);
   const { car, template, paintable } = await prepare(id, env, signal);
-  let count = 0, missed = 0;
+  let count = 0,
+    missed = 0;
   for (let i = 0; i < paintable.length; i++) {
     if (!paintable[i]) continue;
     count++;
@@ -41,8 +42,12 @@ export const describeCar: Engine["describeCar"] = async (query, env, signal, lay
     texels: { painted: car.count, paintable: count, missed },
     layers: template.names,
     matched: layer
-      ? Object.fromEntries(template.find(new RegExp(layer, "i")).slice(0, MAX_LAYERS)
-        .map((name) => [name, car.regions(template.solid(name))]))
+      ? Object.fromEntries(
+          template
+            .find(new RegExp(layer, "i"))
+            .slice(0, MAX_LAYERS)
+            .map((name) => [name, car.regions(template.solid(name))]),
+        )
       : undefined,
   });
 };
@@ -72,7 +77,12 @@ export const buildPaint: Engine["buildPaint"] = async ({ carId: query, design, o
   await Bun.write(result.missedOverlay, await missedOverlay(car, paintable, template.guide("wire"), sheet));
   signal?.throwIfAborted();
   result.previews = await render({
-    carId: id, paint: result.paint, spec: result.spec, out: join(out, "previews/sheet.png"), env, width: 1900,
+    carId: id,
+    paint: result.paint,
+    spec: result.spec,
+    out: join(out, "previews/sheet.png"),
+    env,
+    width: 1900,
   });
   return result;
 };

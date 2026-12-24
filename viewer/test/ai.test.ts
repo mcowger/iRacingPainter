@@ -1,6 +1,15 @@
 /** AI mode against a fake OpenAI-compatible model and a fake engine. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
@@ -19,7 +28,7 @@ const scratch = mkdtempSync(join(tmpdir(), "irpaint-ai-"));
 const dir = join(scratch, "ai");
 
 const rgb = { width: 8, height: 8, data: new Uint8Array(8 * 8 * 3).fill(120) };
-const png = await encodeImage(rgb, ".png") as Uint8Array<ArrayBuffer>;
+const png = (await encodeImage(rgb, ".png")) as Uint8Array<ArrayBuffer>;
 const tga = new Uint8Array(18 + 1024 * 1024 * 3);
 tga.set([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 4, 24, 0x20]);
 
@@ -40,8 +49,11 @@ const engine: Engine = {
     mkdirSync(out, { recursive: true });
     const write = (name: string, bytes: Uint8Array) => (writeFileSync(join(out, name), bytes), join(out, name));
     return {
-      paint: write("car.tga", tga), spec: write("car_spec.tga", tga), previews: [write("sheet.png", png)],
-      missedOverlay: write("missed.png", png), report: { paintable: 1, missed: 0, mirror: { pairs: 0, median: 0, mean: 0, p90: 0 } },
+      paint: write("car.tga", tga),
+      spec: write("car_spec.tga", tga),
+      previews: [write("sheet.png", png)],
+      missedOverlay: write("missed.png", png),
+      report: { paintable: 1, missed: 0, mirror: { pairs: 0, median: 0, mean: 0, p90: 0 } },
       log: "",
     };
   },
@@ -58,69 +70,117 @@ const model = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   async fetch(request) {
-    const body = await request.json() as any;
+    const body = (await request.json()) as any;
     requests.push(body);
-    const text = (m: any) => typeof m.content === "string" ? m.content : (m.content ?? []).map((c: any) => c.text ?? "").join("");
-    const users = body.messages.filter((m: any) => m.role === "user" && text(m) && !text(m).startsWith("Attached image"));
+    const text = (m: any) =>
+      typeof m.content === "string" ? m.content : (m.content ?? []).map((c: any) => c.text ?? "").join("");
+    const users = body.messages.filter(
+      (m: any) => m.role === "user" && text(m) && !text(m).startsWith("Attached image"),
+    );
     const asked: string = text(users.at(-1));
     const after = body.messages.slice(body.messages.lastIndexOf(users.at(-1)) + 1);
     const results = after.filter((m: any) => m.role === "tool").length;
     const call = (name: string, args: object) => ({
-      tool_calls: [{ index: 0, id: `call_${crypto.randomUUID()}`, type: "function", function: { name, arguments: JSON.stringify(args) } }],
+      tool_calls: [
+        {
+          index: 0,
+          id: `call_${crypto.randomUUID()}`,
+          type: "function",
+          function: { name, arguments: JSON.stringify(args) },
+        },
+      ],
     });
-    const chunk = (value: object) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: "fake", ...value })}\n\n`;
+    const chunk = (value: object) =>
+      `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: "fake", ...value })}\n\n`;
     if (asked === "ponder")
-      return new Response(chunk({ choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "hmm" } }] }) +
-        chunk({ choices: [{ index: 0, delta: { content: "so" } }] }) +
-        chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) + "data: [DONE]\n\n",
-        { headers: { "content-type": "text/event-stream" } });
+      return new Response(
+        chunk({ choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "hmm" } }] }) +
+          chunk({ choices: [{ index: 0, delta: { content: "so" } }] }) +
+          chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) +
+          "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } },
+      );
     if (asked === "stall") {
-      const part = { id: "x", object: "chat.completion.chunk", model: "fake", choices: [{ index: 0, delta: { role: "assistant", content: "par" } }] };
-      return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(part)}\n\n`)) }),
-        { headers: { "content-type": "text/event-stream" } });
+      const part = {
+        id: "x",
+        object: "chat.completion.chunk",
+        model: "fake",
+        choices: [{ index: 0, delta: { role: "assistant", content: "par" } }],
+      };
+      return new Response(
+        new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(part)}\n\n`)) }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
     }
     let delta: object;
     const tool = /^tool (\w+) (.*)$/s.exec(asked);
     if (tool && !results) delta = call(tool[1], JSON.parse(tool[2]));
     else if (asked.startsWith("slow ") && !results) delta = call("describe_car", { layer: asked.slice(5) });
-    else if (asked.split("\n")[0] === "build" && results === 0) delta = call("write", { path: "design.ts", content: "// design\n" });
+    else if (asked.split("\n")[0] === "build" && results === 0)
+      delta = call("write", { path: "design.ts", content: "// design\n" });
     else if (asked.split("\n")[0] === "build" && results === 1) delta = call("build_paint", {});
     else delta = { content: `heard: ${users.map(text).join(" | ")}` };
     return new Response(
       chunk({ choices: [{ index: 0, delta: { role: "assistant", ...delta } }] }) +
         chunk({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" in delta ? "tool_calls" : "stop" }] }) +
-        chunk({ choices: [], usage: asked.startsWith("long ")
-          ? { prompt_tokens: 250_000, completion_tokens: 10, total_tokens: 250_010 }
-          : { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } }) + "data: [DONE]\n\n",
+        chunk({
+          choices: [],
+          usage: asked.startsWith("long ")
+            ? { prompt_tokens: 250_000, completion_tokens: 10, total_tokens: 250_010 }
+            : { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
+        }) +
+        "data: [DONE]\n\n",
       { headers: { "content-type": "text/event-stream" } },
     );
   },
 });
 
 mkdirSync(join(dir, "skills", "mine"), { recursive: true });
-writeFileSync(join(dir, "skills", "mine", "SKILL.md"), "---\nname: mine\ndescription: A skill the user added.\n---\nText.\n");
+writeFileSync(
+  join(dir, "skills", "mine", "SKILL.md"),
+  "---\nname: mine\ndescription: A skill the user added.\n---\nText.\n",
+);
 mkdirSync(join(dir, "agent"), { recursive: true });
-writeFileSync(join(dir, "agent", "models.json"), JSON.stringify({ providers: { fake: {
-  baseUrl: `http://127.0.0.1:${model.port}/v1`, api: "openai-completions", apiKey: "unused",
-  models: [
-    { id: "fake", input: ["text", "image"], cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
-    { id: "blind", input: ["text"] },
-    { id: "wide", input: ["text", "image"], contextWindow: 1_000_000 },
-  ],
-} } }));
+writeFileSync(
+  join(dir, "agent", "models.json"),
+  JSON.stringify({
+    providers: {
+      fake: {
+        baseUrl: `http://127.0.0.1:${model.port}/v1`,
+        api: "openai-completions",
+        apiKey: "unused",
+        models: [
+          { id: "fake", input: ["text", "image"], cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } },
+          { id: "blind", input: ["text"] },
+          { id: "wide", input: ["text", "image"], contextWindow: 1_000_000 },
+        ],
+      },
+    },
+  }),
+);
 
 const options = {
-  dir, engine, env: (cache: string) => ({ pack: "unused", cache }), hasCar: (id: string) => id === "testcar", stallMs: 2000,
+  dir,
+  engine,
+  env: (cache: string) => ({ pack: "unused", cache }),
+  hasCar: (id: string) => id === "testcar",
+  stallMs: 2000,
 };
 let ai = await createAi(options);
-const server = Bun.serve({ hostname: "127.0.0.1", port: 0, maxRequestBodySize: 100 * 1024 * 1024, fetch: (r) => ai.handle(r) });
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  maxRequestBodySize: 100 * 1024 * 1024,
+  fetch: (r) => ai.handle(r),
+});
 const base = () => `http://127.0.0.1:${server.port}/api/ai/`;
 
 const call = (path: string, init: RequestInit = {}) => fetch(base() + path, { headers: { "x-irpaint": "1" }, ...init });
 const send = (method: string, path: string, value?: unknown) =>
   call(path, { method, body: value === undefined ? undefined : JSON.stringify(value) });
-const get = async (id: string) => await (await call(`projects/${id}`)).json() as Project;
-const create = async (name: string) => (await (await send("POST", "projects", { name, car: "testcar" })).json() as Project).id;
+const get = async (id: string) => (await (await call(`projects/${id}`)).json()) as Project;
+const create = async (name: string) =>
+  ((await (await send("POST", "projects", { name, car: "testcar" })).json()) as Project).id;
 const message = async (id: string, text: string, uploads: string[] = []) =>
   expect((await send("POST", `projects/${id}/message`, { text, uploads })).status).toBe(202);
 
@@ -132,10 +192,11 @@ async function until<T>(check: () => T | Promise<T>): Promise<Exclude<T, false |
   }
   throw new Error("timed out");
 }
-const idle = (id: string) => until(async () => {
-  const project = await get(id);
-  return !project.running && project;
-});
+const idle = (id: string) =>
+  until(async () => {
+    const project = await get(id);
+    return !project.running && project;
+  });
 const last = (p: Project) => p.transcript.at(-1)!;
 
 beforeAll(async () => {
@@ -208,7 +269,7 @@ describe("ai", () => {
     expect(project.usage.input).toBeGreaterThan(0);
     expect(project.usage.cost).toBeGreaterThan(0);
     expect(events.some((e) => e.type === "version" && e.version.n === 1)).toBe(true);
-    const shown = events.flatMap((e) => e.type === "entry" ? [e.entry] : []);
+    const shown = events.flatMap((e) => (e.type === "entry" ? [e.entry] : []));
     expect([...new Set(shown.map((e) => e.id))]).toEqual(project.transcript.map((e) => e.id));
     const system = JSON.stringify(requests.at(-1).messages[0]);
     expect(system).toContain("iracing-livery-design");
@@ -222,7 +283,12 @@ describe("ai", () => {
     await send("PUT", "settings", { customerId: "123456" });
     const zip = unzipSync(await (await call(`projects/${id}/versions/1/download`)).bytes());
     expect(Object.keys(zip).sort()).toEqual([
-      "README.txt", "car_123456.tga", "car_spec_123456.mip", "car_spec_123456.tga", "design.ts", "previews/sheet.png",
+      "README.txt",
+      "car_123456.tga",
+      "car_spec_123456.mip",
+      "car_spec_123456.tga",
+      "design.ts",
+      "previews/sheet.png",
     ]);
     await send("PUT", "settings", { customerId: "" });
 
@@ -348,7 +414,8 @@ describe("ai", () => {
     const square = async (name: string, hole: boolean) => {
       const data = new Uint8Array(64 * 64 * 3).fill(255);
       for (let y = 8; y < 56; y++)
-        for (let x = 8; x < 56; x++) if (!hole || x < 24 || x >= 40 || y < 24 || y >= 40) data.fill(0, (y * 64 + x) * 3, (y * 64 + x) * 3 + 3);
+        for (let x = 8; x < 56; x++)
+          if (!hole || x < 24 || x >= 40 || y < 24 || y >= 40) data.fill(0, (y * 64 + x) * 3, (y * 64 + x) * 3 + 3);
       writeFileSync(join(project, "uploads", name), await encodeImage({ width: 64, height: 64, data }, ".png"));
       return `uploads/${name}`;
     };
@@ -391,8 +458,14 @@ describe("ai", () => {
     };
 
     const made = await run("edit_image", {
-      path: "uploads/logo.png", name: "cut",
-      operations: [{ op: "remove_background" }, { op: "trim" }, { op: "resize", width: 16 }, { op: "replace_color", color: "#ff0000", to: "#0000ff" }],
+      path: "uploads/logo.png",
+      name: "cut",
+      operations: [
+        { op: "remove_background" },
+        { op: "trim" },
+        { op: "resize", width: 16 },
+        { op: "replace_color", color: "#ff0000", to: "#0000ff" },
+      ],
     });
     expect(made.save).toEqual(["exports/cut.png"]);
     const cut = await decodePicture(await Bun.file(join(project, "exports", "cut.png")).bytes());
@@ -400,7 +473,9 @@ describe("ai", () => {
     expect([...cut.data.subarray(0, 4)]).toEqual([0, 0, 255, 255]);
 
     const laid = await run("edit_image", {
-      path: "uploads/logo.png", name: "laid", operations: [{ op: "composite", path: "exports/cut.png", left: 0, top: 0, width: 0.25 }],
+      path: "uploads/logo.png",
+      name: "laid",
+      operations: [{ op: "composite", path: "exports/cut.png", left: 0, top: 0, width: 0.25 }],
     });
     expect(laid.tool!.error).toBe(false);
     const top = await decodePicture(await Bun.file(join(project, "exports", "laid.png")).bytes());
@@ -418,7 +493,12 @@ describe("ai", () => {
     // a bar that overlaps the frame's right side.
     const path = new opentype.Path();
     const box = (left: number, bottom: number, right: number, top: number, hole = false) => {
-      const corners = [[left, bottom], [left, top], [right, top], [right, bottom]];
+      const corners = [
+        [left, bottom],
+        [left, top],
+        [right, top],
+        [right, bottom],
+      ];
       if (hole) corners.reverse();
       corners.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
       path.close();
@@ -429,14 +509,21 @@ describe("ai", () => {
     const glyph = (name: string, unicode: number, outline: any) =>
       new opentype.Glyph({ name, unicode, advanceWidth: 1000, path: outline });
     const font = new opentype.Font({
-      familyName: "Fixture", styleName: "Regular", unitsPerEm: 1000, ascender: 800, descender: -200,
+      familyName: "Fixture",
+      styleName: "Regular",
+      unitsPerEm: 1000,
+      ascender: 800,
+      descender: -200,
       glyphs: [glyph(".notdef", 0, new opentype.Path()), glyph("A", 65, path)],
     });
     mkdirSync(join(dir, "cache", "fonts"), { recursive: true });
     writeFileSync(join(dir, "cache", "fonts", "Fixture-400.ttf"), new Uint8Array(font.toArrayBuffer()));
 
     const id = await create("lettered");
-    await message(id, `tool text_to_shapes ${JSON.stringify({ text: "A", font: "Fixture", name: "word", color: "#ff0000" })}`);
+    await message(
+      id,
+      `tool text_to_shapes ${JSON.stringify({ text: "A", font: "Fixture", name: "word", color: "#ff0000" })}`,
+    );
     const made = (await idle(id)).transcript.filter((e) => e.role === "tool").at(-1)!;
     expect(made.tool!.error).toBe(false);
     expect(made.save).toEqual(["exports/word.svg"]);
@@ -446,13 +533,22 @@ describe("ai", () => {
 
   test("search_fonts filters the families and lists the most used first", async () => {
     // The list is kept in the cache, so one written here stands in for Google's.
-    const family = (name: string, category: string, popularity: number, styles: string[]) =>
-      ({ family: name, category, popularity, fonts: Object.fromEntries(styles.map((s) => [s, {}])) });
+    const family = (name: string, category: string, popularity: number, styles: string[]) => ({
+      family: name,
+      category,
+      popularity,
+      fonts: Object.fromEntries(styles.map((s) => [s, {}])),
+    });
     mkdirSync(join(dir, "cache", "fonts"), { recursive: true });
-    writeFileSync(join(dir, "cache", "fonts", "families.json"), JSON.stringify([
-      family("Racing Two", "Display", 9, ["400", "700i"]), family("Racing One", "Display", 2, ["400"]),
-      family("Racing Sans", "Sans Serif", 1, ["700i"]), family("Other", "Display", 3, ["700i"]),
-    ]));
+    writeFileSync(
+      join(dir, "cache", "fonts", "families.json"),
+      JSON.stringify([
+        family("Racing Two", "Display", 9, ["400", "700i"]),
+        family("Racing One", "Display", 2, ["400"]),
+        family("Racing Sans", "Sans Serif", 1, ["700i"]),
+        family("Other", "Display", 3, ["700i"]),
+      ]),
+    );
     const id = await create("fonts");
     const search = async (args: object) => {
       await message(id, `tool search_fonts ${JSON.stringify(args)}`);
@@ -498,7 +594,9 @@ describe("ai", () => {
       return seen;
     };
     // The stream opens with an idle status; the run's end is the idle one after some activity.
-    const whole = watch((e, i, all) => e.type === "status" && !e.running && all.slice(0, i).some((a) => a.type === "activity"));
+    const whole = watch(
+      (e, i, all) => e.type === "status" && !e.running && all.slice(0, i).some((a) => a.type === "activity"),
+    );
     await Bun.sleep(50);
     await message(id, "slow 600");
     await Bun.sleep(300);
@@ -510,15 +608,20 @@ describe("ai", () => {
     const reported = (await whole).filter((e) => e.type === "activity").map((e) => e.activity);
     // Each phase's clock starts with the phase.
     expect(Math.max(...reported.map((a) => a.elapsed))).toBeLessThan(10_000);
-    const phases = reported.map((a) => a.phase)
-      .filter((p, i, all) => p !== all[i - 1]);
+    const phases = reported.map((a) => a.phase).filter((p, i, all) => p !== all[i - 1]);
     expect(phases).toEqual(["waiting", "preparing", "executing", "waiting", "receiving"]);
 
-    const reasoned = watch((e, i, all) => e.type === "status" && !e.running && all.slice(0, i).some((a) => a.type === "activity"));
+    const reasoned = watch(
+      (e, i, all) => e.type === "status" && !e.running && all.slice(0, i).some((a) => a.type === "activity"),
+    );
     await Bun.sleep(50);
     await message(id, "ponder");
-    expect((await reasoned).filter((e) => e.type === "activity").map((e) => e.activity.phase)
-      .filter((p, i, all) => p !== all[i - 1])).toEqual(["waiting", "thinking", "receiving"]);
+    expect(
+      (await reasoned)
+        .filter((e) => e.type === "activity")
+        .map((e) => e.activity.phase)
+        .filter((p, i, all) => p !== all[i - 1]),
+    ).toEqual(["waiting", "thinking", "receiving"]);
   });
 
   test("view_image stacks images into the chat, and image_colors names their colours", async () => {
@@ -535,9 +638,15 @@ describe("ai", () => {
   });
 
   test("old pictures are no longer sent once there are too many", () => {
-    const shot = (name: string) => ({ role: "toolResult", content: [{ type: "text", text: name }, { type: "image", data: "x".repeat(1024 * 1024) }] });
-    const sent = (count: number) => prunedImages(Array.from({ length: count }, (_, i) => shot(`${i}`)))
-      .map((m) => m.content[1].type === "image");
+    const shot = (name: string) => ({
+      role: "toolResult",
+      content: [
+        { type: "text", text: name },
+        { type: "image", data: "x".repeat(1024 * 1024) },
+      ],
+    });
+    const sent = (count: number) =>
+      prunedImages(Array.from({ length: count }, (_, i) => shot(`${i}`))).map((m) => m.content[1].type === "image");
     expect(sent(12).every(Boolean)).toBe(true);
     // One over the limit drops a whole step of the oldest, and the next few change nothing more.
     expect(sent(13).indexOf(true)).toBe(6);
@@ -548,9 +657,14 @@ describe("ai", () => {
   test("a long session is compacted well before a large model's window is full", async () => {
     await send("PUT", "settings", { provider: "fake", model: "wide" });
     const id = await create("long");
-    const entries = () => readdirSync(join(dir, "projects", id, "session"))
-      .flatMap((f) => readFileSync(join(dir, "projects", id, "session", f), "utf8").trim().split("\n"))
-      .map((line) => JSON.parse(line).type);
+    const entries = () =>
+      readdirSync(join(dir, "projects", id, "session"))
+        .flatMap((f) =>
+          readFileSync(join(dir, "projects", id, "session", f), "utf8")
+            .trim()
+            .split("\n"),
+        )
+        .map((line) => JSON.parse(line).type);
     for (let i = 0; i < 2; i++) {
       await message(id, `long ${"stripe ".repeat(15_000)}`);
       await idle(id);
@@ -572,7 +686,10 @@ describe("ai", () => {
 
   test("an endpoint override moves a session's requests, keeping the provider's path", async () => {
     const hits: string[] = [];
-    const proxy = Bun.serve({ port: 0, fetch: (request) => (hits.push(new URL(request.url).pathname), new Response("no", { status: 400 })) });
+    const proxy = Bun.serve({
+      port: 0,
+      fetch: (request) => (hits.push(new URL(request.url).pathname), new Response("no", { status: 400 })),
+    });
     const id = await create("endpoint");
     const say = async () => {
       await send("POST", `projects/${id}/message`, { text: "hello", uploads: [] });
@@ -635,8 +752,13 @@ describe("ai", () => {
   test("serves nothing outside a project's own folders", async () => {
     const id = await create("paths");
     symlinkSync(join(dir, "agent", "auth.json"), join(dir, "projects", id, "uploads", "link.png"));
-    for (const path of ["../../agent/auth.json", "uploads/../../../agent/auth.json", "project.json", "uploads/link.png",
-      join(dir, "agent", "auth.json")])
+    for (const path of [
+      "../../agent/auth.json",
+      "uploads/../../../agent/auth.json",
+      "project.json",
+      "uploads/link.png",
+      join(dir, "agent", "auth.json"),
+    ])
       expect((await call(`projects/${id}/file?path=${encodeURIComponent(path)}`)).status).toBe(404);
     expect((await call("projects/..%2Fagent")).status).toBe(404);
     expect((await send("DELETE", `projects/${id}`)).status).toBe(204);

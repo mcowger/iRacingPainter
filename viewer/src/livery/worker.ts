@@ -15,9 +15,7 @@ export const WORKER_ENV = "IRPAINT_DESIGN_WORKER";
 const TIMEOUT = 180_000; // ms
 const LOG_LIMIT = 20_000; // characters of the design's output that are kept, from the end
 
-export type DesignCar =
-  | { id: string; pack: string; psd: string; cache: string }
-  | { module: string }; // exports load(): {car, layers}, for tests
+export type DesignCar = { id: string; pack: string; psd: string; cache: string } | { module: string }; // exports load(): {car, layers}, for tests
 
 export interface DesignOutput {
   count: number;
@@ -71,11 +69,13 @@ export async function runDesign(input: {
 
     let log = "";
     const readers = [child.stdout, child.stderr].map((stream) => stream.getReader());
-    const drained = Promise.all(readers.map(async (reader) => {
-      const decoder = new TextDecoder();
-      for (let part = await reader.read(); !part.done; part = await reader.read())
-        log = (log + decoder.decode(part.value, { stream: true })).slice(-LOG_LIMIT);
-    }));
+    const drained = Promise.all(
+      readers.map(async (reader) => {
+        const decoder = new TextDecoder();
+        for (let part = await reader.read(); !part.done; part = await reader.read())
+          log = (log + decoder.decode(part.value, { stream: true })).slice(-LOG_LIMIT);
+      }),
+    );
     try {
       await child.exited;
       // Something the design started may still hold the pipes.
@@ -95,7 +95,8 @@ export async function runDesign(input: {
     const outcome = (await result.json()) as Outcome;
     if ("error" in outcome) throw new Error(`${outcome.error}${tail}`);
     const [colour, metallic, rough] = await Promise.all(
-      PARTS.map(async (name) => new Float32Array(await Bun.file(join(work, name)).arrayBuffer())));
+      PARTS.map(async (name) => new Float32Array(await Bun.file(join(work, name)).arrayBuffer())),
+    );
     return { ...outcome, colour, metallic, rough, log };
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -119,7 +120,9 @@ async function load(spec: DesignCar): Promise<{ car: Car; layers: Layers }> {
 function values(value: unknown, name: string, length: number, single: boolean): Float32Array {
   if (single && typeof value === "number") value = new Float32Array(length).fill(value);
   if (!Array.isArray(value) && !(ArrayBuffer.isView(value) && "length" in value))
-    throw new Error(`${name} must be ${single ? "a number or " : ""}an array of ${length} numbers, not ${typeof value}`);
+    throw new Error(
+      `${name} must be ${single ? "a number or " : ""}an array of ${length} numbers, not ${typeof value}`,
+    );
   const array = value as ArrayLike<number>;
   if (array.length !== length) throw new Error(`${name} has ${array.length} values; it needs ${length}`);
   const out = Float32Array.from(array);

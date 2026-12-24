@@ -2,8 +2,15 @@
 import { mkdirSync, readdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
-  type BlobEntry, type CarEntry, type ElementType, type PackIndex, type ViewEntry,
-  HEADER_BYTES, MAGIC, VERSION, filter,
+  type BlobEntry,
+  type CarEntry,
+  type ElementType,
+  type PackIndex,
+  type ViewEntry,
+  HEADER_BYTES,
+  MAGIC,
+  VERSION,
+  filter,
 } from "./src/core/format.ts";
 
 const [stage, output] = process.argv.slice(2);
@@ -38,15 +45,28 @@ async function add(path: string, type: ElementType, deltas: number[] | "stored")
 const degrees = (radians: number) => (radians * 180) / Math.PI;
 
 const index: PackIndex = { cars: [] };
-const ids = readdirSync(stage, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+const ids = readdirSync(stage, { withFileTypes: true })
+  .filter((e) => e.isDirectory())
+  .map((e) => e.name)
+  .sort();
 for (const id of ids) {
   const directory = join(stage, id);
   const info = await Bun.file(join(directory, "car.json")).json();
   const [fx, fy] = info.front;
   const car: CarEntry = {
-    id: info.id, name: info.name, width: info.width, height: info.height, focal: info.focal,
-    principal: info.principal, front: info.front, ground: info.ground, light: info.light,
-    shadow: info.shadow, screenshots: info.screenshots, views: [], blobs: {},
+    id: info.id,
+    name: info.name,
+    width: info.width,
+    height: info.height,
+    focal: info.focal,
+    principal: info.principal,
+    front: info.front,
+    ground: info.ground,
+    light: info.light,
+    shadow: info.shadow,
+    screenshots: info.screenshots,
+    views: [],
+    blobs: {},
   };
   for (const [name, view] of Object.entries(info.views as Record<string, { rotation: number[][]; center: number[] }>)) {
     const [x, y, z] = view.center;
@@ -55,7 +75,14 @@ for (const id of ids) {
     const elevation = degrees(Math.asin(z / Math.hypot(x, y, z)));
     const golden = join(directory, "golden", name);
     const crop = await Bun.file(`${golden}.json`).json();
-    car.views.push({ name, azimuth, elevation, rotation: view.rotation, center: view.center, crop } satisfies ViewEntry);
+    car.views.push({
+      name,
+      azimuth,
+      elevation,
+      rotation: view.rotation,
+      center: view.center,
+      crop,
+    } satisfies ViewEntry);
     car.blobs[`golden/${name}/uv`] = await add(`${golden}.uv`, "u16", [2]);
     for (const layer of ["white.webp", "black.webp", "outline.png"])
       car.blobs[`golden/${name}/${layer.split(".")[0]}`] = await add(`${golden}.${layer}`, "u8", "stored");

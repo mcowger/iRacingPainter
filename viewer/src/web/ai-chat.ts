@@ -16,8 +16,15 @@ function enlarge(src: string) {
 
 /** `code` and **bold** within a line. */
 function inline(text: string): (Node | string)[] {
-  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((part, i) =>
-    i % 2 === 0 ? part : part.startsWith("`") ? node("code", {}, part.slice(1, -1)) : node("strong", {}, part.slice(2, -2)));
+  return text
+    .split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)
+    .map((part, i) =>
+      i % 2 === 0
+        ? part
+        : part.startsWith("`")
+          ? node("code", {}, part.slice(1, -1))
+          : node("strong", {}, part.slice(2, -2)),
+    );
 }
 
 /** The little Markdown models use: fenced code, headings, lists and paragraphs. */
@@ -61,18 +68,29 @@ function markdown(text: string): Node[] {
 }
 
 function fill(row: HTMLElement, entry: ChatEntry, file: (path: string) => string) {
-  const images = node("div", { className: "images" }, ...entry.images.map((path) => {
-    const src = file(path);
-    const picture = node("button", { type: "button", className: "picture", title: path },
-      node("img", { src, alt: path }));
-    picture.addEventListener("click", () => enlarge(src));
-    return picture;
-  }));
+  const images = node(
+    "div",
+    { className: "images" },
+    ...entry.images.map((path) => {
+      const src = file(path);
+      const picture = node(
+        "button",
+        { type: "button", className: "picture", title: path },
+        node("img", { src, alt: path }),
+      );
+      picture.addEventListener("click", () => enlarge(src));
+      return picture;
+    }),
+  );
   images.hidden = !entry.images.length;
-  const saves = node("div", { className: "saves" }, ...(entry.save ?? []).map((path) => {
-    const name = path.slice(path.lastIndexOf("/") + 1);
-    return node("a", { href: file(path), download: name }, `Save ${name}`);
-  }));
+  const saves = node(
+    "div",
+    { className: "saves" },
+    ...(entry.save ?? []).map((path) => {
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      return node("a", { href: file(path), download: name }, `Save ${name}`);
+    }),
+  );
   saves.hidden = !entry.save?.length;
   if (entry.role === "tool") {
     const tool = entry.tool ?? { name: "tool", summary: entry.text, done: true, error: false };
@@ -92,10 +110,15 @@ function following(change: () => void) {
 }
 
 // Pictures arrive after their rows.
-log.addEventListener("load", (event) => {
-  const picture = event.target as HTMLImageElement;
-  if (log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_END + picture.offsetHeight) log.scrollTop = log.scrollHeight;
-}, true);
+log.addEventListener(
+  "load",
+  (event) => {
+    const picture = event.target as HTMLImageElement;
+    if (log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_END + picture.offsetHeight)
+      log.scrollTop = log.scrollHeight;
+  },
+  true,
+);
 
 /** Add an entry, or replace the one with its id. */
 export function showEntry(entry: ChatEntry, file: (path: string) => string) {

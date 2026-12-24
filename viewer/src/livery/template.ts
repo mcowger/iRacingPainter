@@ -53,7 +53,9 @@ async function templateUrl(car: string, fetcher: Fetch): Promise<string> {
 
 function cached(folder: string): string | undefined {
   if (!existsSync(folder)) return;
-  const name = readdirSync(folder).filter((file) => file.toLowerCase().endsWith(".psd")).sort()[0];
+  const name = readdirSync(folder)
+    .filter((file) => file.toLowerCase().endsWith(".psd"))
+    .sort()[0];
   return name && join(folder, name);
 }
 
@@ -84,8 +86,12 @@ async function download(car: string, root: string, fetcher: Fetch): Promise<stri
 const pending = new Map<string, Promise<string>>();
 
 /** Path of the car's cached PSD, downloading it first if needed. */
-export async function templatePsd(car: string, cache: string, fetcher: Fetch = fetch,
-                                  signal?: AbortSignal): Promise<string> {
+export async function templatePsd(
+  car: string,
+  cache: string,
+  fetcher: Fetch = fetch,
+  signal?: AbortSignal,
+): Promise<string> {
   if (!/^[\w-]+$/.test(car)) throw new Error(`bad car id "${car}"`);
   const root = join(cache, "templates");
   const folder = join(root, car);
@@ -148,7 +154,8 @@ export function darkParts(layer: Pixels): Pixels {
   const piece = new Int32Array(width * height);
   for (let start = 0; start < width * height; start++) {
     if (seen[start] || !layer.data[start * 4 + 3]) continue;
-    let size = 1, dark = 0;
+    let size = 1,
+      dark = 0;
     piece[0] = start;
     seen[start] = 1;
     const push = (at: number) => {
@@ -157,7 +164,8 @@ export function darkParts(layer: Pixels): Pixels {
       piece[size++] = at;
     };
     for (let next = 0; next < size; next++) {
-      const at = piece[next], x = at % width;
+      const at = piece[next],
+        x = at % width;
       if (Math.max(data[at * 4], data[at * 4 + 1], data[at * 4 + 2]) < DARK) dark++;
       if (x > 0) push(at - 1);
       if (x < width - 1) push(at + 1);
@@ -184,7 +192,8 @@ export class Template {
       throw new Error(`the template is ${psd.width}x${psd.height}, not ${SHEET} square`);
     const walk = (layers: PsdLayer[], path: string, visible: boolean) => {
       for (const layer of layers) {
-        const name = path + (layer.name ?? ""), shown = visible && !layer.hidden;
+        const name = path + (layer.name ?? ""),
+          shown = visible && !layer.hidden;
         if (!layer.children) this.layers.set(name, { layer, shown });
         else if (!/pattern/i.test(layer.name ?? "")) walk(layer.children, `${name}/`, shown);
       }
@@ -258,7 +267,10 @@ export class Template {
     if (!names.length) throw new Error(`the template has no spec map layers for ${channel}`);
     return {
       base: this.image(names[0]),
-      parts: names.slice(1).filter((n) => /\/(parts|carb)[^/]*$/i.test(n)).map((n) => this.image(n)),
+      parts: names
+        .slice(1)
+        .filter((n) => /\/(parts|carb)[^/]*$/i.test(n))
+        .map((n) => this.image(n)),
     };
   }
 }

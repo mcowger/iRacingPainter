@@ -1,7 +1,20 @@
 /** The edit_image operations, done by ImageMagick compiled to WebAssembly. */
 import {
-  AlphaAction, Channels, CompositeOperator, DitherMethod, EvaluateOperator, type IMagickImage, ImageMagick,
-  initializeImageMagick, MagickColor, MagickColors, MagickFormat, MagickGeometry, MagickReadSettings, Percentage, Point,
+  AlphaAction,
+  Channels,
+  CompositeOperator,
+  DitherMethod,
+  EvaluateOperator,
+  type IMagickImage,
+  ImageMagick,
+  initializeImageMagick,
+  MagickColor,
+  MagickColors,
+  MagickFormat,
+  MagickGeometry,
+  MagickReadSettings,
+  Percentage,
+  Point,
 } from "@imagemagick/magick-wasm";
 // Bun embeds the file in a compiled binary and gives its path there.
 import magickWasm from "@imagemagick/magick-wasm/magick.wasm" with { type: "file" };
@@ -51,10 +64,14 @@ const part = (fraction: number, size: number) => Math.max(1, Math.round(fraction
 
 export const OPERATIONS = {
   crop: (image, o) => {
-    image.crop(new MagickGeometry(
-      Math.round((o.left ?? 0) * image.width), Math.round((o.top ?? 0) * image.height),
-      part(o.width ?? 1, image.width), part(o.height ?? 1, image.height),
-    ));
+    image.crop(
+      new MagickGeometry(
+        Math.round((o.left ?? 0) * image.width),
+        Math.round((o.top ?? 0) * image.height),
+        part(o.width ?? 1, image.width),
+        part(o.height ?? 1, image.height),
+      ),
+    );
     image.resetPage();
   },
   resize: (image, o) => {
@@ -80,14 +97,23 @@ export const OPERATIONS = {
   sharpen: (image, o) => image.sharpen(o.radius ?? 0, need(o, "sigma")),
   brightness_contrast: (image, o) =>
     image.brightnessContrast(new Percentage(o.brightness ?? 0), new Percentage(o.contrast ?? 0)),
-  modulate: (image, o) => image.modulate(
-    new Percentage(o.brightness ?? 100), new Percentage(o.saturation ?? 100), new Percentage(o.hue ?? 100)),
+  modulate: (image, o) =>
+    image.modulate(
+      new Percentage(o.brightness ?? 100),
+      new Percentage(o.saturation ?? 100),
+      new Percentage(o.hue ?? 100),
+    ),
   grayscale: (image) => image.grayscale(),
   negate: (image) => image.negate(Channels.RGB),
   posterize: (image, o) => image.posterize(need(o, "levels"), DitherMethod.No),
   remove_background: (image, o) => {
     fuzzy(image, o);
-    const corners = [[0, 0], [image.width - 1, 0], [0, image.height - 1], [image.width - 1, image.height - 1]];
+    const corners = [
+      [0, 0],
+      [image.width - 1, 0],
+      [0, image.height - 1],
+      [image.width - 1, image.height - 1],
+    ];
     for (const [x, y] of corners) image.floodFill(MagickColors.Transparent, x, y);
   },
   make_transparent: (image, o) => {
@@ -108,8 +134,11 @@ export const OPERATIONS = {
   },
   composite: (image, o, overlay) => {
     if (o.width) overlay!.resize(new MagickGeometry(part(o.width, image.width), 0));
-    image.composite(overlay!, CompositeOperator.Over,
-      new Point(Math.round((o.left ?? 0) * image.width), Math.round((o.top ?? 0) * image.height)));
+    image.composite(
+      overlay!,
+      CompositeOperator.Over,
+      new Point(Math.round((o.left ?? 0) * image.width), Math.round((o.top ?? 0) * image.height)),
+    );
   },
 } satisfies Record<string, Apply>;
 
@@ -123,11 +152,22 @@ async function withImage<T>(path: string, use: (image: IMagickImage) => T): Prom
 }
 
 /** Apply the operations in order and return a PNG. `file` gives the real path of an overlay. */
-export async function editImage(path: string, operations: Operation[], file: (path: string) => string): Promise<Uint8Array> {
-  await (ready ??= Bun.file(magickWasm as unknown as string).bytes().then(initializeImageMagick));
+export async function editImage(
+  path: string,
+  operations: Operation[],
+  file: (path: string) => string,
+): Promise<Uint8Array> {
+  await (ready ??= Bun.file(magickWasm as unknown as string)
+    .bytes()
+    .then(initializeImageMagick));
   // ImageMagick frees an image when its callback returns, so overlays are read before, as PNG bytes.
-  const overlays = await Promise.all(operations.map(async (o) =>
-    o.op === "composite" ? withImage(file(need(o, "path")), (image) => image.write(MagickFormat.Png, (d) => d.slice())) : undefined));
+  const overlays = await Promise.all(
+    operations.map(async (o) =>
+      o.op === "composite"
+        ? withImage(file(need(o, "path")), (image) => image.write(MagickFormat.Png, (d) => d.slice()))
+        : undefined,
+    ),
+  );
   return withImage(path, (image) => {
     for (const [i, o] of operations.entries()) {
       const apply: Apply = OPERATIONS[o.op];

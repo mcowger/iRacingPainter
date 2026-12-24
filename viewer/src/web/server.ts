@@ -7,8 +7,17 @@ import { parseArgs } from "node:util";
 import carPaths from "../../../capture_tools/car_paths.json";
 import { BACKGROUND_FILES } from "../core/background-files.ts";
 import {
-  dataOutdated, dataUrl, detailedOffer, detailedTarget, downloadData, downloadDetailed, downloadTarget, findDetailedPack,
-  findPack, latestDataUrl, MissingDataError,
+  dataOutdated,
+  dataUrl,
+  detailedOffer,
+  detailedTarget,
+  downloadData,
+  downloadDetailed,
+  downloadTarget,
+  findDetailedPack,
+  findPack,
+  latestDataUrl,
+  MissingDataError,
 } from "../core/data.ts";
 import { decodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
 import { specToMip } from "../core/mip.ts";
@@ -73,7 +82,9 @@ const fail = (message: string): never => {
 const port = Number(values.port);
 if (!Number.isInteger(port) || port < 0 || port > 65535) fail("--port must be a number from 0 to 65535");
 const host = values.host!;
-const roots = await Promise.all((values.root ?? ["."]).map((r) => realpath(r).catch(() => fail(`no such folder: ${r}`))));
+const roots = await Promise.all(
+  (values.root ?? ["."]).map((r) => realpath(r).catch(() => fail(`no such folder: ${r}`))),
+);
 /** A data file that the page may download or replace while the server runs. */
 interface Slot {
   path: string;
@@ -108,12 +119,11 @@ function fill(slot: Slot, download: (release: () => void) => Promise<void>): Pro
     slot.pack = undefined;
     released = true;
   };
-  slot.busy ??= download(release)
-    .finally(() => {
-      // Also after a failed replacement, which leaves the old file.
-      if (released && existsSync(slot.path)) slot.pack = Pack.open(slot.path);
-      slot.busy = undefined;
-    });
+  slot.busy ??= download(release).finally(() => {
+    // Also after a failed replacement, which leaves the old file.
+    if (released && existsSync(slot.path)) slot.pack = Pack.open(slot.path);
+    slot.busy = undefined;
+  });
   return slot.busy;
 }
 
@@ -141,10 +151,11 @@ function writable(path: string): boolean {
 
 /** What the page can offer to download. Being offline must not get in the way of previews. */
 async function updates() {
-  const quietly = <T>(check: Promise<T>, otherwise: T) => check.catch((error) => {
-    console.error(`irpaint: cannot check for updates: ${error.message}`);
-    return otherwise;
-  });
+  const quietly = <T>(check: Promise<T>, otherwise: T) =>
+    check.catch((error) => {
+      console.error(`irpaint: cannot check for updates: ${error.message}`);
+      return otherwise;
+    });
   const [newData, newDetailed] = await Promise.all([
     data.pack && writable(data.path) ? quietly(dataOutdated(data.path), false) : false,
     writable(detailed.path) ? quietly(detailedOffer(detailed.path), null) : null,
@@ -152,14 +163,16 @@ async function updates() {
   return { data: newData, detailed: newDetailed };
 }
 
-const within = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
+const within = (path: string, folder: string) =>
+  path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
 const inside = (path: string) => roots.some((root) => within(path, root));
 
 const chosenUploads = values.uploads || process.env.IRPAINT_UPLOADS;
 const uploads = resolve(chosenUploads || join(roots[0], "uploads"));
 if (chosenUploads) {
   // Saved paints have to be openable, so a folder of their own counts as a root.
-  const real = await mkdir(uploads, { recursive: true }).then(() => realpath(uploads))
+  const real = await mkdir(uploads, { recursive: true })
+    .then(() => realpath(uploads))
     .catch((error) => fail(`cannot use ${uploads} for uploads: ${error.message}`));
   if (!inside(real)) roots.push(real);
 }
@@ -201,7 +214,9 @@ async function save(request: Request, url: URL): Promise<Response> {
   const cannot = (error: Error): never => {
     throw new HttpError(500, `cannot save in ${uploads}: ${error.message}`);
   };
-  const folder = await mkdir(join(uploads, id), { recursive: true }).then(() => realpath(join(uploads, id))).catch(cannot);
+  const folder = await mkdir(join(uploads, id), { recursive: true })
+    .then(() => realpath(join(uploads, id)))
+    .catch(cannot);
   if (!inside(folder)) throw new HttpError(403, "the uploads folder leads outside the folders given with --root");
   const path = join(folder, name);
   if (url.searchParams.has("replace")) {
@@ -257,10 +272,19 @@ async function browse(url: URL): Promise<Response> {
   const car = url.searchParams.get("car")?.toLowerCase();
   const narrowed = car && found.some((e) => e.isDirectory() && CAR_FOLDERS.has(e.name.toLowerCase()));
   const entries = found
-    .filter((e) => !e.name.startsWith(".") && (e.isDirectory()
-      ? !narrowed || e.name.toLowerCase() === car || join(path, e.name) === kept
-      : e.isFile() && isPaint(e.name)))
-    .map((e) => ({ name: e.name, path: join(path, e.name), directory: e.isDirectory(), deletable: deletable && e.isFile() }))
+    .filter(
+      (e) =>
+        !e.name.startsWith(".") &&
+        (e.isDirectory()
+          ? !narrowed || e.name.toLowerCase() === car || join(path, e.name) === kept
+          : e.isFile() && isPaint(e.name)),
+    )
+    .map((e) => ({
+      name: e.name,
+      path: join(path, e.name),
+      directory: e.isDirectory(),
+      deletable: deletable && e.isFile(),
+    }))
     .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
   const up = dirname(path);
   const parent = up !== path && inside(up) ? up : roots.length > 1 ? "" : null;
@@ -325,7 +349,9 @@ async function sourceChanged() {
 async function api(request: Request, url: URL): Promise<Response> {
   const parts = url.pathname.split("/").slice(2).map(decodeURIComponent);
   if (request.method === "GET" && parts[0] === "health")
-    return Response.json(WATCHING ? { ...HEALTH, built: await sourceChanged() } : HEALTH, { headers: { "cache-control": "no-store" } });
+    return Response.json(WATCHING ? { ...HEALTH, built: await sourceChanged() } : HEALTH, {
+      headers: { "cache-control": "no-store" },
+    });
   if (request.method === "POST" && parts[0] === "decode") return pixels(await request.bytes());
   if (request.method === "POST" && parts[0] === "spec") return specPixels(await request.bytes());
   if (request.method === "POST" && parts[0] === "spec2mip") {
@@ -346,9 +372,10 @@ async function api(request: Request, url: URL): Promise<Response> {
     writes();
     server.timeout(request, 0);
     const which = url.searchParams.get("which");
-    const filled = which === "detailed"
-      ? fill(detailed, (release) => downloadDetailed(detailed.path, release))
-      : fill(data, (release) => downloadData(data.path, { url: data.pack ? latestDataUrl() : dataUrl(), release }));
+    const filled =
+      which === "detailed"
+        ? fill(detailed, (release) => downloadDetailed(detailed.path, release))
+        : fill(data, (release) => downloadData(data.path, { url: data.pack ? latestDataUrl() : dataUrl(), release }));
     await filled.catch((error) => {
       throw new HttpError(502, error.message);
     });
@@ -365,8 +392,9 @@ async function api(request: Request, url: URL): Promise<Response> {
   }
   if (parts[0] === "updates") return Response.json(await updates());
   if (parts[0] === "background" && Object.hasOwn(BACKGROUND_FILES, parts[1]))
-    return new Response(Bun.file(BACKGROUND_FILES[parts[1]]),
-      { headers: { "content-type": "image/jpeg", "cache-control": "no-cache" } });
+    return new Response(Bun.file(BACKGROUND_FILES[parts[1]]), {
+      headers: { "content-type": "image/jpeg", "cache-control": "no-cache" },
+    });
   if (parts[0] === "browse") return browse(url);
   if (parts[0] === "watch") return watch(request, url);
   if (parts[0] === "paint") return pixels(await Bun.file((await paintFile(url.searchParams.get("path"))).path).bytes());
@@ -383,17 +411,21 @@ async function api(request: Request, url: URL): Promise<Response> {
       return compressed(Buffer.concat(bytes), { "x-lengths": bytes.map((b) => b.length).join(","), ...cache });
     }
     if (kind === "backdrop" && found.info.blobs[`backdrop/${name}`])
-      return new Response(found.array(`backdrop/${name}`) as Uint8Array<ArrayBuffer>, { headers: { "content-type": "image/webp" } });
+      return new Response(found.array(`backdrop/${name}`) as Uint8Array<ArrayBuffer>, {
+        headers: { "content-type": "image/webp" },
+      });
     if (kind === "view" && found.info.views.some((v) => v.name === name)) {
       if (layer === "uv") {
         // Left gzipped for the page to unpack when it needs the view, so that it can hold every view.
         const { bytes, entry } = found.filtered(`golden/${name}/uv`);
-        return new Response(Bun.gzipSync(bytes as Uint8Array<ArrayBuffer>, { level: 1 }),
-          { headers: { "content-type": "application/gzip", "x-delta": String(entry.delta), ...cache } });
+        return new Response(Bun.gzipSync(bytes as Uint8Array<ArrayBuffer>, { level: 1 }), {
+          headers: { "content-type": "application/gzip", "x-delta": String(entry.delta), ...cache },
+        });
       }
       if (Object.hasOwn(WEB_LAYERS, layer))
-        return new Response(found.array(`golden/${name}/${layer}`) as Uint8Array<ArrayBuffer>,
-          { headers: { "content-type": WEB_LAYERS[layer], ...cache } });
+        return new Response(found.array(`golden/${name}/${layer}`) as Uint8Array<ArrayBuffer>, {
+          headers: { "content-type": WEB_LAYERS[layer], ...cache },
+        });
     }
   }
   throw new HttpError(404, "not found");
@@ -404,7 +436,7 @@ let ai: Promise<Ai> | undefined;
 
 /** AI mode, loaded and its folders made when the page first asks for it. */
 function aiRoutes() {
-  return ai ??= (async () => {
+  return (ai ??= (async () => {
     const [{ createAi }, engine] = await Promise.all([import("../ai/routes.ts"), import("../livery/index.ts")]);
     const created = await createAi({
       dir: aiDir,
@@ -424,7 +456,7 @@ function aiRoutes() {
   })().catch((error) => {
     ai = undefined;
     throw error;
-  });
+  }));
 }
 
 const server = Bun.serve({
@@ -459,8 +491,12 @@ const server = Bun.serve({
 console.log(`irpaint web on http://${host.includes(":") ? `[${host}]` : host}:${server.port}/`);
 console.log(`paint files are read from: ${roots.join(", ")}`);
 console.log(`uploaded paints can be saved to: ${uploads}`);
-if (!data.pack) console.log("no car data yet: open the page to download it, or run \"irpaint download\"");
+if (!data.pack) console.log('no car data yet: open the page to download it, or run "irpaint download"');
 if (!LOOPBACK.includes(host))
-  console.log("warning: anyone who can reach this port can view the images under those folders, and save and delete uploads");
+  console.log(
+    "warning: anyone who can reach this port can view the images under those folders, and save and delete uploads",
+  );
 if (!LOOPBACK.includes(host))
-  console.log("warning: anyone who can reach this port can also run commands as this user and spend your model credit (AI mode)");
+  console.log(
+    "warning: anyone who can reach this port can also run commands as this user and spend your model credit (AI mode)",
+  );

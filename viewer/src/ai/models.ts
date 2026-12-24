@@ -22,15 +22,21 @@ export interface Chosen {
 }
 
 export class Models {
-  private constructor(readonly dir: string, readonly runtime: ModelRuntime) {}
+  private constructor(
+    readonly dir: string,
+    readonly runtime: ModelRuntime,
+  ) {}
 
   static async create(dir: string): Promise<Models> {
-    return new Models(dir, await ModelRuntime.create({
-      authPath: join(dir, "auth.json"),
-      modelsPath: join(dir, "models.json"),
-      modelsStorePath: join(dir, "models-store.json"),
-      allowModelNetwork: false,
-    }));
+    return new Models(
+      dir,
+      await ModelRuntime.create({
+        authPath: join(dir, "auth.json"),
+        modelsPath: join(dir, "models.json"),
+        modelsStorePath: join(dir, "models-store.json"),
+        allowModelNetwork: false,
+      }),
+    );
   }
 
   async settings(): Promise<Settings> {
@@ -59,7 +65,8 @@ export class Models {
       this.provider(id);
       const url = typeof value?.url === "string" ? value.url.trim() : undefined;
       const on = value?.on;
-      if (url === undefined || typeof on !== "boolean" || (on && !endpointUrl(url))) throw new HttpError(400, "bad endpoint");
+      if (url === undefined || typeof on !== "boolean" || (on && !endpointUrl(url)))
+        throw new HttpError(400, "bad endpoint");
       if (url) next.endpoints[id] = { url, on };
       else delete next.endpoints[id];
     }
@@ -70,7 +77,6 @@ export class Models {
     return (await this.runtime.getAvailable()).filter((m) => m.input.includes("image"));
   }
 
-
   private json(name: string, reviver?: (key: string, value: unknown) => unknown): object | undefined {
     try {
       return JSON.parse(readFileSync(join(this.dir, name), "utf8"), reviver);
@@ -80,12 +86,14 @@ export class Models {
   }
 
   async state(): Promise<AiState> {
-    const providers = await Promise.all(this.runtime.getProviders().map(async (p) => ({
-      id: p.id,
-      name: p.name,
-      configured: !!(await this.runtime.checkAuth(p.id).catch(() => undefined)),
-      apiKey: !!p.auth.apiKey?.login,
-    })));
+    const providers = await Promise.all(
+      this.runtime.getProviders().map(async (p) => ({
+        id: p.id,
+        name: p.name,
+        configured: !!(await this.runtime.checkAuth(p.id).catch(() => undefined)),
+        apiKey: !!p.auth.apiKey?.login,
+      })),
+    );
     const models = (await this.available()).map((m) => ({ provider: m.provider, id: m.id, name: m.name }));
     return { settings: await this.settings(), providers, models };
   }
@@ -119,19 +127,17 @@ export class Models {
     });
   }
 
-
   /** Every secret known here, stored or from the environment, so that none is passed on. */
   secrets(): string[] {
     const found: string[] = [];
     const add = (value: unknown) => {
       if (typeof value === "string" && value.length >= 8) found.push(value);
     };
-    for (const [name, value] of Object.entries(process.env))
-      if (/(KEY|TOKEN|SECRET|PASSWORD)$/i.test(name)) add(value);
+    for (const [name, value] of Object.entries(process.env)) if (/(KEY|TOKEN|SECRET|PASSWORD)$/i.test(name)) add(value);
     const collect = (key: string, value: unknown) => {
       // In models.json a key may instead name the variable that holds it.
       if (["key", "access", "refresh", "apiKey", "Authorization", "x-api-key"].includes(key))
-        add(typeof value === "string" ? process.env[value] ?? value : value);
+        add(typeof value === "string" ? (process.env[value] ?? value) : value);
       return value;
     };
     this.json("auth.json", collect);
@@ -143,7 +149,6 @@ export class Models {
     for (const secret of secrets) text = text.replaceAll(secret, "[redacted]");
     return text;
   }
-
 }
 
 /** A bare host is taken as https. */

@@ -28,10 +28,18 @@ export const LAYERS = model.layers.map(({ inputs, outputs, data }) => {
 export function vertexNormals(position: Float32Array, index: Uint32Array): Float32Array {
   const normals = new Float32Array(position.length);
   for (let t = 0; t < index.length; t += 3) {
-    const a = index[t] * 3, b = index[t + 1] * 3, c = index[t + 2] * 3;
-    const ux = position[b] - position[a], uy = position[b + 1] - position[a + 1], uz = position[b + 2] - position[a + 2];
-    const vx = position[c] - position[a], vy = position[c + 1] - position[a + 1], vz = position[c + 2] - position[a + 2];
-    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    const a = index[t] * 3,
+      b = index[t + 1] * 3,
+      c = index[t + 2] * 3;
+    const ux = position[b] - position[a],
+      uy = position[b + 1] - position[a + 1],
+      uz = position[b + 2] - position[a + 2];
+    const vx = position[c] - position[a],
+      vy = position[c + 1] - position[a + 1],
+      vz = position[c + 2] - position[a + 2];
+    const x = uy * vz - uz * vy,
+      y = uz * vx - ux * vz,
+      z = ux * vy - uy * vx;
     for (const i of [a, b, c]) {
       normals[i] += x;
       normals[i + 1] += y;
@@ -51,12 +59,17 @@ export function vertexNormals(position: Float32Array, index: Uint32Array): Float
 export function sampleSpec({ width, height, data }: SpecMap, u: number, v: number, out: Float32Array) {
   const x = Math.max(0, Math.min(width - 1, u * width - 0.5));
   const y = Math.max(0, Math.min(height - 1, v * height - 0.5));
-  const x0 = x | 0, y0 = y | 0;
-  const fx = x - x0, fy = y - y0;
-  const x1 = Math.min(width - 1, x0 + 1), y1 = Math.min(height - 1, y0 + 1);
+  const x0 = x | 0,
+    y0 = y | 0;
+  const fx = x - x0,
+    fy = y - y0;
+  const x1 = Math.min(width - 1, x0 + 1),
+    y1 = Math.min(height - 1, y0 + 1);
   for (let c = 0; c < 4; c++)
-    out[c] = ((data[(y0 * width + x0) * 4 + c] * (1 - fx) + data[(y0 * width + x1) * 4 + c] * fx) * (1 - fy)
-      + (data[(y1 * width + x0) * 4 + c] * (1 - fx) + data[(y1 * width + x1) * 4 + c] * fx) * fy) / 255;
+    out[c] =
+      ((data[(y0 * width + x0) * 4 + c] * (1 - fx) + data[(y0 * width + x1) * 4 + c] * fx) * (1 - fy) +
+        (data[(y1 * width + x0) * 4 + c] * (1 - fx) + data[(y1 * width + x1) * 4 + c] * fx) * fy) /
+      255;
 }
 
 const activations = LAYERS.map((layer) => new Float32Array(layer.outputs));
@@ -86,14 +99,25 @@ const encode = (linear: number) => Math.max(linear, 0) ** (1 / GAMMA);
  * paint, and are replaced. `normal` and `ray` (camera to surface) are in world space, of any
  * length; `forward` is the camera's viewing direction.
  */
-export function shadeSpec(light: Float32Array, shade: Float32Array, normal: ArrayLike<number>,
-                          ray: ArrayLike<number>, forward: ArrayLike<number>, spec: Float32Array) {
+export function shadeSpec(
+  light: Float32Array,
+  shade: Float32Array,
+  normal: ArrayLike<number>,
+  ray: ArrayLike<number>,
+  forward: ArrayLike<number>,
+  spec: Float32Array,
+) {
   const flat = Math.hypot(forward[0], forward[1]) || 1;
-  const fx = forward[0] / flat, fy = forward[1] / flat;
+  const fx = forward[0] / flat,
+    fy = forward[1] / flat;
   const rayLength = Math.hypot(ray[0], ray[1], ray[2]);
-  const dx = ray[0] / rayLength, dy = ray[1] / rayLength, dz = ray[2] / rayLength;
+  const dx = ray[0] / rayLength,
+    dy = ray[1] / rayLength,
+    dz = ray[2] / rayLength;
   const normalLength = Math.hypot(normal[0], normal[1], normal[2]) || 1;
-  let nx = normal[0] / normalLength, ny = normal[1] / normalLength, nz = normal[2] / normalLength;
+  let nx = normal[0] / normalLength,
+    ny = normal[1] / normalLength,
+    nz = normal[2] / normalLength;
   let facing = -(nx * dx + ny * dy + nz * dz);
   if (facing < 0) {
     nx = -nx;
@@ -101,7 +125,9 @@ export function shadeSpec(light: Float32Array, shade: Float32Array, normal: Arra
     nz = -nz;
     facing = -facing;
   }
-  const rx = dx + 2 * facing * nx, ry = dy + 2 * facing * ny, rz = dz + 2 * facing * nz;
+  const rx = dx + 2 * facing * nx,
+    ry = dy + 2 * facing * ny,
+    rz = dz + 2 * facing * nz;
   for (let c = 0; c < 3; c++) {
     input[c] = encode(light[c]);
     input[3 + c] = encode(shade[c]);

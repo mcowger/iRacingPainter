@@ -16,10 +16,13 @@ const folder = mkdtempSync(join(tmpdir(), "irpaint-livery-test-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
 const fixture = join(folder, "car.ts");
-await Bun.write(fixture, `export const load = () => ({
+await Bun.write(
+  fixture,
+  `export const load = () => ({
   car: { count: 2, x: [0, 1], y: [0, 0] },
   layers: { names: ["a"], solid: () => new Uint8Array(4) },
-});`);
+});`,
+);
 
 let designs = 0;
 async function run(source: string, options: { signal?: AbortSignal; timeout?: number } = {}) {
@@ -28,8 +31,7 @@ async function run(source: string, options: { signal?: AbortSignal; timeout?: nu
   return runDesign({ design, car: { module: fixture }, ...options });
 }
 
-const returning = (paint: string) =>
-  run(`export const CARBON = [1, 2, 3];\nexport default () => (${paint});`);
+const returning = (paint: string) => run(`export const CARBON = [1, 2, 3];\nexport default () => (${paint});`);
 
 describe("design worker", () => {
   test("returns the arrays, spreads single values and keeps the log", async () => {
@@ -46,11 +48,13 @@ export default async function (car: any, lib: any) {
   });
 
   test("reports errors with the design's line number", async () => {
-    await expect(run(`export const CARBON = [0, 0, 0];
+    await expect(
+      run(`export const CARBON = [0, 0, 0];
 export default function () {
   const nothing: any = undefined;
   return nothing.colour;
-}`)).rejects.toThrow(/design\d+\.ts:[34]:\d+/);
+}`),
+    ).rejects.toThrow(/design\d+\.ts:[34]:\d+/);
     await expect(run("export const CARBON = [0, 0, 0];\nexport default (")).rejects.toThrow(/design\d+\.ts:\d+/);
   });
 
@@ -90,13 +94,29 @@ describe("lib", () => {
 
   test("shapes are drawn in car units, sampled and blurred", () => {
     const sheet = lib.sheet([-1, -1], [1, 1], 0.02);
-    lib.polygon(sheet, [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]);
-    lib.line(sheet, [[-0.9, 0.8], [0, 0.8], [0.9, 0.8]], 0.1);
+    lib.polygon(sheet, [
+      [-0.5, -0.5],
+      [0.5, -0.5],
+      [0.5, 0.5],
+      [-0.5, 0.5],
+    ]);
+    lib.line(
+      sheet,
+      [
+        [-0.9, 0.8],
+        [0, 0.8],
+        [0.9, 0.8],
+      ],
+      0.1,
+    );
     lib.disc(sheet, [0.8, -0.8], 0.1);
     const at = (s: lib.Sheet) => [...lib.sample(s, [0, 0.8, 0, 0.8], [0, -0.8, 0.8, 0])];
     expect(at(sheet)).toEqual([1, 1, 1, 0]);
     const soft = lib.blur(sheet, 0.1);
-    expect(soft.data.reduce((a, b) => a + b)).toBeCloseTo(sheet.data.reduce((a, b) => a + b), 0);
+    expect(soft.data.reduce((a, b) => a + b)).toBeCloseTo(
+      sheet.data.reduce((a, b) => a + b),
+      0,
+    );
     expect(lib.sample(soft, [0.55], [0])[0]).toBeGreaterThan(0.1);
   });
 
@@ -106,9 +126,12 @@ describe("lib", () => {
     const queries = Float32Array.from({ length: 60 }, random.random);
     const { distance, index } = lib.nearest(points).query(queries, 3, 0.2);
     for (let q = 0; q < 20; q++) {
-      const all = Array.from({ length: 200 }, (_, n) =>
-        [Math.hypot(...[0, 1, 2].map((c) => points[n * 3 + c] - queries[q * 3 + c])), n])
-        .filter(([d]) => d < 0.2).sort((a, b) => a[0] - b[0]);
+      const all = Array.from({ length: 200 }, (_, n) => [
+        Math.hypot(...[0, 1, 2].map((c) => points[n * 3 + c] - queries[q * 3 + c])),
+        n,
+      ])
+        .filter(([d]) => d < 0.2)
+        .sort((a, b) => a[0] - b[0]);
       for (let k = 0; k < 3; k++) {
         expect(index[q * 3 + k]).toBe(all[k]?.[1] ?? -1);
         if (all[k]) expect(distance[q * 3 + k]).toBeCloseTo(all[k][0], 5);
@@ -119,7 +142,8 @@ describe("lib", () => {
   test("images keep their alpha", async () => {
     // A red pixel beside a clear one.
     const picture = await lib.decodePicture(
-      encode({ width: 2, height: 1, channels: 4, depth: 8, data: new Uint8Array([255, 0, 0, 255, 0, 255, 0, 0]) }));
+      encode({ width: 2, height: 1, channels: 4, depth: 8, data: new Uint8Array([255, 0, 0, 255, 0, 255, 0, 0]) }),
+    );
     expect([picture.width, picture.height]).toEqual([2, 1]);
     const out = lib.sampleImage(picture, [0.25, 0.75, 2], [0.5, 0.5, 0.5]);
     expect([...out]).toEqual([255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -168,8 +192,11 @@ function template(): Uint8Array {
         children: [
           {
             name: "Blue Clear Coat",
-            children: [layer("Base", dot, [0, 0, 80, 255]), layer("Parts", dot, [0, 0, 1, 255]),
-              layer("Other", dot, [0, 0, 2, 255])],
+            children: [
+              layer("Base", dot, [0, 0, 80, 255]),
+              layer("Parts", dot, [0, 0, 1, 255]),
+              layer("Other", dot, [0, 0, 2, 255]),
+            ],
           },
         ],
       },
@@ -227,8 +254,12 @@ describe("template", () => {
 describe("composition", () => {
   const car = { count: 2, x: new Int32Array([0, 1]), y: new Int32Array([0, 0]) };
   const design = {
-    count: 2, colour: new Float32Array([300, -5, 10.9, 1, 2, 3]), metallic: new Float32Array([200, 201]),
-    rough: new Float32Array([40, 41]), carbon: {}, log: "",
+    count: 2,
+    colour: new Float32Array([300, -5, 10.9, 1, 2, 3]),
+    metallic: new Float32Array([200, 201]),
+    rough: new Float32Array([40, 41]),
+    carbon: {},
+    log: "",
   };
   const dot = (left: number, rgba: number[]) => ({ left, top: 0, width: 1, height: 1, data: new Uint8Array(rgba) });
 
@@ -239,15 +270,21 @@ describe("composition", () => {
 
   test("the spec map has metallic, roughness and the template's clear coat in that order", () => {
     const spec = specSheet(car, design as any, {
-      spec: (channel) => ({ base: dot(0, [80, 80, 80, 255]), parts: channel === "green|rough" ? [dot(1, [7, 7, 7, 255])] : [] }),
+      spec: (channel) => ({
+        base: dot(0, [80, 80, 80, 255]),
+        parts: channel === "green|rough" ? [dot(1, [7, 7, 7, 255])] : [],
+      }),
     });
     expect([...spec.data.subarray(0, 9)]).toEqual([200, 40, 80, 201, 7, 0, 0, 100, 0]);
   });
 
   test("counts paintable texels without a position and compares mirrored ones", () => {
     const texels = SHEET * SHEET;
-    const onMesh = new Uint8Array(texels), paintable = new Uint8Array(texels), covered = new Uint8Array(texels);
-    const pos = new Float32Array(texels * 3), data = new Uint8Array(texels * 3);
+    const onMesh = new Uint8Array(texels),
+      paintable = new Uint8Array(texels),
+      covered = new Uint8Array(texels);
+    const pos = new Float32Array(texels * 3),
+      data = new Uint8Array(texels * 3);
     onMesh.set([1, 1]);
     pos.set([0, 0.5, 0, 0, -0.5, 0]);
     paintable.set([1, 1, 1]);

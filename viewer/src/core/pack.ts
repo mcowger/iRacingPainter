@@ -1,8 +1,15 @@
 /** Loader for .irpack files. Blobs are read from disk only when asked for. */
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import {
-  type BlobEntry, type CarEntry, type PackIndex, type TypedArray, type ViewEntry,
-  HEADER_BYTES, MAGIC, VERSION, unfilter,
+  type BlobEntry,
+  type CarEntry,
+  type PackIndex,
+  type TypedArray,
+  type ViewEntry,
+  HEADER_BYTES,
+  MAGIC,
+  VERSION,
+  unfilter,
 } from "./format.ts";
 import { decodeImage } from "./image.ts";
 import type { Rgb } from "./rgb.ts";
@@ -18,7 +25,10 @@ export interface GoldenLayers {
 export class Car {
   private cache = new Map<string, Promise<unknown>>();
 
-  constructor(private pack: Pack, readonly info: CarEntry) {}
+  constructor(
+    private pack: Pack,
+    readonly info: CarEntry,
+  ) {}
 
   private once<T>(key: string, load: () => Promise<T>): Promise<T> {
     let value = this.cache.get(key) as Promise<T> | undefined;
@@ -77,7 +87,12 @@ export class Car {
 export class Pack {
   readonly cars: Car[];
 
-  private constructor(private fd: number, private start: number, private size: number, index: PackIndex) {
+  private constructor(
+    private fd: number,
+    private start: number,
+    private size: number,
+    index: PackIndex,
+  ) {
     this.cars = index.cars.map((info) => new Car(this, info));
   }
 
@@ -123,7 +138,8 @@ export class Pack {
     const exact = this.cars.find((c) => c.info.id.toLowerCase() === wanted || c.info.name.toLowerCase() === wanted);
     if (exact) return exact;
     const partial = this.cars.filter(
-      (c) => c.info.id.toLowerCase().includes(wanted) || c.info.name.toLowerCase().includes(wanted));
+      (c) => c.info.id.toLowerCase().includes(wanted) || c.info.name.toLowerCase().includes(wanted),
+    );
     if (partial.length === 1) return partial[0];
     const known = (partial.length ? partial : this.cars).map((c) => c.info.id).join(", ");
     throw new Error(`${partial.length ? "ambiguous" : "unknown"} car "${query}"; choose from: ${known}`);

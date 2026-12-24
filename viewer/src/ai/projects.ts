@@ -11,7 +11,13 @@ import { imageType, MAX_PIXELS } from "./images.ts";
 
 export const MAX_UPLOAD_IMAGE = 20 * 1024 * 1024;
 const SERVED = ["uploads", "versions", "renders", "exports"];
-const EXTENSIONS: Record<string, string> = { ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp", ".gif": "gif" };
+const EXTENSIONS: Record<string, string> = {
+  ".png": "png",
+  ".jpg": "jpeg",
+  ".jpeg": "jpeg",
+  ".webp": "webp",
+  ".gif": "gif",
+};
 
 export interface Meta {
   id: string;
@@ -28,10 +34,13 @@ export async function writeJson(path: string, value: unknown) {
 }
 
 export const readJson = async <T>(path: string): Promise<T | undefined> =>
-  readFile(path, "utf8").then((text) => JSON.parse(text) as T, (error) => {
-    if (error.code === "ENOENT") return undefined;
-    throw error;
-  });
+  readFile(path, "utf8").then(
+    (text) => JSON.parse(text) as T,
+    (error) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    },
+  );
 
 const names = (folder: string) => readdir(folder).catch(() => [] as string[]);
 
@@ -57,7 +66,9 @@ export class Projects {
   async create(name: string, car: string): Promise<Meta> {
     const meta = { id: crypto.randomUUID(), name, car, updated: Date.now() };
     const dir = this.dir(meta.id);
-    await Promise.all(["uploads", "session", "versions", "renders"].map((f) => mkdir(join(dir, f), { recursive: true })));
+    await Promise.all(
+      ["uploads", "session", "versions", "renders"].map((f) => mkdir(join(dir, f), { recursive: true })),
+    );
     await writeJson(join(dir, "project.json"), meta);
     return meta;
   }
@@ -84,7 +95,10 @@ export class Projects {
     if (bytes.length > MAX_UPLOAD_IMAGE) throw new HttpError(413, "image is too large");
     if (imageType(bytes) !== type) throw new HttpError(422, `not a ${type} image`);
     // Only decoding every pixel shows that the whole file is an image.
-    await new Bun.Image(bytes as Uint8Array<ArrayBuffer>, { maxPixels: MAX_PIXELS }).resize(16, 16).png().bytes()
+    await new Bun.Image(bytes as Uint8Array<ArrayBuffer>, { maxPixels: MAX_PIXELS })
+      .resize(16, 16)
+      .png()
+      .bytes()
       .catch((error) => {
         throw new HttpError(422, `cannot read image: ${error.message}`);
       });
@@ -116,7 +130,9 @@ export class Projects {
 
   async versions(id: string): Promise<Version[]> {
     const folder = join(this.dir(id), "versions");
-    const found = await Promise.all((await names(folder)).filter((n) => /^\d+$/.test(n)).map((n) => this.version(id, Number(n))));
+    const found = await Promise.all(
+      (await names(folder)).filter((n) => /^\d+$/.test(n)).map((n) => this.version(id, Number(n))),
+    );
     return found.sort((a, b) => a.n - b.n);
   }
 

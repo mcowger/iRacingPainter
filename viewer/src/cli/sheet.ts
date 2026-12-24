@@ -14,10 +14,22 @@ export interface Cell {
   height: number;
 }
 
-const blank = (width: number, height: number): Rgb =>
-  ({ width, height, data: new Uint8Array(width * height * 3).fill(128) });
+const blank = (width: number, height: number): Rgb => ({
+  width,
+  height,
+  data: new Uint8Array(width * height * 3).fill(128),
+});
 
-function copy(from: Rgb, fromX: number, fromY: number, to: Rgb, toX: number, toY: number, width: number, height: number) {
+function copy(
+  from: Rgb,
+  fromX: number,
+  fromY: number,
+  to: Rgb,
+  toX: number,
+  toY: number,
+  width: number,
+  height: number,
+) {
   for (let y = 0; y < height; y++) {
     const start = ((fromY + y) * from.width + fromX) * 3;
     to.data.set(from.data.subarray(start, start + width * 3), ((toY + y) * to.width + toX) * 3);
@@ -39,7 +51,8 @@ export function bounds(mask: Rgb): Cell {
 }
 
 export async function contactSheet(
-  shots: { image: Rgb; crop: Cell }[], width: number,
+  shots: { image: Rgb; crop: Cell }[],
+  width: number,
 ): Promise<{ image: Rgb; cells: Cell[] }> {
   const columns = Math.min(COLUMNS, shots.length);
   const tileWidth = Math.floor((width - GAP * (columns - 1)) / columns);
@@ -50,8 +63,10 @@ export async function contactSheet(
   for (const [i, { image, crop }] of shots.entries()) {
     // Grow the box to the tile's shape; a car too big for that is letterboxed instead.
     const wanted = Math.max(crop.width + PADDING * 2, (crop.height + PADDING * 2) * TILE_ASPECT);
-    const part: Rgb = blank(Math.round(Math.min(wanted, image.width)),
-      Math.round(Math.min(wanted / TILE_ASPECT, image.height)));
+    const part: Rgb = blank(
+      Math.round(Math.min(wanted, image.width)),
+      Math.round(Math.min(wanted / TILE_ASPECT, image.height)),
+    );
     const fit = (center: number, size: number, limit: number) =>
       Math.round(Math.max(0, Math.min(limit - size, center - size / 2)));
     const left = fit(crop.x + crop.width / 2, part.width, image.width);
@@ -61,8 +76,16 @@ export async function contactSheet(
     const [width_, height_] = [Math.round(part.width * scale), Math.round(part.height * scale)];
     const tile = await decodeImage(await new Bun.Image(await encodeImage(part)).resize(width_, height_).png().bytes());
     const cell = { x: (i % columns) * (tileWidth + GAP), y: Math.floor(i / columns) * (tileHeight + GAP) };
-    copy(tile, 0, 0, sheet, cell.x + ((tileWidth - tile.width) >> 1), cell.y + ((tileHeight - tile.height) >> 1),
-      tile.width, tile.height);
+    copy(
+      tile,
+      0,
+      0,
+      sheet,
+      cell.x + ((tileWidth - tile.width) >> 1),
+      cell.y + ((tileHeight - tile.height) >> 1),
+      tile.width,
+      tile.height,
+    );
     cells.push({ ...cell, width: tileWidth, height: tileHeight });
   }
   return { image: sheet, cells };
