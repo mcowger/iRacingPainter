@@ -25,6 +25,8 @@ cd viewer && bun install && bun run compile && cd ..
 dist/irpaint --web --root ~/Documents/iRacing/paint
 ```
 
+`GET /api/health` answers with when the program was built (`built`; under `bun run dev`, when a source file last changed), when this server started and its process id.
+
 Open the printed address, pick a car and open a paint. This needs neither iRacing nor the private captures. See [Packaged viewer](#packaged-viewer-cli-and-web) for the command line and Docker.
 
 ### Cars available
@@ -130,6 +132,8 @@ Copy the `.mip` to the car's folder in `Documents/iRacing/paint`. Remove any `ca
 ```sh
 dist/irpaint --web --root ~/Documents/iRacing/paint
 ```
+
+`GET /api/health` answers with when the program was built (`built`; under `bun run dev`, when a source file last changed), when this server started and its process id.
 
 Open the printed address, pick a car, then open a paint from the server's disk or upload one. Drag to rotate. The page shows the captured angles as cameras around the car: pick a height in the side view, then a direction in the view from above, to see that exact view. The view starts locked to captured views (**Lock to golden angles**): dragging and the arrow keys step to the neighbouring camera, and zoom and free angles are off. Turn the lock button off for free rotation and zoom (`&lock=0` in the address). A file opened from disk is reloaded whenever it is saved. `?car=<id>&paint=<path>` links straight to a paint.
 

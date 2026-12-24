@@ -13,7 +13,7 @@ RUN bun build --compile --target="bun-linux-$([ "$TARGETARCH" = arm64 ] && echo 
       --define "IRPAINT_VERSION=\"$VERSION\"" --root . src/cli/main.ts src/extensions/codemode/worker.ts --outfile /irpaint \
   && mkdir /data /uploads
 
-# The AI agent needs a shell and basic command-line tools.
+# The AI agent's search tools use ripgrep and fd.
 FROM debian:bookworm-slim
 LABEL org.opencontainers.image.source="https://github.com/mcowger/iRacingPainter"
 LABEL org.opencontainers.image.licenses="MIT"

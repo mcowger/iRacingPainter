@@ -1,0 +1,82 @@
+# Agent notes
+
+irpaint previews iRacing car paints on a 3D car without running iRacing. It is one Bun program: a command
+line, a web server and, in the web page, **AI Assisted Creation**, where an agent designs paints. See
+`README.md` for what users see and `docs/ai-assisted-creation.md` for the AI design.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `viewer/src/core` | data file, rendering, image formats, view presets; shared by the CLI, server and page |
+| `viewer/src/cli` | command line |
+| `viewer/src/web` | server (`server.ts`) and page (`app.ts`, `cameras.ts`, `gl.ts`, `ai*.ts`) |
+| `viewer/src/ai` | agent sessions, tools, system prompt, projects, model settings; `api.ts` is the server/page contract |
+| `viewer/src/livery` | paint engine for `design.ts`, and `SKILL.md`, the agent's design guide |
+| `viewer/test` | `bun test` |
+| `capture_tools` | Python that captures cars and builds meshes (needs the private `captures` submodule) |
+| `dist/cars.irpack` | car data, in Git LFS |
+
+## Setup and commands
+
+`mise install && git lfs pull`, then in `viewer/`:
+
+| Command | What |
+|---|---|
+| `bun install --frozen-lockfile` | dependencies |
+| `bun run typecheck` | types |
+| `bun test` | tests; those needing `dist/cars.irpack` are skipped without it |
+| `bun run compile` | builds `dist/irpaint` |
+| `bun run dev` | server with `--watch` |
+| `./release.sh <tag>` | release archives for all four platforms, into `dist/release` |
+
+After a change, run `typecheck` and the tests that cover it, then `compile`: a bad import of a package can
+pass the type check and still fail to bundle. `src/core/render.ts`, `src/web/gl.ts` and
+`capture_tools/preview_angle.py` implement the same rendering steps; change them together.
+
+Pushing a `v*` tag publishes a release and a Docker image.
+
+## Product rules
+
+- AI mode and project management are web only. The command line gets no AI features.
+- There is no login, and security is the user's responsibility. Do not add Host allowlists or similar blocks.
+- The agent has no shell. Do not give it one.
+- Build the page as asked. No extra buttons or controls; follow a sketch exactly.
+- Prefer an established library to maintaining our own code.
+- The program must work as a single compiled binary on Linux, macOS and Windows: no Python, no native
+  add-ons, and WebAssembly or assets embedded with `with { type: "file" }`.
+
+## The design agent
+
+- Tools are in `src/ai/tools.ts`; pi's own are listed in `PI_TOOLS` in `src/ai/prompt.ts`. The system prompt
+  lists both from those, and tells the model to call nothing else.
+- When adding or removing a tool, also update the table in `src/livery/SKILL.md`, the README and tests.
+- Tools that return pictures are `exposure: "model-only"`; data tools can also be called from codemode scripts.
+- `versions/`, `session/` and `project.json` in a project are never changed by the agent's file tools.
+- Every picture stays in the session and is resent with each request, so keep them small (`src/ai/images.ts`).
+
+## Testing the agent
+
+`test/ai.test.ts` runs AI mode against a fake OpenAI-compatible model and a fake engine. Extend it; tests
+use no network.
+
+The environment may hold real provider keys (`HF_TOKEN` and the like). In any trial run, use a new
+`--ai-dir` and select the model explicitly, and never send data to a real model unless asked to.
+
+## Checking the web server
+
+Run your own server on an unused port. The Paseo preview runs `--watch`, so editing server code restarts it
+and ends any agent run in it.
+
+Before trusting a browser check, confirm the server answering is the one with your change:
+
+```sh
+curl -s http://127.0.0.1:<port>/api/health   # {"built", "started", "pid"}
+```
+
+- Compiled binary: `built` is when it was bundled, so it must be later than your last edit. `pid` must be
+  the process you started; anything else is a leftover server on that port.
+- `bun --watch`: `built` is when a file under `viewer/src` last changed. A page or style edit is served
+  without a reload; a server edit also moves `started`. `pid` stays the same.
+
+If the health reply looks right but the page does not, check that the served script contains the change.

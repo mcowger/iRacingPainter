@@ -14,6 +14,7 @@ import { decodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
 import { specToMip } from "../core/mip.ts";
 import { type Car, Pack } from "../core/pack.ts";
 import { presets } from "../core/presets.ts";
+import { builtAt } from "./built.ts" with { type: "macro" };
 import type { Ai } from "../ai/routes.ts";
 import { compressed, HttpError, pixels, specPixels } from "./http.ts";
 import index from "./index.html";
@@ -309,8 +310,22 @@ function carList(from: Pack | undefined) {
   });
 }
 
+// Tells which program is answering: a rebuild changes `built`, a restart `pid` and `started`.
+const HEALTH = { built: builtAt(), started: new Date().toISOString(), pid: process.pid };
+const WATCHING = process.execArgv.includes("--watch");
+
+/** When the newest source file changed: under --watch a page edit is served without the server reloading. */
+async function sourceChanged() {
+  const root = join(import.meta.dir, "..");
+  const names = await readdir(root, { recursive: true });
+  const times = await Promise.all(names.map(async (name) => (await stat(join(root, name))).mtimeMs));
+  return new Date(Math.max(...times)).toISOString();
+}
+
 async function api(request: Request, url: URL): Promise<Response> {
   const parts = url.pathname.split("/").slice(2).map(decodeURIComponent);
+  if (request.method === "GET" && parts[0] === "health")
+    return Response.json(WATCHING ? { ...HEALTH, built: await sourceChanged() } : HEALTH, { headers: { "cache-control": "no-store" } });
   if (request.method === "POST" && parts[0] === "decode") return pixels(await request.bytes());
   if (request.method === "POST" && parts[0] === "spec") return specPixels(await request.bytes());
   if (request.method === "POST" && parts[0] === "spec2mip") {
@@ -418,7 +433,7 @@ const server = Bun.serve({
   idleTimeout: 60,
   maxRequestBodySize: MAX_UPLOAD,
   // Under --watch, also rebuild and reload the page when its files change. Host names are limited as for the API below.
-  development: process.execArgv.includes("--watch") && { console: true, allowedHosts: LOOPBACK.includes(host) ? [] : true },
+  development: WATCHING && { console: true, allowedHosts: LOOPBACK.includes(host) ? [] : true },
   routes: {
     "/": index,
     "/api/*": async (request) => {
