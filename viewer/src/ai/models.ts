@@ -122,19 +122,20 @@ export class Models {
     return { model: await this.redirected(found), thinking, image: await this.imageModel() };
   }
 
-  /** The image model the user picked, if any. */
+  /** The image model the user picked. One that is gone is left out, as the chat works without it. */
   private async imageModel(): Promise<ImageModel<ImageApi> | undefined> {
     const { imageProvider, imageModel } = await this.settings();
     if (!imageProvider || !imageModel) return;
     const available = await this.runtime.getAvailableOfType("image", imageProvider);
     const found = available.find((m) => m.id === imageModel);
-    if (!found) throw new HttpError(400, "the chosen image model is not available: pick another in the settings");
-    return this.redirected(found);
+    return found && this.redirected(found);
   }
 
   async generateImages(context: ImagesContext, options: ImagesOptions) {
     const model = await this.imageModel();
-    if (!model) throw new Error("no image model is set up");
+    if (!model) throw new Error("the image model is not available: the user can pick one under Model setup");
+    if (!model.input.includes("image") && context.input.some((part) => part.type === "image"))
+      throw new Error(`${model.name} takes no reference images: call again without them`);
     return this.runtime.generateImages(model, context, options);
   }
 

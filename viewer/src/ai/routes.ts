@@ -24,6 +24,7 @@ export interface AiOptions {
   env: (cache: string) => EngineEnv;
   hasCar: (id: string) => boolean;
   stallMs?: number; // abort a reply that goes silent for this long
+  imageTimeoutMs?: number; // give up on an image request after this long
 }
 
 /** Refuse other sites' pages. */
@@ -83,6 +84,7 @@ export async function createAi(options: AiOptions): Promise<Ai> {
     engine: options.engine,
     env: () => options.env(join(dir, "cache")),
     stallMs: options.stallMs,
+    imageTimeoutMs: options.imageTimeoutMs,
   });
   const summary = (meta: Meta): ProjectSummary => ({ ...meta, running: agents.running(meta.id) });
 

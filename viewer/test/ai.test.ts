@@ -175,6 +175,7 @@ const options = {
   env: (cache: string) => ({ pack: "unused", cache }),
   hasCar: (id: string) => id === "testcar",
   stallMs: 2000,
+  imageTimeoutMs: 1000,
 };
 let ai = await createAi(options);
 const server = Bun.serve({
@@ -853,13 +854,15 @@ describe("ai", () => {
   test("an image model adds generate_image, sent to the provider's overridden endpoint", async () => {
     const png = await new Bun.Image(await encodeImage({ width: 8, height: 4, data: new Uint8Array(96) })).png().bytes();
     const asked: { path: string; body: Record<string, unknown> }[] = [];
-    let fails = false;
+    let reply: "image" | "error" | "text" | "nothing" = "image";
     const images = Bun.serve({
       port: 0,
       async fetch(request) {
         const body = (await request.json()) as Record<string, unknown>;
         asked.push({ path: new URL(request.url).pathname, body });
-        if (fails) return Response.json({ error: { message: "no credit left" } }, { status: 402 });
+        if (reply === "nothing") return new Promise<Response>(() => {});
+        if (reply === "text") return Response.json({ data: [] });
+        if (reply === "error") return Response.json({ error: { message: "no credit left" } }, { status: 402 });
         const data = [{ b64_json: Buffer.from(png).toString("base64"), media_type: "image/png" }];
         return Response.json({ data, usage: { prompt_tokens: 5, completion_tokens: 7, cost: 0.25 } });
       },
@@ -879,11 +882,18 @@ describe("ai", () => {
     };
     expect(await say("hello")).not.toContain("generate_image");
 
+    // A saved model that is gone leaves the chat working, without the tool.
+    await send("PUT", "settings", { imageProvider: "openrouter", imageModel: "no/such-model" });
+    expect(await say("still there")).not.toContain("generate_image");
+    expect((await get(id)).transcript.at(-1)!.text).toContain("still there");
+
     await send("PUT", "settings", { imageProvider: "openrouter", imageModel });
-    const args = { name: "mascot", prompt: "a fox", aspect_ratio: "16:9" };
+    const args = { name: "mascot", prompt: "a fox", aspect_ratio: "16:9", size: "2K" };
     expect(await say(`tool generate_image ${JSON.stringify(args)}`)).toContain("generate_image");
     expect(asked[0].path).toBe("/gateway/images");
-    expect(asked[0].body).toMatchObject({ model: imageModel, prompt: "a fox", aspect_ratio: "16:9" });
+    expect(asked[0].body).toMatchObject({ model: imageModel, prompt: "a fox", aspect_ratio: "16:9", resolution: "2K" });
+    // The session was reopened to add the tool, with its history.
+    expect(JSON.stringify(requests.at(-1)!.messages)).toContain("still there");
     const project = join(dir, "projects", id);
     expect((await decodeImage(await Bun.file(join(project, "exports/mascot.png")).bytes())).width).toBe(8);
     expect((await get(id)).usage.cost).toBeGreaterThan(0.25);
@@ -896,9 +906,34 @@ describe("ai", () => {
     expect(asked).toHaveLength(2);
     expect((await get(id)).transcript.map((e) => JSON.stringify(e)).join()).toContain("not inside the project");
 
-    fails = true;
-    await say(`tool generate_image ${JSON.stringify(args)}`);
-    expect(JSON.stringify((await get(id)).transcript)).toContain("no credit left");
+    writeFileSync(
+      join(project, "uploads/flag.tga"),
+      // Uncompressed true colour, 4x2, 24 bits.
+      Uint8Array.from([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 2, 0, 24, 0, ...new Uint8Array(24)]),
+    );
+    await say(`tool generate_image ${JSON.stringify({ ...args, references: ["uploads/flag.tga"] })}`);
+    const [sent] = asked[2].body.input_references as { image_url: { url: string } }[];
+    expect(sent.image_url.url).toStartWith("data:image/png;base64,");
+
+    await say(`tool generate_image ${JSON.stringify({ ...args, name: "../bad" })}`);
+    expect(asked).toHaveLength(3);
+
+    const failure = async (how: typeof reply, sending: object = args) => {
+      reply = how;
+      await say(`tool generate_image ${JSON.stringify(sending)}`);
+      return JSON.stringify((await get(id)).transcript.findLast((e) => e.role === "tool"));
+    };
+    expect(await failure("text")).toContain("no images");
+    expect(await failure("nothing")).toContain("timed out after 1000ms");
+    expect(await failure("error")).toContain("no credit left");
+
+    reply = "image";
+    const before = asked.length;
+    await send("PUT", "settings", { imageModel: "recraft/recraft-v2" });
+    expect(await failure("image", { ...args, references: ["exports/mascot.png"] })).toContain(
+      "takes no reference images",
+    );
+    expect(asked).toHaveLength(before);
 
     await send("PUT", "settings", { imageProvider: null, imageModel: null });
     expect(await say("bye")).not.toContain("generate_image");

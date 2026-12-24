@@ -175,7 +175,10 @@ export function liveryTools(deps: ToolDeps): ToolDefinition[] {
   };
 
   const reference = async (path: string) => {
-    const bytes = await new Bun.Image(inProject(path, false), { maxPixels: MAX_PIXELS })
+    let source = await Bun.file(inProject(path, false)).bytes();
+    // Bun.Image reads no TGA, and few image models do.
+    if (!imageType(source)) source = new Uint8Array(await encodeImage(await decodeImage(source)));
+    const bytes = await new Bun.Image(source, { maxPixels: MAX_PIXELS })
       .resize(MAX_REFERENCE_SIDE, MAX_REFERENCE_SIDE, { fit: "inside", withoutEnlargement: true })
       .png()
       .bytes();

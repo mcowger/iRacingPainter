@@ -34,6 +34,8 @@ const BUILTIN_SKILL = "iracing-livery-design";
 const HTTP_IDLE_MS = 120_000;
 /** A reply that stops arriving partway is not covered by that, so the run is aborted after this long. */
 const STALL_MS = 180_000;
+/** An image request has no stream to watch, so it is given up after this long. */
+const IMAGE_TIMEOUT_MS = 300_000;
 /** Long sessions are compacted at this many tokens, well before a large model's window: every request resends them. */
 const COMPACT_AT = 200_000;
 const MIN_RESERVE = 16_384; // pi's own, for models with small windows
@@ -48,6 +50,7 @@ export interface AgentDeps {
   engine: Engine;
   env: () => EngineEnv;
   stallMs?: number;
+  imageTimeoutMs?: number;
 }
 
 interface Run {
@@ -382,7 +385,10 @@ export class Agents {
         engine: this.deps.engine,
         env: this.deps.env,
         searchKey: () => models.searchKey(),
-        generateImages: chosen.image && ((context, options) => models.generateImages(context, options)),
+        generateImages:
+          chosen.image &&
+          ((context, options) =>
+            models.generateImages(context, { ...options, timeoutMs: this.deps.imageTimeoutMs ?? IMAGE_TIMEOUT_MS })),
         emit: (event) => this.emit(run, event),
       }),
     ];

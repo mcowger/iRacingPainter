@@ -87,6 +87,7 @@ function fill(
   const chosen = models.findIndex((m) => m.provider === provider && m.id === id);
   select.replaceChildren(new Option(none, ""), ...new Set(options));
   select.value = chosen < 0 ? "" : String(chosen);
+  return chosen >= 0;
 }
 
 function render(next: AiState) {
@@ -99,7 +100,12 @@ function render(next: AiState) {
     settings.model,
     models.length ? "Choose a model" : "Set up a provider first",
   );
-  fill(imageSelect, imageModels, settings.imageProvider, settings.imageModel, "None");
+  const { imageProvider, imageModel } = settings;
+  // A saved model that is gone stays selected, so that choosing None is a change that clears it.
+  if (!fill(imageSelect, imageModels, imageProvider, imageModel, "None") && imageModel) {
+    imageSelect.add(new Option(`${imageModel} (not available)`, "gone"));
+    imageSelect.value = "gone";
+  }
   thinkingSelect.value = settings.thinking;
   element("ai-search-set").hidden = !state.searchKey;
   if (document.activeElement !== customerInput) customerInput.value = settings.customerId;
