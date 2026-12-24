@@ -1,0 +1,356 @@
+/** One pi agent session per project: its chat and its runs. */
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { AssistantMessage, ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
+import {
+  type AgentSession, createAgentSession, createCodemodeExtension, DefaultResourceLoader, type SessionEntry,
+  SessionManager, SettingsManager,
+} from "@earendil-works/pi-coding-agent";
+// Bun embeds the file in a compiled binary and gives its path there.
+import quickjsWasm from "quickjs-wasi/quickjs.wasm" with { type: "file" };
+// Not exported by the package, but its Bun build needs it.
+import { setEmbeddedQuickJSWasmPath } from "../../node_modules/@earendil-works/pi-coding-agent/dist/config.js";
+import skill from "../livery/SKILL.md" with { type: "text" };
+import type { Engine, EngineEnv } from "../livery/types.ts";
+import { HttpError } from "../web/http.ts";
+import type { ChatEntry, ProjectEvent, Usage } from "./api.ts";
+import { imageContent, prunedImages } from "./images.ts";
+import type { Chosen, Models } from "./models.ts";
+import type { Meta, Projects } from "./projects.ts";
+import { liveryTools, readTool } from "./tools.ts";
+
+setEmbeddedQuickJSWasmPath(quickjsWasm as unknown as string);
+
+const BUILTIN_SKILL = "iracing-livery-design";
+/** A request that never answers is retried by pi after this long. */
+const HTTP_IDLE_MS = 120_000;
+/** A reply that stops arriving partway is not covered by that, so the run is aborted after this long. */
+const STALL_MS = 180_000;
+/** Long sessions are compacted at this many tokens, well before a large model's window: every request resends them. */
+const COMPACT_AT = 200_000;
+const MIN_RESERVE = 16_384; // pi's own, for models with small windows
+const MAX_CHAT_TEXT = 4000;
+/** Ends a user message that has uploads, naming them for the model and for the chat. */
+const ATTACHED = /\n*\[attached: (uploads\/[^\]]*)\]$/;
+
+export interface AgentDeps {
+  dir: string; // the AI dir
+  projects: Projects;
+  models: Models;
+  engine: Engine;
+  env: () => EngineEnv;
+  stallMs?: number;
+}
+
+interface Run {
+  id: string;
+  listeners: Set<(event: ProjectEvent) => void>;
+  session?: Promise<AgentSession>;
+  live?: AgentSession;
+  running: boolean;
+  stopped: boolean;
+  done: Promise<void>;
+  calls: Map<string, { name: string; summary: string }>;
+  heard: number; // when the session last reported anything
+}
+
+const summary = (args: Record<string, unknown>) =>
+  String(args.command ?? args.code ?? args.path ?? args.pattern ?? args.layer
+    ?? ((args.views ?? args.paths) as string[] | undefined)?.join(", ") ?? "").slice(0, 200);
+
+const textOf = (content: string | (TextContent | ImageContent | { type: string })[]) =>
+  typeof content === "string" ? content : content.flatMap((c) => c.type === "text" ? [(c as TextContent).text] : []).join("\n");
+
+function userEntry(message: Extract<Message, { role: "user" }>): ChatEntry {
+  const text = textOf(message.content);
+  const attached = ATTACHED.exec(text);
+  return {
+    id: `u${message.timestamp}`, role: "user", text: text.replace(ATTACHED, ""),
+    images: attached ? attached[1].split(", ") : [],
+  };
+}
+
+/** Nothing to show for a turn that only calls tools. */
+function assistantEntry(message: AssistantMessage): ChatEntry | undefined {
+  let text = textOf(message.content);
+  if (message.stopReason === "error")
+    text = [text, message.errorMessage ?? "the model request failed"].filter(Boolean).join("\n\n");
+  if (message.stopReason === "aborted") text = [text, "Stopped."].filter(Boolean).join("\n\n");
+  if (text) return { id: `a${message.timestamp}`, role: "assistant", text, images: [] };
+}
+
+function toolEntry(
+  id: string, call: { name: string; summary: string },
+  result?: { content: (TextContent | ImageContent)[]; details?: unknown }, error = false,
+): ChatEntry {
+  const text = result ? textOf(result.content) : "";
+  return {
+    id, role: "tool",
+    text: text.length > MAX_CHAT_TEXT ? `${text.slice(0, MAX_CHAT_TEXT)}…` : text,
+    images: (result?.details as { images?: string[] } | undefined)?.images ?? [],
+    tool: { ...call, done: result !== undefined, error },
+  };
+}
+
+function usageOf(entries: SessionEntry[]): Usage {
+  const total = { input: 0, output: 0, cost: 0 };
+  for (const entry of entries) {
+    const usage = entry.type === "message" ? (entry.message as Partial<AssistantMessage>).usage
+      : (entry as { usage?: AssistantMessage["usage"] }).usage;
+    if (!usage) continue;
+    total.input += usage.input + usage.cacheRead + usage.cacheWrite;
+    total.output += usage.output;
+    total.cost += usage.cost.total;
+  }
+  return total;
+}
+
+export class Agents {
+  private runs = new Map<string, Run>();
+
+  constructor(private deps: AgentDeps) {}
+
+  private run(id: string): Run {
+    let run = this.runs.get(id);
+    if (!run) {
+      run = { id, listeners: new Set(), running: false, stopped: false, done: Promise.resolve(), calls: new Map(), heard: 0 };
+      this.runs.set(id, run);
+    }
+    return run;
+  }
+
+  running(id: string) {
+    return this.runs.get(id)?.running ?? false;
+  }
+
+  private emit(run: Run, event: ProjectEvent) {
+    if (!run.listeners.size) return;
+    if (event.type === "entry") event.entry.text = this.deps.models.redact(event.entry.text);
+    if (event.type === "error") event.message = this.deps.models.redact(event.message);
+    for (const listener of run.listeners) listener(event);
+  }
+
+  private sessions(id: string) {
+    const dir = this.deps.projects.dir(id);
+    return SessionManager.continueRecent(dir, join(dir, "session"));
+  }
+
+  private manager(id: string) {
+    return this.runs.get(id)?.live?.sessionManager ?? this.sessions(id);
+  }
+
+  history(id: string): { transcript: ChatEntry[]; usage: Usage } {
+    const entries = this.manager(id).getBranch();
+    const chat = new Map<string, ChatEntry>();
+    const calls = new Map<string, { name: string; summary: string }>();
+    const add = (entry: ChatEntry | undefined) => entry && chat.set(entry.id, entry);
+    const messages = entries.flatMap((e) => e.type === "message" ? [e.message as Message] : []);
+    for (const [at, message] of messages.entries()) {
+      if (message.role === "user") add(userEntry(message));
+      else if (message.role === "assistant") {
+        // A failure that was retried: what came next speaks for it.
+        if (message.stopReason === "error" && messages[at + 1]?.role === "assistant") continue;
+        add(assistantEntry(message));
+        for (const part of message.content) {
+          if (part.type !== "toolCall") continue;
+          const call = { name: part.name, summary: summary(part.arguments) };
+          calls.set(part.id, call);
+          add(toolEntry(part.id, call));
+        }
+      } else if (message.role === "toolResult") {
+        const call = calls.get(message.toolCallId) ?? { name: message.toolName, summary: "" };
+        add(toolEntry(message.toolCallId, call, message, message.isError));
+      }
+    }
+    const secrets = this.deps.models.secrets();
+    const running = this.running(id);
+    const transcript = [...chat.values()];
+    for (const entry of transcript) {
+      entry.text = this.deps.models.redact(entry.text, secrets);
+      // A call without a result and nothing running was cut off.
+      if (entry.tool && !entry.tool.done && !running) Object.assign(entry.tool, { done: true, error: true });
+    }
+    return { transcript, usage: usageOf(entries) };
+  }
+
+  /** Call the listener with the status now and every later event; returns how to stop. */
+  watch(id: string, listener: (event: ProjectEvent) => void) {
+    const run = this.run(id);
+    listener({ type: "status", running: run.running, usage: usageOf(this.manager(id).getBranch()) });
+    run.listeners.add(listener);
+    return () => void run.listeners.delete(listener);
+  }
+
+  private status(run: Run) {
+    this.emit(run, { type: "status", running: run.running, usage: usageOf(this.manager(run.id).getBranch()) });
+  }
+
+  /** Start a run, or steer the one going. Resolves once the message is accepted. */
+  async send(meta: Meta, text: string, uploads: string[]) {
+    const { projects, models } = this.deps;
+    const images = await Promise.all(uploads.map(async (name) =>
+      imageContent(await projects.file(meta.id, `uploads/${name}`))));
+    const message = uploads.length ? `${text}\n\n[attached: ${uploads.map((n) => `uploads/${n}`).join(", ")}]` : text;
+    const chosen = await models.chosen();
+    await projects.touch(meta.id);
+    const run = this.run(meta.id);
+    if (run.running) {
+      if (run.stopped) throw new HttpError(409, "still stopping: send it again in a moment");
+      const session = await run.session!;
+      await session.steer(message, images);
+      return;
+    }
+    run.running = true;
+    run.stopped = false;
+    this.status(run);
+    run.done = (async () => {
+      let watchdog: Timer | undefined;
+      try {
+        const session = await (run.session ??= this.open(meta, run, chosen));
+        if (session.model?.provider !== chosen.model.provider || session.model.id !== chosen.model.id)
+          await session.setModel(chosen.model);
+        session.setThinkingLevel(chosen.thinking);
+        const { provider, id, contextWindow } = chosen.model;
+        session.settingsManager.applyOverrides({ compaction: { modelOverrides: {
+          [`${provider}/${id}`]: { reserveTokens: Math.max(MIN_RESERVE, contextWindow - COMPACT_AT) },
+        } } });
+        const stallMs = this.deps.stallMs ?? STALL_MS;
+        run.heard = Date.now();
+        watchdog = setInterval(() => {
+          // Tools may rightly be silent for long, and so may compaction.
+          if (run.calls.size || session.isCompacting || Date.now() - run.heard < stallMs) return;
+          clearInterval(watchdog);
+          this.emit(run, { type: "error", message: "the model stopped responding: send a message to continue" });
+          void session.abort();
+        }, Math.min(stallMs, 5000));
+        if (!run.stopped) await session.prompt(message, { images });
+      } catch (error) {
+        if (!run.live) run.session = undefined; // try again next time
+        console.error(`irpaint: agent: ${models.redact((error as Error).message)}`);
+        this.emit(run, { type: "error", message: (error as Error).message });
+      } finally {
+        clearInterval(watchdog);
+        run.running = false;
+        this.status(run);
+      }
+    })();
+  }
+
+  async stop(id: string) {
+    const run = this.runs.get(id);
+    if (!run?.running) return;
+    run.stopped = true;
+    const session = await run.session?.catch(() => undefined);
+    session?.clearQueue();
+    await session?.abort();
+    await run.done;
+  }
+
+  async forget(id: string) {
+    await this.stop(id);
+    const run = this.runs.get(id);
+    (await run?.session?.catch(() => undefined))?.dispose();
+    this.runs.delete(id);
+  }
+
+  async close() {
+    await Promise.all([...this.runs.keys()].map((id) => this.forget(id)));
+  }
+
+  private async resources(meta: Meta, settingsManager: SettingsManager) {
+    const { dir, projects } = this.deps;
+    const builtin = join(dir, "cache", "skills", BUILTIN_SKILL);
+    await mkdir(builtin, { recursive: true });
+    await writeFile(join(builtin, "SKILL.md"), skill as unknown as string);
+    const loader = new DefaultResourceLoader({
+      cwd: projects.dir(meta.id),
+      agentDir: join(dir, "agent"),
+      settingsManager,
+      // Only what is listed here: nothing installed for the user's own pi, or written into a project.
+      extensionFactories: [
+        createCodemodeExtension({ mode: "on" }),
+        (pi) => void pi.on("context", ({ messages }) => ({ messages: prunedImages(messages) })),
+      ],
+      noExtensions: true,
+      noSkills: true,
+      additionalSkillPaths: [builtin, join(dir, "skills")],
+      noPromptTemplates: true,
+      noThemes: true,
+      noContextFiles: true,
+      appendSystemPrompt: [],
+      systemPrompt: `You design iRacing car paints for the user of irpaint, who chats with you in a web page beside a live 3D view of the car.
+The current folder is the project "${meta.name}", for the car "${meta.car}". Read the ${BUILTIN_SKILL} skill before designing.
+You write ./design.ts; build_paint turns it into a paint and saves a version, which the page then shows on the car.
+The user's concept art is in ./uploads. Do not change anything under ./versions or ./session.
+The tools cover the work: project_info, describe_car, image_colors, view_image, read, and codemode to run several calls at once.
+There is no Python, Node or image command line tool to look for, and nothing outside the project folder and the skill is yours to read.
+The user sees your replies and renders, not your other files. Keep replies short.`,
+    });
+    await loader.reload();
+    return loader;
+  }
+
+  private async open(meta: Meta, run: Run, chosen: Chosen): Promise<AgentSession> {
+    const { dir, projects, models } = this.deps;
+    const cwd = projects.dir(meta.id);
+    const tools = [readTool(cwd), ...liveryTools({
+      meta, projects, engine: this.deps.engine, env: this.deps.env, emit: (event) => this.emit(run, event),
+    })];
+    const settingsManager = SettingsManager.inMemory({
+      images: { autoResize: false }, httpIdleTimeoutMs: HTTP_IDLE_MS,
+    });
+    const { session } = await createAgentSession({
+      cwd,
+      agentDir: join(dir, "agent"),
+      modelRuntime: models.runtime,
+      model: chosen.model,
+      thinkingLevel: chosen.thinking,
+      resourceLoader: await this.resources(meta, settingsManager),
+      sessionManager: this.sessions(meta.id),
+      settingsManager,
+      tools: ["bash", ...(process.platform === "win32" ? ["powershell"] : []), "edit", "write", "grep", "find", "ls",
+        "codemode", ...tools.map((t) => t.name)],
+      customTools: tools,
+    });
+    await session.bindExtensions({});
+    // Stored keys stay out of the session file, should a command print one.
+    const after = session.agent.afterToolCall;
+    session.agent.afterToolCall = async (context, signal) => {
+      const changed = await after?.(context, signal);
+      const secrets = models.secrets();
+      const content = (changed?.content ?? context.result.content).map((c) =>
+        c.type === "text" ? { ...c, text: models.redact(c.text, secrets) } : c);
+      return { ...changed, content };
+    };
+    session.subscribe((event) => {
+      run.heard = Date.now();
+      // Calls made by a codemode script are not in the session, so the chat shows only the script.
+      if ("parentToolCallId" in event && event.parentToolCallId) return;
+      if (event.type === "message_start" && event.message.role === "user") {
+        this.emit(run, { type: "entry", entry: userEntry(event.message) });
+      } else if ((event.type === "message_update" || event.type === "message_end") && event.message.role === "assistant") {
+        // A failure may yet be retried, so it is shown when the agent gives up (agent_end).
+        const entry = event.message.stopReason !== "error" && assistantEntry(event.message);
+        if (entry) this.emit(run, { type: "entry", entry });
+        if (event.type === "message_end") {
+          // The message is in the session only after its listeners have run.
+          queueMicrotask(() => this.status(run));
+        }
+      } else if (event.type === "agent_end" && !event.willRetry) {
+        const last = event.messages.at(-1);
+        const entry = last?.role === "assistant" && last.stopReason === "error" && assistantEntry(last);
+        if (entry) this.emit(run, { type: "entry", entry });
+      } else if (event.type === "tool_execution_start") {
+        const call = { name: event.toolName, summary: summary(event.args) };
+        run.calls.set(event.toolCallId, call);
+        this.emit(run, { type: "entry", entry: toolEntry(event.toolCallId, call) });
+      } else if (event.type === "tool_execution_end") {
+        const call = run.calls.get(event.toolCallId) ?? { name: event.toolName, summary: "" };
+        run.calls.delete(event.toolCallId);
+        this.emit(run, { type: "entry", entry: toolEntry(event.toolCallId, call, event.result, event.isError) });
+      }
+    });
+    run.live = session;
+    return session;
+  }
+}

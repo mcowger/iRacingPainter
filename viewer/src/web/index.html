@@ -9,19 +9,33 @@
 </head>
 <body>
   <aside>
+    <button id="ai-toggle" type="button" aria-pressed="false" hidden>✦ AI Assisted Creation</button>
     <div class="row">
       <select id="car" aria-label="Car"></select>
-      <label class="button icon" title="Upload paint"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg><input id="upload" type="file" accept=".tga,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.gif" aria-label="Upload paint" hidden></label>
+      <label class="button icon viewer-only" title="Upload paint"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg><input id="upload" type="file" accept=".tga,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.gif" aria-label="Upload paint" hidden></label>
       <button id="export" class="icon" type="button" title="Download image" aria-label="Download image"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12M7 11l5 5 5-5M4 20h16"/></svg></button>
     </div>
-    <p id="source" role="status"></p>
-    <div id="spec-row" class="row" hidden>
+    <p id="source" class="viewer-only" role="status"></p>
+    <div id="spec-row" class="row viewer-only" hidden>
       <p id="spec-source" role="status"></p>
       <button id="clear-spec" class="icon" type="button" title="Remove spec map" aria-label="Remove spec map">✕</button>
     </div>
-    <button id="save" type="button" hidden>Save to server</button>
+    <button id="save" class="viewer-only" type="button" hidden>Save to server</button>
 
-    <div id="browser">
+    <section id="ai-projects" class="ai-only" aria-label="Projects">
+      <h3>Projects</h3>
+      <ul id="ai-project-list"></ul>
+      <details id="ai-new">
+        <summary>New project</summary>
+        <form id="ai-new-form">
+          <input id="ai-new-name" type="text" placeholder="Name" aria-label="Project name" maxlength="80" required>
+          <select id="ai-new-car" aria-label="Project car"></select>
+          <button>Create project</button>
+        </form>
+      </details>
+    </section>
+
+    <div id="browser" class="viewer-only">
       <div class="bar">
         <div id="folder"></div>
         <label class="button icon toggle" title="Show all car folders"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h13v11H3zM7 8V5h5l2 2h7v9h-5"/></svg><input id="all-folders" type="checkbox" aria-label="Show all car folders"></label>
@@ -47,6 +61,16 @@
       <label class="slider">Tilt<input id="elevation" type="range" min="0" max="80" step="1"><output id="elevation-value"></output></label>
     </section>
 
+    <section id="ai-versions" class="ai-only" aria-label="Versions" hidden>
+      <h3>Versions</h3>
+      <p id="ai-no-versions" class="hint">Each successful build appears here.</p>
+      <ul id="ai-version-list"></ul>
+      <div id="ai-version-actions" class="row" hidden>
+        <button id="ai-restore" type="button" title="Make this version's design the current one"></button>
+        <a id="ai-download" class="button" download></a>
+      </div>
+    </section>
+
     <details open>
       <summary>More</summary>
       <select id="background" aria-label="Background"><option value="">Paint Shop background</option></select>
@@ -55,8 +79,8 @@
         <button id="get-detailed" type="button" hidden></button>
         <button id="update" type="button" hidden>Update car data</button>
       </div>
-      <label class="button" title="Downloads the .mip file iRacing reads.">Spec map TGA to .mip<input id="spec-mip" type="file" accept=".tga" hidden></label>
-      <p id="spec-status" class="hint" role="status"></p>
+      <label class="button viewer-only" title="Downloads the .mip file iRacing reads.">Spec map TGA to .mip<input id="spec-mip" type="file" accept=".tga" hidden></label>
+      <p id="spec-status" class="hint viewer-only" role="status"></p>
     </details>
   </aside>
   <main>
@@ -71,6 +95,37 @@
       </div>
     </div>
   </main>
+  <div id="divider" class="ai-only" role="separator" aria-orientation="horizontal" aria-label="Preview height" aria-valuemin="20" aria-valuemax="80" tabindex="0"></div>
+  <section id="ai-chat" class="ai-only" aria-label="Chat">
+    <header>
+      <button id="ai-settings" type="button" title="Model setup"></button>
+      <span id="ai-activity" role="status" hidden><span class="running"></span>Working…</span>
+      <span id="ai-usage" title="Tokens and cost of this project"></span>
+    </header>
+    <div id="ai-log"></div>
+    <form id="ai-composer">
+      <ul id="ai-attachments"></ul>
+      <textarea id="ai-text" rows="2" placeholder="Describe the paint, or ask for changes…" aria-label="Message"></textarea>
+      <div class="row">
+        <label class="button" title="Attach concept art">Attach images<input id="ai-files" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></label>
+        <span></span>
+        <button id="ai-stop" type="button" hidden>Stop</button>
+        <button id="ai-send">Send</button>
+      </div>
+    </form>
+  </section>
+
+  <dialog id="ai-setup" aria-label="Model setup">
+    <div class="row"><h3>Model setup</h3><button id="ai-setup-close" class="icon" type="button" aria-label="Close">✕</button></div>
+    <label>Model<select id="ai-model"></select></label>
+    <label>Thinking<select id="ai-thinking"><option value="off">Off</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+    <label>iRacing customer ID (optional, used in file names)<input id="ai-customer" type="text" inputmode="numeric" autocomplete="off"></label>
+    <p id="ai-setup-error" role="alert"></p>
+    <div id="ai-login" hidden></div>
+    <h3>Providers</h3>
+    <div id="ai-providers"></div>
+  </dialog>
+  <dialog id="ai-image" aria-label="Image"><img alt=""></dialog>
   <script type="module" src="./app.ts"></script>
 </body>
 </html>

@@ -295,8 +295,10 @@ async function main() {
 }
 
 try {
+  // A child process running a design for the web page; not a command.
+  if (process.env.IRPAINT_DESIGN_WORKER) await (await import("../livery/worker.ts")).runWorker();
   // The web server reads its own options.
-  if (process.argv.includes("--web")) await import("../web/server.ts");
+  else if (process.argv.includes("--web")) await import("../web/server.ts");
   else await main();
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);

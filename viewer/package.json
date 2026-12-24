@@ -8,15 +8,20 @@
     "pack": "bun pack.ts .stage ../dist/cars.irpack",
     "bake:full": "cd .. && uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/bake_pack.py viewer/.stage-full --screenshots",
     "pack:full": "bun pack.ts .stage-full ../captures/cars-full.irpack",
-    "compile": "bun build --compile src/cli/main.ts --outfile ../dist/irpaint",
+    "compile": "bun build --compile --root . src/cli/main.ts src/extensions/codemode/worker.ts --outfile ../dist/irpaint",
     "cars": "bun run bake && bun run pack && bun run bake:full && bun run pack:full",
     "publish-cars": "bash ../capture_tools/publish_cars.sh",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-coding-agent": "1.11.0",
     "@lunapaint/tga-codec": "^0.2.0",
-    "fast-png": "^8.0.0"
+    "ag-psd": "^34.2.8",
+    "fast-png": "^8.0.0",
+    "fflate": "^0.8.4",
+    "quickjs-wasi": "3.6.2"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",

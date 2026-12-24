@@ -11,9 +11,11 @@ import {
   findPack, latestDataUrl, MissingDataError,
 } from "../core/data.ts";
 import { decodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
-import { decodeSpec, specToMip } from "../core/mip.ts";
+import { specToMip } from "../core/mip.ts";
 import { type Car, Pack } from "../core/pack.ts";
 import { presets } from "../core/presets.ts";
+import type { Ai } from "../ai/routes.ts";
+import { compressed, HttpError, pixels, specPixels } from "./http.ts";
 import index from "./index.html";
 
 const HELP = `irpaint --web - live 3D previews of iRacing paints in the browser
@@ -29,6 +31,8 @@ Usage: irpaint --web [options]
                       with GitHub access to the captures, the page offers to download it
       --uploads <dir> where uploaded paints are saved on request
                       (default: uploads/ in the first root, or IRPAINT_UPLOADS)
+      --ai-dir <dir>  where AI projects, logins and skills are kept
+                      (default: IRPAINT_AI_DIR, or the folder of the data file)
   -p, --port <port>   default: 3000
       --host <addr>   default: 127.0.0.1; use 0.0.0.0 to reach it from other machines
   -h, --help
@@ -50,6 +54,7 @@ const { values } = parseArgs({
     data: { type: "string" },
     "detailed-data": { type: "string" },
     uploads: { type: "string" },
+    "ai-dir": { type: "string" },
     port: { type: "string", short: "p", default: "3000" },
     host: { type: "string", default: "127.0.0.1" },
     help: { type: "boolean", short: "h" },
@@ -146,12 +151,6 @@ async function updates() {
   return { data: newData, detailed: newDetailed };
 }
 
-class HttpError extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message);
-  }
-}
-
 const within = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
 const inside = (path: string) => roots.some((root) => within(path, root));
 
@@ -186,28 +185,6 @@ function car(id: string, from: Pack | undefined): Car {
   const found = from?.cars.find((c) => c.info.id === id);
   if (!found) throw new HttpError(404, `unknown car ${id}`);
   return found;
-}
-
-function compressed(bytes: Uint8Array, headers: Record<string, string> = {}): Response {
-  return new Response(Bun.gzipSync(bytes as Uint8Array<ArrayBuffer>, { level: 1 }), {
-    headers: { "content-type": "application/octet-stream", "content-encoding": "gzip", ...headers },
-  });
-}
-
-/** Decode a paint to plain RGB, so the browser needs no TGA or TIFF support. */
-async function pixels(bytes: Uint8Array): Promise<Response> {
-  const image = await decodeImage(bytes).catch((error) => {
-    throw new HttpError(422, `cannot read image: ${error.message}`);
-  });
-  return compressed(image.data, { "x-width": String(image.width), "x-height": String(image.height) });
-}
-
-/** Decode a spec map to plain RGBA. */
-async function specPixels(bytes: Uint8Array): Promise<Response> {
-  const spec = await decodeSpec(bytes).catch((error) => {
-    throw new HttpError(422, `cannot read spec map: ${error.message}`);
-  });
-  return compressed(spec.data, { "x-width": String(spec.width), "x-height": String(spec.height) });
 }
 
 /** Keep an uploaded paint, in a folder per car as iRacing lays out its own. */
@@ -407,6 +384,35 @@ async function api(request: Request, url: URL): Promise<Response> {
   throw new HttpError(404, "not found");
 }
 
+const aiDir = resolve(values["ai-dir"] || process.env.IRPAINT_AI_DIR || dirname(downloadTarget(values.data)));
+let ai: Promise<Ai> | undefined;
+
+/** AI mode, loaded and its folders made when the page first asks for it. */
+function aiRoutes() {
+  return ai ??= (async () => {
+    const [{ createAi }, engine] = await Promise.all([import("../ai/routes.ts"), import("../livery/index.ts")]);
+    const created = await createAi({
+      dir: aiDir,
+      engine,
+      env: (cache) => {
+        if (!data.pack) throw new HttpError(503, "the car data has not been downloaded yet");
+        return { pack: data.path, detailed: detailed.pack && detailed.path, cache };
+      },
+      hasCar: (id) => !!data.pack?.cars.some((c) => c.info.id === id),
+      hosts: process.env.IRPAINT_AI_HOSTS,
+    });
+    // Commands the agent started run in their own process groups, so they have to be stopped by hand.
+    for (const signal of ["SIGINT", "SIGTERM"] as const)
+      process.once(signal, () => {
+        void Promise.race([created.close(), Bun.sleep(3000)]).finally(() => process.exit(0));
+      });
+    return created;
+  })().catch((error) => {
+    ai = undefined;
+    throw error;
+  });
+}
+
 const server = Bun.serve({
   hostname: host,
   port,
@@ -424,6 +430,7 @@ const server = Bun.serve({
         const name = url.hostname.replace(/^\[|\]$/g, "");
         if (LOOPBACK.includes(host) && !LOOPBACK.includes(name) && !name.endsWith(".localhost"))
           throw new HttpError(403, "unexpected Host header");
+        if (url.pathname.startsWith("/api/ai/")) return await (await aiRoutes()).handle(request, url);
         return await api(request, url);
       } catch (error) {
         const status = error instanceof HttpError ? error.status : 500;
@@ -441,3 +448,5 @@ console.log(`uploaded paints can be saved to: ${uploads}`);
 if (!data.pack) console.log("no car data yet: open the page to download it, or run \"irpaint download\"");
 if (!LOOPBACK.includes(host))
   console.log("warning: anyone who can reach this port can view the images under those folders, and save and delete uploads");
+if (!LOOPBACK.includes(host))
+  console.log("warning: anyone who can reach this port can also run commands as this user and spend your model credit (AI mode)");
