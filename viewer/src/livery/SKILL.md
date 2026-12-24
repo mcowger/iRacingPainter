@@ -10,22 +10,32 @@ it into the paint and its spec map. Concept art the user uploaded is in `uploads
 
 ## Tools
 
-Use these instead of shell commands. There is no Python, Node or ImageMagick.
+These and the file tools are all there is. There is no shell, Python, Node or ImageMagick.
 
 | Tool | What it gives |
 |---|---|
-| `project_info` | the car, the concept art with sizes, and every version with its check results |
+| `save_note`, `delete_note`, `read_all_notes` | named notes on the design: colours, fonts, the user's likes and decisions |
+| `project_info` | the car, the notes, the concept art with sizes, and every version with its check results |
 | `describe_car` | extents, body widths, wheel arches, wings, number panels and the template's layer names; with `layer` (a pattern such as `sponsor`), where those layers sit on the car |
 | `image_colors` | size and dominant colours of an image or a part of it: take the palette of concept art from here, not by eye |
 | `view_image` | several images stacked at one width, optionally cropped: compare the concept with `ortho_view`, or zoom in |
-| `codemode` | a JavaScript script calling `tools.read`, `tools.bash`, `tools.edit`, `tools.project_info`, `tools.describe_car`, `tools.image_colors` and the file tools: batch calls and keep only what you need. The tools that show pictures are called directly |
+| `codemode` | a JavaScript script calling `tools.read`, `tools.write`, `tools.edit`, `tools.ls`, `tools.copy_file`, `tools.move_file`, `tools.delete_file`, `tools.project_info`, `tools.save_note`, `tools.delete_note`, `tools.read_all_notes`, `tools.describe_car`, `tools.image_colors` and `tools.search_fonts`: batch calls and keep only what you need. The tools that show pictures are called directly |
+| `read`, `write`, `edit`, `ls`, `find`, `grep` | files |
+| `copy_file`, `move_file` | copy or rename within the project, such as `versions/3/design.ts` back to `design.ts` |
+| `delete_file` | remove a file within the project |
+| `search_fonts` | Google Fonts families by name, category, weight or italic, most used first |
+| `text_to_shapes` | names, numbers and sponsors in any Google Font, as shapes like `trace_image` |
+| `edit_image` | crop, resize, blur, recolour, remove a background, composite: saves `exports/<name>.png`, which `lib.loadImage` reads |
+| `trace_image` | a logo or artwork as vector shapes: an SVG for the user and polygons for `design.ts` |
+| `diff_images` | where two images differ, such as before and after a change |
+| `export_collage` | renders and concept art in one picture the user can save |
 | `build_paint` | runs `design.ts`: check report, a contact sheet of the car, an overlay of missed texels, whatever the design printed. Saves a version |
 | `render_paint` | the last build from views you name (`front`, `rear`, `right`, `left`, `top`, `front-right`, `rear-left-mid`, `right-high`, ...) |
 | `ortho_view` | flat unlit side views of the last build, right over left, with rulers in car units |
 
 ## Workflow
 
-1. Call `project_info` and `describe_car`, read the concept art, and take its palette with `image_colors`.
+1. Call `project_info` (follow its notes) and `describe_car`, read the concept art, and take its palette with `image_colors`.
    One `codemode` script can do the data calls at once:
 
    ```js
@@ -114,6 +124,13 @@ Colours are `[r, g, b]`, 0..255. `AA` is the half width of a soft edge, about on
 | `await loadImage("uploads/logo.png")` | `{width, height, data}` RGBA |
 | `sampleImage(image, s, t)` | the image at fractions s (from left), t (from top) per texel; 4 values per texel, alpha 0 outside |
 | `layers`, `layer(path)` | template layer names, and the 2048x2048 mask of one |
+
+## Traced shapes and lettering
+
+`trace_image` and `text_to_shapes` write `exports/<name>.json`: `{width, height, shapes: [{color, points, holes}]}`, points as
+`[s, t]` fractions from the image's left and top, in drawing order. Use `width / height` to keep the proportions. Read it with
+`await Bun.file("exports/<name>.json").json()`, map the points into car units (`t` grows downwards,
+up grows upwards), and for each colour draw `lib.polygon(sheet, points)` then its holes with value 0.
 
 ## Rules
 

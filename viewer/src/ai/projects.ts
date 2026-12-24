@@ -1,4 +1,4 @@
-/** Projects on disk: <ai dir>/projects/<id>/ with design.ts, uploads/, session/, renders/ and versions/<n>/. */
+/** Projects on disk: <ai dir>/projects/<id>/ with design.ts, uploads/, session/, renders/, exports/ and versions/<n>/. */
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, extname, join, resolve, sep } from "node:path";
@@ -10,7 +10,7 @@ import type { Version } from "./api.ts";
 import { imageType, MAX_PIXELS } from "./images.ts";
 
 export const MAX_UPLOAD_IMAGE = 20 * 1024 * 1024;
-const SERVED = ["uploads", "versions", "renders"];
+const SERVED = ["uploads", "versions", "renders", "exports"];
 const EXTENSIONS: Record<string, string> = { ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp", ".gif": "gif" };
 
 export interface Meta {

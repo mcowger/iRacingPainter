@@ -3,15 +3,18 @@
  * session; those that only return data can also be called from codemode scripts.
  */
 import { constants, existsSync } from "node:fs";
-import { access, mkdir, stat } from "node:fs/promises";
-import { join, relative, resolve, sep } from "node:path";
-import { createReadToolDefinition, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { access, cp, mkdir, rename, rm, stat } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { createReadToolDefinition, type ToolDefinition, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { decodeImage, encodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
 import type { Rgb } from "../core/rgb.ts";
 import type { Engine, EngineEnv } from "../livery/types.ts";
 import type { ProjectEvent } from "./api.ts";
+import { collage, differences, trace } from "./artwork.ts";
 import { forModel, imageContent, imageType } from "./images.ts";
-import type { Meta, Projects } from "./projects.ts";
+import { editImage, MAX_EDIT_SIDE, type Operation, OPERATIONS } from "./imaging.ts";
+import { CATEGORIES, type FontQuery, type Lettering, lettering, searchFonts } from "./lettering.ts";
+import { type Meta, type Projects, readJson, writeJson } from "./projects.ts";
 
 export interface ToolDeps {
   meta: Meta;
@@ -32,10 +35,18 @@ interface Crop {
 const VIEW_WIDTH = 1600;
 const VIEW_GAP = 8; // between stacked images
 const MAX_VIEWED = 6;
+const MAX_COLLAGE = 12;
+const NOTES = "notes.json"; // by name
+const MAX_NOTES = 50; // every project_info repeats them all
+const MAX_NOTE = 1000; // characters
+const NOTE_NAME = { type: "string", pattern: "^[\\w -]{1,60}$", description: "Short topic, such as font or accent colour" };
+/** What the agent's copies and moves never touch: the record of its builds and chat. */
+const KEPT = ["versions", "session", "project.json"];
 
 const object = (properties: Record<string, unknown> = {}, required: string[] = []) =>
   ({ type: "object", properties, required });
 const string = (description: string) => ({ type: "string", description });
+const EXPORT_NAME = string("File name without extension: letters, digits, - and _");
 const fraction = { type: "number", minimum: 0, maximum: 1 };
 const CROP = {
   ...object({ left: fraction, top: fraction, width: fraction, height: fraction }, ["left", "top", "width", "height"]),
@@ -92,10 +103,61 @@ export function liveryTools({ meta, projects, engine, env, emit }: ToolDeps): To
     return join(dir, "renders", `${crypto.randomUUID()}.png`);
   };
 
-  /** A text result followed by images, which the chat shows too. */
-  const shown = async (text: string, images: string[]) => ({
+  /** A text result followed by images, which the chat shows too, with links to save the files in `save`. */
+  const shown = async (text: string, images: string[], save?: string[]) => ({
     content: [{ type: "text" as const, text }, ...await Promise.all(images.map((p) => imageContent(join(dir, p))))],
-    details: { images },
+    details: { images, save },
+  });
+
+  /** A path in the project folder; `change` also refuses the parts that are kept. */
+  const inProject = (path: string, change: boolean) => {
+    const full = resolve(dir, path);
+    const [top] = local(full).split("/");
+    if (!top || top === "..") throw new Error(`${path} is not inside the project folder`);
+    if (change && KEPT.includes(top)) throw new Error(`${top} must not be changed`);
+    return full;
+  };
+
+  /** A new path under exports/, so that files offered earlier in the chat stay as they were. */
+  const exportPath = async (name: string, extensions: string[]) => {
+    if (!/^[\w-]{1,80}$/.test(name)) throw new Error("name may hold only letters, digits, - and _");
+    await mkdir(join(dir, "exports"), { recursive: true });
+    for (let n = 1; ; n++) {
+      const stem = `exports/${n === 1 ? name : `${name}-${n}`}`;
+      if (!extensions.some((e) => existsSync(join(dir, stem + e)))) return stem;
+    }
+  };
+
+  /** Save outlines as an SVG for the user and polygons for design.ts, and show them. */
+  const saveOutlines = async (name: string, { svg, width, height, shapes, preview }: Awaited<ReturnType<typeof trace>>) => {
+    const stem = await exportPath(name, [".svg", ".json"]);
+    await Bun.write(join(dir, `${stem}.svg`), svg);
+    await Bun.write(join(dir, `${stem}.json`), JSON.stringify({ width, height, shapes }));
+    const shot = await scratch();
+    await Bun.write(shot, await encodeImage(preview));
+    return shown(`${stem}.svg and ${stem}.json: ${shapes.length} shapes, ${width}x${height}`, [local(shot)], [`${stem}.svg`]);
+  };
+
+  const transfer = (name: "copy_file" | "move_file", label: string, description: string): ToolDefinition => ({
+    name,
+    label,
+    description,
+    parameters: object({
+      from: string("Path in the project folder"), to: string("New path in the project folder"),
+      overwrite: { type: "boolean", description: "Replace the destination if it exists" },
+    }, ["from", "to"]),
+    outputSchema: DATA,
+    executionMode: "sequential",
+    execute: async (_id, params) => {
+      const { from, to, overwrite } = params as { from: string; to: string; overwrite?: boolean };
+      const source = inProject(from, name === "move_file");
+      const target = inProject(to, true);
+      if (!overwrite && existsSync(target)) throw new Error(`${to} exists: set overwrite to replace it`);
+      await mkdir(dirname(target), { recursive: true });
+      if (name === "move_file") await rename(source, target);
+      else await cp(source, target, { recursive: true });
+      return data({ from: local(source), to: local(target) });
+    },
   });
 
   const lastBuild = async () => {
@@ -103,6 +165,16 @@ export function liveryTools({ meta, projects, engine, env, emit }: ToolDeps): To
     if (!last) throw new Error("nothing is built yet: call build_paint first");
     return join(dir, "versions", String(last.n));
   };
+
+  const readNotes = async () => (await readJson<Record<string, string>>(join(dir, NOTES))) ?? {};
+  /** One change at a time, as a script may save several notes at once. */
+  const changeNotes = (change: (notes: Record<string, string>) => void) =>
+    withFileMutationQueue(join(dir, NOTES), async () => {
+      const notes = await readNotes();
+      change(notes);
+      await writeJson(join(dir, NOTES), notes);
+      return data(notes);
+    });
 
   const projectInfo = async () => {
     const uploads = await Promise.all((await projects.uploads(meta.id)).map(async (name) => {
@@ -114,17 +186,58 @@ export function liveryTools({ meta, projects, engine, env, emit }: ToolDeps): To
       n: v.n, design: `versions/${v.n}/design.ts`, missed: v.report.missed, mirrorMean: v.report.mirror.mean,
       sheet: v.previews[0],
     }));
-    return { name: meta.name, car: meta.car, hasDesign: existsSync(join(dir, "design.ts")), uploads, versions };
+    const notes = await readNotes();
+    return { name: meta.name, car: meta.car, hasDesign: existsSync(join(dir, "design.ts")), notes, uploads, versions };
   };
 
   return [
     {
       name: "project_info",
       label: "Project",
-      description: "The project's car, concept art with sizes, and versions with their check results, as JSON.",
+      description: "The project's car, your saved notes, concept art with sizes, and versions with their check results, as JSON.",
       parameters: object(),
       outputSchema: DATA,
       execute: async () => data(await projectInfo()),
+    },
+    {
+      name: "save_note",
+      label: "Save note",
+      description: "Remember one thing about this design, such as a colour the user likes, a font used or a decision. " +
+        "A note with the same name is replaced.",
+      parameters: object({ name: NOTE_NAME, note: { type: "string", minLength: 1, maxLength: MAX_NOTE } }, ["name", "note"]),
+      outputSchema: DATA,
+      executionMode: "sequential",
+      execute: async (_id, params) => {
+        const { name, note } = params as { name: string; note: string };
+        return changeNotes((notes) => {
+          if (!Object.hasOwn(notes, name) && Object.keys(notes).length >= MAX_NOTES)
+            throw new Error(`there are already ${MAX_NOTES} notes: delete or merge some`);
+          notes[name] = note;
+        });
+      },
+    },
+    {
+      name: "delete_note",
+      label: "Delete note",
+      description: "Forget a note that no longer holds.",
+      parameters: object({ name: NOTE_NAME }, ["name"]),
+      outputSchema: DATA,
+      executionMode: "sequential",
+      execute: async (_id, params) => {
+        const { name } = params as { name: string };
+        return changeNotes((notes) => {
+          if (!Object.hasOwn(notes, name)) throw new Error(`there is no note named ${name}`);
+          delete notes[name];
+        });
+      },
+    },
+    {
+      name: "read_all_notes",
+      label: "Read notes",
+      description: "All the notes on this design, by name, as JSON.",
+      parameters: object(),
+      outputSchema: DATA,
+      execute: async () => data(await readNotes()),
     },
     {
       name: "describe_car",
@@ -231,6 +344,147 @@ export function liveryTools({ meta, projects, engine, env, emit }: ToolDeps): To
           carId: meta.car, paint: join(build, "car.tga"), out: await scratch(), env: env(), signal,
         }));
         return shown(path, [path]);
+      },
+    },
+    transfer("copy_file", "Copy file", "Copy a file or folder within the project, such as an old version's design.ts back."),
+    transfer("move_file", "Move file", "Move or rename a file or folder within the project."),
+    {
+      name: "delete_file",
+      label: "Delete file",
+      description: "Delete a file or folder within the project.",
+      parameters: object({ path: string("Path in the project folder") }, ["path"]),
+      outputSchema: DATA,
+      executionMode: "sequential",
+      execute: async (_id, params) => {
+        const full = inProject((params as { path: string }).path, true);
+        await rm(full, { recursive: true });
+        return data({ deleted: local(full) });
+      },
+    },
+    {
+      name: "trace_image",
+      label: "Trace image",
+      exposure: "model-only",
+      description: "Trace a bitmap, such as a logo, into vector shapes. Writes an SVG for the user and a JSON of polygons " +
+        "(fractions of the image from its top left, largest first) for design.ts, and shows the traced result.",
+      parameters: object({
+        path: string("Image file"), name: EXPORT_NAME, crop: CROP,
+        colors: { type: "integer", minimum: 2, maximum: 32, description: "Colours to separate (default 8)" },
+      }, ["path", "name"]),
+      execute: async (_id, params) => {
+        const { path, name, crop, colors = 8 } = params as { path: string; name: string; crop?: Crop; colors?: number };
+        // Cropping and TGA decoding drop transparency, so a whole image of another kind is traced as it is.
+        const bytes = crop || /\.tga$/i.test(path)
+          ? await encodeImage(cropped(await load(path), crop), ".png")
+          : await Bun.file(resolve(dir, path)).bytes();
+        return saveOutlines(name, await trace(bytes, colors));
+      },
+    },
+    {
+      name: "search_fonts",
+      label: "Search fonts",
+      description: "Find Google Fonts families for text_to_shapes, the most used first, with their styles (400 is " +
+        "regular, 700i bold italic), as JSON.",
+      parameters: object({
+        query: string("Part of the family name, such as racing"),
+        category: { type: "string", enum: CATEGORIES },
+        weight: { type: "integer", minimum: 100, maximum: 900, description: "Only families with this weight" },
+        italic: { type: "boolean", description: "Only families with an italic" },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "Default 20" },
+      }),
+      outputSchema: DATA,
+      execute: async (_id, params, signal) => data(await searchFonts(params as FontQuery, env().cache, signal)),
+    },
+    {
+      name: "text_to_shapes",
+      label: "Lettering",
+      exposure: "model-only",
+      description: "Set a name, number or sponsor in any Google Font as vector shapes, in the same files as trace_image: " +
+        "an SVG for the user and a JSON of polygons for design.ts.",
+      parameters: object({
+        text: { type: "string", minLength: 1, maxLength: 100 },
+        font: string("Google Fonts family name, such as Racing Sans One or Montserrat"),
+        name: EXPORT_NAME,
+        weight: { type: "integer", minimum: 100, maximum: 900, description: "Default 400; must be one the family has" },
+        italic: { type: "boolean" },
+        letterSpacing: { type: "number", minimum: -0.2, maximum: 1, description: "Extra space between letters, in em" },
+        color: { type: "string", pattern: "^#[0-9a-fA-F]{6}$", description: "Default #000000" },
+      }, ["text", "font", "name"]),
+      execute: async (_id, params, signal) => {
+        const { name, color = "#000000", ...options } = params as unknown as Lettering & { name: string; color?: string };
+        return saveOutlines(name, await lettering(options, color, env().cache, signal));
+      },
+    },
+    {
+      name: "edit_image",
+      label: "Edit image",
+      exposure: "model-only",
+      description: "ImageMagick-style edits, applied in order to a copy and saved as exports/<name>.png, which design.ts " +
+        "can load and the user can save. Operations and their fields: crop (left, top, width, height as fractions); " +
+        `resize (width and/or height in pixels up to ${MAX_EDIT_SIDE}, keeping shape unless stretch); rotate (degrees); ` +
+        "flip_horizontal; flip_vertical; trim; blur and sharpen (sigma, radius); brightness_contrast (brightness, " +
+        "contrast, -100 to 100); modulate (brightness, saturation, hue in percent, 100 unchanged); grayscale; negate; " +
+        "posterize (levels); remove_background (fuzz percent: clears what connects to the corners); make_transparent " +
+        "(color, fuzz); replace_color (color, to, fuzz); flatten (color behind transparency); opacity (0 to 1); " +
+        "composite (path of an image laid on top; left, top, width as fractions).",
+      parameters: object({
+        path: string(`Image file (${PAINT_EXTENSIONS.join(" ")})`), name: EXPORT_NAME,
+        operations: {
+          type: "array", minItems: 1, maxItems: 20,
+          items: object({
+            op: { type: "string", enum: Object.keys(OPERATIONS) },
+            left: { type: "number" }, top: { type: "number" }, width: { type: "number" }, height: { type: "number" },
+            stretch: { type: "boolean" }, degrees: { type: "number" }, radius: { type: "number" }, sigma: { type: "number" },
+            brightness: { type: "number" }, contrast: { type: "number" }, saturation: { type: "number" }, hue: { type: "number" },
+            levels: { type: "integer", minimum: 2 }, color: string("Such as #ff0000"), to: string("Such as #ff0000"),
+            fuzz: { type: "number", minimum: 0, maximum: 100 }, opacity: fraction, path: string("Overlay image"),
+          }, ["op"]),
+        },
+      }, ["path", "name", "operations"]),
+      executionMode: "sequential",
+      execute: async (_id, params) => {
+        const { path, name, operations } = params as { path: string; name: string; operations: Operation[] };
+        const png = await editImage(resolve(dir, path), operations, (p) => resolve(dir, p));
+        const made = `${await exportPath(name, [".png"])}.png`;
+        await Bun.write(join(dir, made), png);
+        const { width, height } = await load(made);
+        return shown(`Saved ${made}: ${width}x${height}`, [made], [made]);
+      },
+    },
+    {
+      name: "diff_images",
+      label: "Compare images",
+      exposure: "model-only",
+      description: "Highlight in magenta where two images differ, such as two versions' previews or the concept and a " +
+        "side view. The second is stretched to the first's size.",
+      parameters: object({
+        first: string("Image file"), second: string("Image file"),
+        threshold: { ...fraction, description: "How different a pixel must be (default 0.1)" },
+      }, ["first", "second"]),
+      execute: async (_id, params) => {
+        const { first, second, threshold = 0.1 } = params as { first: string; second: string; threshold?: number };
+        const { share, image } = await differences(await load(first), await load(second), threshold);
+        const path = await scratch();
+        await Bun.write(path, await encodeImage(image));
+        return shown(`${(share * 100).toFixed(1)}% of pixels differ`, [local(path)]);
+      },
+    },
+    {
+      name: "export_collage",
+      label: "Design collage",
+      exposure: "model-only",
+      description: "Lay images, such as renders of the car and the concept art, out in one picture that the user can save.",
+      parameters: object({
+        paths: { type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_COLLAGE },
+        name: EXPORT_NAME,
+        columns: { type: "integer", minimum: 1, maximum: MAX_COLLAGE },
+      }, ["paths", "name"]),
+      execute: async (_id, params) => {
+        const { paths, name, columns } = params as { paths: string[]; name: string; columns?: number };
+        const image = await collage(await Promise.all(paths.map(load)), columns);
+        const path = `${await exportPath(name, [".png"])}.png`;
+        await Bun.write(join(dir, path), await encodeImage(image));
+        return shown(`Saved ${path}`, [path], [path]);
       },
     },
   ];

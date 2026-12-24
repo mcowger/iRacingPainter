@@ -25,11 +25,11 @@ AI mode and project management are web only. The CLI stays in the same program a
 | Audience | Any irpaint user, running it locally or in Docker |
 | Agent | `@earendil-works/pi-coding-agent` SDK, inside the irpaint binary |
 | Engine | TypeScript. No Python for users. |
-| Agent access | Full shell and files. Anyone who wants isolation runs it in Docker. |
+| Agent access | Files and livery tools, no shell. Anyone who wants isolation runs it in Docker. |
 | Models | Users bring an API key. The model must accept images. |
 | Login to irpaint | None |
 | Project | One paint for one car |
-| Docker | One image, moved to a base that has a shell |
+| Docker | One image, on a slim Debian base |
 
 ### Why the pi SDK
 
@@ -93,7 +93,7 @@ The Python scripts read meshes from the private captures repository. `cars.irpac
 
 ### Tools and skills
 
-The agent gets pi's normal file and shell tools, plus tools to measure the car, build, check and render. PowerShell is available on Windows.
+The agent gets pi's file tools and no shell, plus tools to measure the car, build, check and render, keep notes on the design, copy, move and delete files, edit images, set lettering in Google Fonts, trace bitmaps, compare images and export a design collage.
 
 The two skills in the liveries repository become one built-in skill, rewritten for these tools and `design.ts`. Two rules change:
 
@@ -134,7 +134,7 @@ Concept art and web pages can carry instructions aimed at the agent. Docker is t
 
 ## Docker
 
-The current image is distroless and has no shell. It moves to a slim Debian base with a shell and basic command-line tools, still running as a non-root user. That makes the image larger for people who only want the viewer.
+The image is a slim Debian base with ripgrep and fd for the agent's search tools, running as a non-root user. That makes the image larger for people who only want the viewer.
 
 It needs a persistent volume for projects, templates, logins and skills. The iRacing paint folder stays read-only.
 

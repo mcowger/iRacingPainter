@@ -9,6 +9,8 @@ import { forModel, prunedImages } from "../src/ai/images.ts";
 import { Models } from "../src/ai/models.ts";
 import { Projects } from "../src/ai/projects.ts";
 import { createAi } from "../src/ai/routes.ts";
+import * as opentype from "opentype.js";
+import { decodePicture } from "../src/livery/lib.ts";
 import { decodeImage, encodeImage } from "../src/core/image.ts";
 import type { Engine } from "../src/livery/types.ts";
 
@@ -21,8 +23,19 @@ const png = await encodeImage(rgb, ".png") as Uint8Array<ArrayBuffer>;
 const tga = new Uint8Array(18 + 1024 * 1024 * 3);
 tga.set([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 4, 24, 0x20]);
 
+// describe_car with a number as its layer takes that many milliseconds, standing in for a long tool call.
+const slow = { started: 0, stopped: 0 };
 const engine: Engine = {
-  describeCar: async (carId) => ({ carId }),
+  async describeCar(carId, _env, signal, layer) {
+    if (layer) {
+      slow.started++;
+      await new Promise<void>((done) => {
+        setTimeout(done, Number(layer));
+        signal?.addEventListener("abort", () => (slow.stopped++, done()));
+      });
+    }
+    return { carId };
+  },
   async buildPaint({ out }) {
     mkdirSync(out, { recursive: true });
     const write = (name: string, bytes: Uint8Array) => (writeFileSync(join(out, name), bytes), join(out, name));
@@ -37,7 +50,7 @@ const engine: Engine = {
 };
 
 /**
- * The model. The last user text picks what it does: "run <command>" calls bash, "tool <name> <json>" calls that
+ * The model. The last user text picks what it does: "slow <ms>" calls a tool that takes that long, "tool <name> <json>" calls that
  * tool, "build" writes design.ts and builds it, "stall" stops partway through its reply, anything else is echoed. After a tool result it answers with the user texts it has seen.
  */
 const requests: any[] = [];
@@ -63,7 +76,7 @@ const model = Bun.serve({
     let delta: object;
     const tool = /^tool (\w+) (.*)$/s.exec(asked);
     if (tool && !results) delta = call(tool[1], JSON.parse(tool[2]));
-    else if (asked.startsWith("run ") && !results) delta = call("bash", { command: asked.slice(4) });
+    else if (asked.startsWith("slow ") && !results) delta = call("describe_car", { layer: asked.slice(5) });
     else if (asked.split("\n")[0] === "build" && results === 0) delta = call("write", { path: "design.ts", content: "// design\n" });
     else if (asked.split("\n")[0] === "build" && results === 1) delta = call("build_paint", {});
     else delta = { content: `heard: ${users.map(text).join(" | ")}` };
@@ -119,14 +132,6 @@ const idle = (id: string) => until(async () => {
   return !project.running && project;
 });
 const last = (p: Project) => p.transcript.at(-1)!;
-const alive = (pidFile: string) => {
-  try {
-    process.kill(Number(readFileSync(pidFile, "utf8")), 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 beforeAll(async () => {
   expect((await send("PUT", "auth/fake", { apiKey: KEY })).status).toBe(200);
@@ -224,7 +229,7 @@ describe("ai", () => {
 
   test("a printed key is redacted from the chat and the session", async () => {
     const id = await create("secret");
-    await message(id, `run cat ${join(dir, "agent", "auth.json")}`);
+    await message(id, `tool read ${JSON.stringify({ path: join(dir, "agent", "auth.json") })}`);
     const project = await idle(id);
     expect(project.transcript.find((e) => e.tool)!.text).toContain("[redacted]");
     expect(JSON.stringify(project)).not.toContain(KEY);
@@ -234,28 +239,28 @@ describe("ai", () => {
 
   test("steers, stops with its child processes, and runs two projects at once", async () => {
     const [a, b] = [await create("a"), await create("b")];
-    const pid = join(scratch, "pid");
-    await message(a, `run echo $$ > ${pid}; sleep 30`);
-    await until(() => existsSync(pid) && readFileSync(pid, "utf8"));
+    const { started, stopped } = slow;
+    await message(a, "slow 30000");
+    await until(() => slow.started > started);
     await message(b, "hello from b");
     expect(last(await idle(b)).text).toBe("heard: hello from b");
     expect((await get(a)).running).toBe(true);
     expect((await send("POST", `projects/${a}/stop`)).status).toBe(204);
     expect((await get(a)).running).toBe(false);
-    await until(() => !alive(pid));
+    expect(slow.stopped).toBe(stopped + 1);
 
-    await message(a, "run sleep 1");
-    await until(async () => (await get(a)).transcript.some((e: ChatEntry) => e.tool?.summary === "sleep 1"));
+    await message(a, "slow 1000");
+    await until(async () => (await get(a)).transcript.some((e: ChatEntry) => e.tool?.summary === "1000"));
     await message(a, "make it blue");
     const steered = await idle(a);
-    expect(last(steered).text).toEndWith("run sleep 1 | make it blue");
+    expect(last(steered).text).toEndWith("slow 1000 | make it blue");
   }, 20_000);
 
   test("resumes after a restart that cut off a tool call", async () => {
     const id = await create("resume");
-    const pid = join(scratch, "pid2");
-    await message(id, `run echo $$ > ${pid}; sleep 30`);
-    await until(() => existsSync(pid) && readFileSync(pid, "utf8"));
+    const { started } = slow;
+    await message(id, "slow 30000");
+    await until(() => slow.started > started);
     // What a killed server leaves: the call in the session file, and no result.
     const sessions = join(dir, "projects", id, "session");
     const saved = readdirSync(sessions).map((n) => [n, readFileSync(join(sessions, n))] as const);
@@ -268,7 +273,7 @@ describe("ai", () => {
     expect(last(cut).tool).toMatchObject({ done: true, error: true });
     await message(id, "carry on");
     const resumed = await idle(id);
-    expect(last(resumed).text).toEndWith("sleep 30 | carry on");
+    expect(last(resumed).text).toEndWith("slow 30000 | carry on");
   }, 20_000);
 
   test("uploads must be images of bounded size under plain names", async () => {
@@ -285,8 +290,8 @@ describe("ai", () => {
 
   test("codemode scripts call the project's tools, without showing stored keys", async () => {
     const id = await create("scripted");
-    const code = `const info = await tools.project_info({}); const key = await tools.bash({ command: "cat ${join(dir, "agent", "auth.json")}" });
-      return [info.name, info.car, key.output];`;
+    const code = `const info = await tools.project_info({}); const key = await tools.read({ path: "${join(dir, "agent", "auth.json")}" });
+      return [info.name, info.car, key];`;
     await send("PUT", "auth/openai", { apiKey: KEY });
     await message(id, `tool codemode ${JSON.stringify({ code })}`);
     const tools = (await idle(id)).transcript.filter((e) => e.role === "tool");
@@ -296,6 +301,180 @@ describe("ai", () => {
     expect(tools[0].text).toContain("testcar");
     expect(tools[0].text).toContain("[redacted]");
     expect(tools[0].text).not.toContain(KEY);
+  });
+
+  test("the prompt names exactly the tools the model is given, and no shell", async () => {
+    const id = await create("prompted");
+    await message(id, "hello");
+    await idle(id);
+    const { tools, messages } = requests.at(-1);
+    const declared = tools.map((t: any) => t.function.name).sort();
+    const prompt = String(typeof messages[0].content === "string" ? messages[0].content : messages[0].content[0].text);
+    const listed = prompt.slice(prompt.indexOf("# Tools"), prompt.indexOf("Call only these")).match(/^- (\w+):/gm)!;
+    expect(listed.map((line) => line.slice(2, -1)).sort()).toEqual(declared);
+    expect(declared).not.toContain("bash");
+  });
+
+  test("files are copied and moved within the project, keeping versions and chat", async () => {
+    const id = await create("files");
+    const project = join(dir, "projects", id);
+    writeFileSync(join(project, "a.txt"), "one");
+    writeFileSync(join(project, "b.txt"), "two");
+    const run = async (name: string, args: object) => {
+      await message(id, `tool ${name} ${JSON.stringify(args)}`);
+      return (await idle(id)).transcript.filter((e) => e.role === "tool").at(-1)!.tool!.error;
+    };
+    expect(await run("copy_file", { from: "a.txt", to: "b.txt" })).toBe(true);
+    expect(await run("move_file", { from: "a.txt", to: "../escaped.txt" })).toBe(true);
+    expect(await run("move_file", { from: "project.json", to: "gone.json" })).toBe(true);
+    expect(await run("copy_file", { from: "a.txt", to: "versions/9/design.ts" })).toBe(true);
+    expect(readFileSync(join(project, "b.txt"), "utf8")).toBe("two");
+    expect(await run("copy_file", { from: "a.txt", to: "b.txt", overwrite: true })).toBe(false);
+    expect(await run("move_file", { from: "a.txt", to: "sub/c.txt" })).toBe(false);
+    expect(readFileSync(join(project, "b.txt"), "utf8")).toBe("one");
+    expect(readFileSync(join(project, "sub", "c.txt"), "utf8")).toBe("one");
+    expect(existsSync(join(project, "a.txt"))).toBe(false);
+  });
+
+  test("tracing, comparing and collages give pictures and files to save", async () => {
+    const id = await create("artwork");
+    const project = join(dir, "projects", id);
+    // A black square with a white hole, and the same without the hole.
+    const square = async (name: string, hole: boolean) => {
+      const data = new Uint8Array(64 * 64 * 3).fill(255);
+      for (let y = 8; y < 56; y++)
+        for (let x = 8; x < 56; x++) if (!hole || x < 24 || x >= 40 || y < 24 || y >= 40) data.fill(0, (y * 64 + x) * 3, (y * 64 + x) * 3 + 3);
+      writeFileSync(join(project, "uploads", name), await encodeImage({ width: 64, height: 64, data }, ".png"));
+      return `uploads/${name}`;
+    };
+    const [holed, solid] = [await square("holed.png", true), await square("solid.png", false)];
+    const run = async (name: string, args: object) => {
+      await message(id, `tool ${name} ${JSON.stringify(args)}`);
+      const entry = (await idle(id)).transcript.filter((e) => e.role === "tool").at(-1)!;
+      expect(entry.tool!.error).toBe(false);
+      return entry;
+    };
+
+    const traced = await run("trace_image", { path: holed, name: "mark", colors: 2 });
+    expect(traced.save).toEqual(["exports/mark.svg"]);
+    const { shapes } = await Bun.file(join(project, "exports", "mark.json")).json();
+    const black = shapes.find((s: any) => s.color === "#000000");
+    expect(black.holes).toHaveLength(1);
+    expect(Math.min(...black.points.map((p: number[]) => p[0]))).toBeCloseTo(8 / 64, 1);
+    expect((await call(`projects/${id}/file?path=exports/mark.svg`)).status).toBe(200);
+
+    // The hole is 16x16 of 64x64.
+    expect((await run("diff_images", { first: holed, second: solid })).text).toBe("6.3% of pixels differ");
+
+    const first = await run("export_collage", { paths: [holed, solid], name: "sheet" });
+    const again = await run("export_collage", { paths: [holed], name: "sheet" });
+    expect([first.save, again.save]).toEqual([["exports/sheet.png"], ["exports/sheet-2.png"]]);
+    const made = await decodeImage(await Bun.file(join(project, "exports", "sheet.png")).bytes());
+    expect([made.width, made.height]).toEqual([2 * 816 + 16, 832]);
+  }, 20_000);
+
+  test("edit_image applies its operations in order, and delete_file stays within the project", async () => {
+    const id = await create("editing");
+    const project = join(dir, "projects", id);
+    // A red square on white.
+    const data = new Uint8Array(64 * 64 * 3).fill(255);
+    for (let y = 16; y < 48; y++) for (let x = 16; x < 48; x++) data.set([255, 0, 0], (y * 64 + x) * 3);
+    writeFileSync(join(project, "uploads", "logo.png"), await encodeImage({ width: 64, height: 64, data }, ".png"));
+    const run = async (name: string, args: object) => {
+      await message(id, `tool ${name} ${JSON.stringify(args)}`);
+      return (await idle(id)).transcript.filter((e) => e.role === "tool").at(-1)!;
+    };
+
+    const made = await run("edit_image", {
+      path: "uploads/logo.png", name: "cut",
+      operations: [{ op: "remove_background" }, { op: "trim" }, { op: "resize", width: 16 }, { op: "replace_color", color: "#ff0000", to: "#0000ff" }],
+    });
+    expect(made.save).toEqual(["exports/cut.png"]);
+    const cut = await decodePicture(await Bun.file(join(project, "exports", "cut.png")).bytes());
+    expect([cut.width, cut.height]).toEqual([16, 16]);
+    expect([...cut.data.subarray(0, 4)]).toEqual([0, 0, 255, 255]);
+
+    const laid = await run("edit_image", {
+      path: "uploads/logo.png", name: "laid", operations: [{ op: "composite", path: "exports/cut.png", left: 0, top: 0, width: 0.25 }],
+    });
+    expect(laid.tool!.error).toBe(false);
+    const top = await decodePicture(await Bun.file(join(project, "exports", "laid.png")).bytes());
+    expect([...top.data.subarray(0, 3)]).toEqual([0, 0, 255]);
+    expect([...top.data.subarray(20 * 4, 20 * 4 + 3)]).toEqual([255, 255, 255]);
+
+    expect((await run("delete_file", { path: "versions" })).tool!.error).toBe(true);
+    expect((await run("delete_file", { path: "." })).tool!.error).toBe(true);
+    expect((await run("delete_file", { path: "exports/cut.png" })).tool!.error).toBe(false);
+    expect(existsSync(join(project, "exports", "cut.png"))).toBe(false);
+  }, 20_000);
+
+  test("text_to_shapes merges a glyph's overlapping strokes and keeps its holes", async () => {
+    // A downloaded font is kept in the cache, so one made here stands in for Google's. Its A is a square frame and
+    // a bar that overlaps the frame's right side.
+    const path = new opentype.Path();
+    const box = (left: number, bottom: number, right: number, top: number, hole = false) => {
+      const corners = [[left, bottom], [left, top], [right, top], [right, bottom]];
+      if (hole) corners.reverse();
+      corners.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
+      path.close();
+    };
+    box(0, 0, 600, 600);
+    box(200, 200, 400, 400, true);
+    box(500, 250, 900, 350);
+    const glyph = (name: string, unicode: number, outline: any) =>
+      new opentype.Glyph({ name, unicode, advanceWidth: 1000, path: outline });
+    const font = new opentype.Font({
+      familyName: "Fixture", styleName: "Regular", unitsPerEm: 1000, ascender: 800, descender: -200,
+      glyphs: [glyph(".notdef", 0, new opentype.Path()), glyph("A", 65, path)],
+    });
+    mkdirSync(join(dir, "cache", "fonts"), { recursive: true });
+    writeFileSync(join(dir, "cache", "fonts", "Fixture-400.ttf"), new Uint8Array(font.toArrayBuffer()));
+
+    const id = await create("lettered");
+    await message(id, `tool text_to_shapes ${JSON.stringify({ text: "A", font: "Fixture", name: "word", color: "#ff0000" })}`);
+    const made = (await idle(id)).transcript.filter((e) => e.role === "tool").at(-1)!;
+    expect(made.tool!.error).toBe(false);
+    expect(made.save).toEqual(["exports/word.svg"]);
+    const { shapes } = await Bun.file(join(dir, "projects", id, "exports", "word.json")).json();
+    expect(shapes.map((s: any) => [s.color, s.holes.length])).toEqual([["#ff0000", 1]]);
+  });
+
+  test("search_fonts filters the families and lists the most used first", async () => {
+    // The list is kept in the cache, so one written here stands in for Google's.
+    const family = (name: string, category: string, popularity: number, styles: string[]) =>
+      ({ family: name, category, popularity, fonts: Object.fromEntries(styles.map((s) => [s, {}])) });
+    mkdirSync(join(dir, "cache", "fonts"), { recursive: true });
+    writeFileSync(join(dir, "cache", "fonts", "families.json"), JSON.stringify([
+      family("Racing Two", "Display", 9, ["400", "700i"]), family("Racing One", "Display", 2, ["400"]),
+      family("Racing Sans", "Sans Serif", 1, ["700i"]), family("Other", "Display", 3, ["700i"]),
+    ]));
+    const id = await create("fonts");
+    const search = async (args: object) => {
+      await message(id, `tool search_fonts ${JSON.stringify(args)}`);
+      return JSON.parse((await idle(id)).transcript.filter((e) => e.role === "tool").at(-1)!.text);
+    };
+    const named = await search({ query: "racing", category: "Display" });
+    expect(named.fonts.map((f: any) => f.family)).toEqual(["Racing One", "Racing Two"]);
+    const bold = await search({ weight: 700, italic: true, limit: 2 });
+    expect([bold.matches, bold.fonts.map((f: any) => f.family)]).toEqual([3, ["Racing Sans", "Other"]]);
+  });
+
+  test("notes are saved by name, deleted, and come back with project_info", async () => {
+    const id = await create("noted");
+    const run = async (name: string, args: object) => {
+      await message(id, `tool ${name} ${JSON.stringify(args)}`);
+      return (await idle(id)).transcript.filter((e) => e.role === "tool").at(-1)!;
+    };
+    const notes = async () => JSON.parse((await run("project_info", {})).text).notes;
+    expect(await notes()).toEqual({});
+    // Saved at once by one script, none is lost.
+    const code = `await Promise.all([["font", "Arial"], ["accent", "#ff6600"], ["number", "7"]].map(([name, note]) => tools.save_note({ name, note })));`;
+    await run("codemode", { code });
+    await run("save_note", { name: "font", note: "Racing Sans One" });
+    await run("delete_note", { name: "number" });
+    expect((await run("delete_note", { name: "number" })).tool!.error).toBe(true);
+    expect(await notes()).toEqual({ font: "Racing Sans One", accent: "#ff6600" });
+    expect(JSON.parse((await run("read_all_notes", {})).text)).toEqual(await notes());
   });
 
   test("view_image stacks images into the chat, and image_colors names their colours", async () => {

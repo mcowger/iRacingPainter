@@ -17,10 +17,15 @@
   "dependencies": {
     "@earendil-works/pi-ai": "1.11.0",
     "@earendil-works/pi-coding-agent": "1.11.0",
+    "@imagemagick/magick-wasm": "^0.0.47",
     "@lunapaint/tga-codec": "^0.2.0",
     "ag-psd": "^34.2.8",
+    "clipper-lib": "^6.4.2",
     "fast-png": "^8.0.0",
     "fflate": "^0.8.4",
+    "imagetracerjs": "^1.2.6",
+    "opentype.js": "^2.0.2",
+    "pixelmatch": "^8.0.0",
     "quickjs-wasi": "3.6.2"
   },
   "devDependencies": {

@@ -69,12 +69,17 @@ function fill(row: HTMLElement, entry: ChatEntry, file: (path: string) => string
     return picture;
   }));
   images.hidden = !entry.images.length;
+  const saves = node("div", { className: "saves" }, ...(entry.save ?? []).map((path) => {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    return node("a", { href: file(path), download: name }, `Save ${name}`);
+  }));
+  saves.hidden = !entry.save?.length;
   if (entry.role === "tool") {
     const tool = entry.tool ?? { name: "tool", summary: entry.text, done: true, error: false };
     const open = row.querySelector("details")?.open ?? false;
     const mark = node("span", { className: `mark ${tool.error ? "failed" : tool.done ? "done" : "busy"}` });
     const summary = node("summary", {}, mark, node("b", {}, tool.name), node("span", {}, tool.summary));
-    row.replaceChildren(node("details", { open }, summary, node("pre", {}, entry.text)), images);
+    row.replaceChildren(node("details", { open }, summary, node("pre", {}, entry.text)), images, saves);
   } else if (entry.role === "user") row.replaceChildren(node("p", {}, entry.text), images);
   else row.replaceChildren(...markdown(entry.text), images);
 }

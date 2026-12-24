@@ -148,7 +148,8 @@ In a desktop-width browser, the web page can have an AI agent design a paint: de
 - Add a provider's API key in the page, then pick a model that accepts images. Nothing is sent to a provider until you pick one. You pay your provider for what it uses.
 - To send a provider's requests somewhere else, such as a proxy or gateway, check **Override endpoint** and enter a host name (`llm.example.com`, `http://localhost:4000`) to keep the provider's own path, or to a full base URL (`https://llm.example.com/v1`) to replace it.
 - A car's paint template is downloaded from iRacing when first used.
-- **The agent can run any command as the user running irpaint**, and irpaint has no login. Do not expose the port to anyone you do not trust. Text in concept art or web pages can also steer the agent; run it in Docker to limit what it can reach.
+- The agent has no shell, but **the `design.ts` it writes runs as the user running irpaint**, so it can still do anything that user can, and irpaint has no login. Do not expose the port to anyone you do not trust. Text in concept art or web pages can also steer the agent; run it in Docker to limit what it can reach.
+- The agent can set lettering in [Google Fonts](https://fonts.google.com) (downloaded when first used), edit images, trace artwork to SVG, compare images and put together a design collage; the chat offers these files to save.
 - Projects, keys and settings are kept in the folder of the data file (`--ai-dir` or `IRPAINT_AI_DIR` changes it). Your own [pi skills](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) go in `skills/` there.
 
 ### Backgrounds

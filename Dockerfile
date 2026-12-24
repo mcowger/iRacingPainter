@@ -18,10 +18,10 @@ FROM debian:bookworm-slim
 LABEL org.opencontainers.image.source="https://github.com/mcowger/iRacingPainter"
 LABEL org.opencontainers.image.licenses="MIT"
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl file jq ripgrep fd-find unzip \
+  && apt-get install -y --no-install-recommends ca-certificates ripgrep fd-find \
   && ln -s /usr/bin/fdfind /usr/local/bin/fd \
   && rm -rf /var/lib/apt/lists/* \
-  && useradd --uid 65532 --create-home --shell /bin/bash nonroot
+  && useradd --uid 65532 --create-home nonroot
 COPY --from=build /irpaint /usr/local/bin/irpaint
 # Mount the data file, or a volume to download it into, the paint folder, and volumes to keep saved uploads and AI projects.
 COPY --from=build --chown=nonroot:nonroot /data /data

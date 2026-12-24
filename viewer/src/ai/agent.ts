@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { AssistantMessage, ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import {
   type AgentSession, createAgentSession, createCodemodeExtension, DefaultResourceLoader, type SessionEntry,
-  SessionManager, SettingsManager,
+  SessionManager, SettingsManager, type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 // Bun embeds the file in a compiled binary and gives its path there.
 import quickjsWasm from "quickjs-wasi/quickjs.wasm" with { type: "file" };
@@ -17,6 +17,7 @@ import type { ChatEntry, ProjectEvent, Usage } from "./api.ts";
 import { imageContent, prunedImages } from "./images.ts";
 import type { Chosen, Models } from "./models.ts";
 import type { Meta, Projects } from "./projects.ts";
+import { PI_TOOLS, systemPrompt } from "./prompt.ts";
 import { liveryTools, readTool } from "./tools.ts";
 
 setEmbeddedQuickJSWasmPath(quickjsWasm as unknown as string);
@@ -55,7 +56,7 @@ interface Run {
 }
 
 const summary = (args: Record<string, unknown>) =>
-  String(args.command ?? args.code ?? args.path ?? args.pattern ?? args.layer
+  String(args.code ?? args.path ?? args.from ?? args.first ?? args.pattern ?? args.layer
     ?? ((args.views ?? args.paths) as string[] | undefined)?.join(", ") ?? "").slice(0, 200);
 
 const textOf = (content: string | (TextContent | ImageContent | { type: string })[]) =>
@@ -88,6 +89,7 @@ function toolEntry(
     id, role: "tool",
     text: text.length > MAX_CHAT_TEXT ? `${text.slice(0, MAX_CHAT_TEXT)}…` : text,
     images: (result?.details as { images?: string[] } | undefined)?.images ?? [],
+    save: (result?.details as { save?: string[] } | undefined)?.save,
     tool: { ...call, done: result !== undefined, error },
   };
 }
@@ -258,7 +260,7 @@ export class Agents {
     await Promise.all([...this.runs.keys()].map((id) => this.forget(id)));
   }
 
-  private async resources(meta: Meta, settingsManager: SettingsManager) {
+  private async resources(meta: Meta, settingsManager: SettingsManager, tools: ToolDefinition[]) {
     const { dir, projects } = this.deps;
     const builtin = join(dir, "cache", "skills", BUILTIN_SKILL);
     await mkdir(builtin, { recursive: true });
@@ -279,13 +281,7 @@ export class Agents {
       noThemes: true,
       noContextFiles: true,
       appendSystemPrompt: [],
-      systemPrompt: `You design iRacing car paints for the user of irpaint, who chats with you in a web page beside a live 3D view of the car.
-The current folder is the project "${meta.name}", for the car "${meta.car}". Read the ${BUILTIN_SKILL} skill before designing.
-You write ./design.ts; build_paint turns it into a paint and saves a version, which the page then shows on the car.
-The user's concept art is in ./uploads. Do not change anything under ./versions or ./session.
-The tools cover the work: project_info, describe_car, image_colors, view_image, read, and codemode to run several calls at once.
-There is no Python, Node or image command line tool to look for, and nothing outside the project folder and the skill is yours to read.
-The user sees your replies and renders, not your other files. Keep replies short.`,
+      systemPrompt: systemPrompt(meta, BUILTIN_SKILL, tools),
     });
     await loader.reload();
     return loader;
@@ -306,11 +302,10 @@ The user sees your replies and renders, not your other files. Keep replies short
       modelRuntime: models.runtime,
       model: chosen.model,
       thinkingLevel: chosen.thinking,
-      resourceLoader: await this.resources(meta, settingsManager),
+      resourceLoader: await this.resources(meta, settingsManager, tools),
       sessionManager: this.sessions(meta.id),
       settingsManager,
-      tools: ["bash", ...(process.platform === "win32" ? ["powershell"] : []), "edit", "write", "grep", "find", "ls",
-        "codemode", ...tools.map((t) => t.name)],
+      tools: [...Object.keys(PI_TOOLS), ...tools.map((t) => t.name)],
       customTools: tools,
     });
     await session.bindExtensions({});

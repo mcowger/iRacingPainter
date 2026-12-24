@@ -56,6 +56,7 @@ export interface ChatEntry {
   role: "user" | "assistant" | "tool";
   text: string;
   images: string[]; // project-relative paths
+  save?: string[]; // project-relative files offered to the user
   tool?: { name: string; summary: string; done: boolean; error: boolean };
 }
 
