@@ -53,7 +53,8 @@ A lefthook pre-commit hook (`lefthook.yml`) fixes and re-stages the staged files
 remaining lint warning or type error. `bun install` adds it, except when `CI` is set; then use
 `env -u CI bun install` in a fresh clone. Do not bypass it.
 
-Pushing a `v*` tag publishes a release and a Docker image.
+Pushing a `v*` tag publishes a release and a Docker image. Pushing a `capture-v*` tag publishes only
+`irpaint-capture.exe`, to the release named `capture`; keep that release from being "latest".
 
 ## Product rules
 
