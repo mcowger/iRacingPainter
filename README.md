@@ -139,7 +139,17 @@ In a folder of car paint folders, the file list shows only the selected car's fo
 
 An upload is only shown, unless you press **Save to server**. That keeps the file in `uploads/<car>/` inside the first `--root` folder (`--uploads` or `IRPAINT_UPLOADS` chooses another folder), where it is listed and reloaded like any other paint. An existing file is replaced only after you confirm. The **✕** beside a saved paint deletes it; files outside the uploads folder cannot be deleted from the page.
 
-Only paint images under the `--root` and uploads folders (default root: the current folder) can be opened. The server listens on this machine only; `--host 0.0.0.0` exposes it to the network, without any login, so anyone who can reach it can see those paints, and save and delete uploads.
+Only paint images under the `--root` and uploads folders (default root: the current folder) can be opened. The server listens on this machine only; `--host 0.0.0.0` exposes it to the network, without any login, so anyone who can reach it can see those paints, save and delete uploads, and use AI mode (see below).
+
+### AI Assisted Creation
+
+In a desktop-width browser, the web page can have an AI agent design a paint: describe it, attach concept art, and watch the car change as it works. Ask for changes in the chat; every build is kept as a version you can preview, restore or download (paint TGA, spec map TGA and `.mip`, previews and the design source). The command line has no AI features.
+
+- Add an API key or log in to a provider in the page, then pick a model that accepts images. Nothing is sent to a provider until you pick one. You pay your provider for what it uses.
+- A car's paint template is downloaded from iRacing when first used.
+- **The agent can run any command as the user running irpaint**, and irpaint has no login. Do not expose the port to anyone you do not trust. Text in concept art or web pages can also steer the agent; run it in Docker to limit what it can reach.
+- Projects, logins and settings are kept in the folder of the data file (`--ai-dir` or `IRPAINT_AI_DIR` changes it). Your own [pi skills](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) go in `skills/` there.
+- To reach AI mode by a host name other than `localhost` or an IP address, list it in `IRPAINT_AI_HOSTS` (comma separated).
 
 ### Backgrounds
 
@@ -158,7 +168,7 @@ docker compose up
 
 `git lfs pull` fetches `cars.irpack`. The container runs as user 65532, so that user must be able to read the paint folder; otherwise set `user:` in the compose file.
 
-Saved uploads are kept in the `/uploads` volume.
+Saved uploads are kept in the `/uploads` volume, and AI projects, templates and logins in the `/ai` volume.
 
 To have the container download the data itself, mount a volume at `/data` instead of the file (in Compose, `- irpaint-data:/data`, with `irpaint-data:` under a top-level `volumes:`), then use the button on the page.
 

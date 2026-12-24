@@ -1,0 +1,457 @@
+/** AI Assisted Creation: projects, versions and the chat that drives the agent. Server: src/ai. */
+import type { AiState, Project, ProjectEvent, ProjectSummary, Usage, Version } from "../ai/api.ts";
+import type { Rgb } from "../core/rgb.ts";
+import type { SpecMap } from "../core/spec.ts";
+import { clearChat, showEntry, showError, showNote } from "./ai-chat.ts";
+import { call, element, get, node } from "./ai-common.ts";
+import { openSetup, startSetup } from "./ai-setup.ts";
+
+/** What AI mode needs from the viewer. */
+export interface Viewer {
+  cars: { id: string; name: string }[];
+  /** Take over the preview, or give it back to what the viewer was showing. */
+  takeOver(on: boolean): void;
+  setCar(id: string): Promise<void>;
+  /** Swap the paint and spec map, leaving the camera alone; blank without arguments. */
+  show(paint?: Rgb, spec?: SpecMap): void;
+  readPixels(response: Response): Promise<Rgb>;
+}
+
+const POLL_MS = 3000; // for the running marks of projects that are not open
+const MIN_SPLIT = 20;
+const MAX_SPLIT = 80;
+
+const toggle = element<HTMLButtonElement>("ai-toggle");
+const projectList = element("ai-project-list");
+const newBox = element<HTMLDetailsElement>("ai-new");
+const newForm = element<HTMLFormElement>("ai-new-form");
+const newName = element<HTMLInputElement>("ai-new-name");
+const newCar = element<HTMLSelectElement>("ai-new-car");
+const carSelect = element<HTMLSelectElement>("car");
+const versionList = element("ai-version-list");
+const versionActions = element("ai-version-actions");
+const download = element<HTMLAnchorElement>("ai-download");
+const restoreButton = element<HTMLButtonElement>("ai-restore");
+const usageLine = element("ai-usage");
+const modelButton = element<HTMLButtonElement>("ai-settings");
+const form = element<HTMLFormElement>("ai-composer");
+const input = element<HTMLTextAreaElement>("ai-text");
+const fileInput = element<HTMLInputElement>("ai-files");
+const attachments = element("ai-attachments");
+const sendButton = element<HTMLButtonElement>("ai-send");
+const stopButton = element<HTMLButtonElement>("ai-stop");
+const activity = element("ai-activity");
+const divider = element("divider");
+const narrow = matchMedia("(max-width: 800px)");
+
+let viewer: Viewer;
+let projects: ProjectSummary[] = [];
+let project: Project | undefined; // the open one, once it has been read
+let openId: string | undefined;
+let events: EventSource | undefined;
+let pending: ProjectEvent[] | undefined; // events that arrived while the project was being read
+let shown: number | undefined; // version on the car
+let syncSerial = 0;
+let pixelSerial = 0;
+let poll: ReturnType<typeof setInterval> | undefined;
+/** Unsent text and attachments, per project. */
+const drafts = new Map<string, { text: string; files: File[] }>();
+
+const active = () => document.body.classList.contains("ai");
+const route = (id: string) => `projects/${encodeURIComponent(id)}`;
+const fileUrl = (id: string) => (path: string) => `/api/ai/${route(id)}/file?path=${encodeURIComponent(path)}`;
+const carName = (id: string) => viewer.cars.find((c) => c.id === id)?.name ?? id;
+const fail = (error: unknown) => {
+  console.error(error);
+  showError((error as Error).message);
+};
+
+function draft(id: string) {
+  let found = drafts.get(id);
+  if (!found) drafts.set(id, (found = { text: "", files: [] }));
+  return found;
+}
+
+// Projects
+
+function renderProjects() {
+  projectList.replaceChildren(...projects.map((p) => {
+    const running = p.running
+      ? node("span", { className: "running", title: "Running" }) : "";
+    const choose = node("button", { type: "button", className: "choose" },
+      node("span", {}, p.name, running), node("small", {}, carName(p.car)));
+    choose.setAttribute("aria-pressed", String(p.id === openId));
+    choose.addEventListener("click", () => open(p.id));
+    const remove = node("button", { type: "button", className: "delete", title: `Delete ${p.name}` }, "✕");
+    remove.setAttribute("aria-label", `Delete ${p.name}`);
+    remove.addEventListener("click", () => removeProject(p).catch(fail));
+    return node("li", {}, choose, remove);
+  }));
+}
+
+async function listProjects() {
+  const listed = (await get<ProjectSummary[]>("projects")).sort((a, b) => b.updated - a.updated);
+  // The open project's events are fresher than the list.
+  for (const p of listed) if (p.id === project?.id) p.running = project.running;
+  const summary = (all: ProjectSummary[]) => JSON.stringify(all.map((p) => [p.id, p.name, p.running]));
+  const same = summary(listed) === summary(projects);
+  projects = listed;
+  if (!same) renderProjects();
+}
+
+/** Forget the open project. */
+function close() {
+  if (openId) draft(openId).text = input.value;
+  events?.close();
+  events = undefined;
+  openId = project = shown = pending = undefined;
+  syncSerial++;
+  pixelSerial++;
+  input.value = "";
+  clearChat();
+  renderVersions();
+  renderStatus();
+  renderAttachments();
+}
+
+async function open(id: string) {
+  if (id === openId) return;
+  close();
+  openId = id;
+  localStorage.setItem("ai-project", id);
+  input.value = draft(id).text;
+  renderAttachments();
+  renderProjects();
+  showNote("Loading…");
+  viewer.show();
+  const car = projects.find((p) => p.id === id)?.car;
+  if (car) viewer.setCar(car).catch(fail);
+  events = new EventSource(`/api/ai/${route(id)}/events`);
+  events.onmessage = ({ data }) => {
+    const event = JSON.parse(data) as ProjectEvent;
+    if (pending) pending.push(event);
+    else if (project) handle(event);
+  };
+  events.onopen = () => sync(id); // also after a reconnection, to catch up on what was missed
+  await sync(id);
+}
+
+/** Read the open project, then apply what happened meanwhile. */
+async function sync(id: string) {
+  const serial = ++syncSerial;
+  pending ??= [];
+  try {
+    const found = await get<Project>(route(id));
+    if (serial !== syncSerial) return;
+    const first = !project;
+    const latest = found.versions.at(-1);
+    const previous = project?.versions.at(-1)?.n;
+    project = found;
+    if (first) {
+      if (found.transcript.length) clearChat();
+      else showNote("Describe the paint you want, or attach concept art.");
+    }
+    for (const entry of found.transcript) showEntry(entry, fileUrl(id));
+    renderStatus();
+    renderVersions();
+    if (latest && (first || latest.n !== previous)) preview(latest.n);
+    const queued = pending!;
+    pending = undefined;
+    queued.forEach(handle);
+  } catch (error) {
+    if (serial !== syncSerial) return;
+    pending = undefined;
+    if (!project) showNote("");
+    fail(error);
+  }
+}
+
+function handle(event: ProjectEvent) {
+  const current = project!;
+  if (event.type === "entry") {
+    if (!current.transcript.length) clearChat();
+    const at = current.transcript.findIndex((e) => e.id === event.entry.id);
+    if (at < 0) current.transcript.push(event.entry);
+    else current.transcript[at] = event.entry;
+    showEntry(event.entry, fileUrl(current.id));
+  } else if (event.type === "status") {
+    current.running = event.running;
+    current.usage = event.usage;
+    const listed = projects.find((p) => p.id === current.id);
+    if (listed && listed.running !== event.running) {
+      listed.running = event.running;
+      renderProjects();
+    }
+    renderStatus();
+  } else if (event.type === "version") {
+    const at = current.versions.findIndex((v) => v.n === event.version.n);
+    if (at < 0) current.versions.push(event.version);
+    else current.versions[at] = event.version;
+    renderVersions();
+    preview(event.version.n);
+  } else showError(event.message);
+}
+
+async function removeProject({ id, name }: ProjectSummary) {
+  if (!confirm(`Delete the project ${name}, with its design and versions? This cannot be undone.`)) return;
+  await call(route(id), "DELETE");
+  if (id === openId) {
+    close();
+    viewer.show();
+    showNote("Choose a project, or create one.");
+  }
+  drafts.delete(id);
+  await listProjects();
+}
+
+async function create() {
+  const name = newName.value.trim();
+  if (!name) return;
+  const made: ProjectSummary = await (await call("projects", "POST", { name, car: newCar.value })).json();
+  newName.value = "";
+  newBox.open = false;
+  projects = [made, ...projects.filter((p) => p.id !== made.id)];
+  renderProjects();
+  await open(made.id);
+}
+
+// Versions
+
+/** Put a version on the car. */
+async function preview(n: number) {
+  const id = openId;
+  if (!id) return;
+  const serial = ++pixelSerial;
+  shown = n;
+  renderVersions();
+  try {
+    const [paint, spec] = await Promise.all(["paint", "spec"].map(async (kind) =>
+      viewer.readPixels(await call(`${route(id)}/pixels?version=${n}&kind=${kind}`))));
+    if (serial === pixelSerial) viewer.show(paint, spec as SpecMap);
+  } catch (error) {
+    if (serial === pixelSerial) fail(error);
+  }
+}
+
+function describe({ n, created, report }: Version) {
+  const { missed, paintable, mirror } = report;
+  return `Version ${n}, ${new Date(created).toLocaleString()}\n` +
+    `${missed} of ${paintable} texels missed, left/right difference ${mirror.mean.toFixed(1)}`;
+}
+
+function renderVersions() {
+  const versions = project?.versions ?? [];
+  element("ai-versions").hidden = !project;
+  element("ai-no-versions").hidden = versions.length > 0;
+  versionList.replaceChildren(...versions.toReversed().map((version) => {
+    const button = node("button", { type: "button", title: describe(version) });
+    if (version.previews[0])
+      button.append(node("img", { src: fileUrl(project!.id)(version.previews[0]), alt: "", loading: "lazy" }));
+    button.append(node("span", {}, `v${version.n}`));
+    button.setAttribute("aria-pressed", String(version.n === shown));
+    button.addEventListener("click", () => preview(version.n));
+    return node("li", {}, button);
+  }));
+  versionActions.hidden = !project || shown === undefined;
+  if (!project || shown === undefined) return;
+  download.href = `/api/ai/${route(project.id)}/versions/${shown}/download`;
+  download.textContent = `Download v${shown}`;
+  restoreButton.textContent = `Restore v${shown}`;
+}
+
+async function restore() {
+  if (!openId || shown === undefined) return;
+  restoreButton.disabled = true;
+  try {
+    await call(`${route(openId)}/versions/${shown}/restore`, "POST");
+    restoreButton.textContent = "Restored";
+  } catch (error) {
+    fail(error);
+  } finally {
+    restoreButton.disabled = false;
+  }
+}
+
+// Chat
+
+const tokens = (n: number) => (n < 1000 ? String(n) : n < 1e6 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1e6).toFixed(2)}M`);
+const spent = ({ input, output, cost }: Usage) => `${tokens(input)} in · ${tokens(output)} out · $${cost.toFixed(cost < 1 ? 3 : 2)}`;
+
+function renderStatus() {
+  const running = project?.running ?? false;
+  usageLine.textContent = project ? spent(project.usage) : "";
+  activity.hidden = !running;
+  stopButton.hidden = !running;
+  sendButton.textContent = running ? "Steer" : "Send";
+  sendButton.title = running ? "Reaches the agent after its current step" : "";
+  sendButton.disabled = input.disabled = fileInput.disabled = !openId;
+}
+
+const previews = new Map<File, string>();
+
+function renderAttachments() {
+  const files = openId ? draft(openId).files : [];
+  attachments.replaceChildren(...files.map((file) => {
+    let src = previews.get(file);
+    if (!src) previews.set(file, (src = URL.createObjectURL(file)));
+    const remove = node("button", { type: "button", title: `Remove ${file.name}` }, "✕");
+    remove.addEventListener("click", () => {
+      files.splice(files.indexOf(file), 1);
+      release(file);
+      renderAttachments();
+    });
+    return node("li", { title: file.name }, node("img", { src, alt: file.name }), remove);
+  }));
+}
+
+function release(file: File) {
+  URL.revokeObjectURL(previews.get(file)!);
+  previews.delete(file);
+}
+
+function attach(files: Iterable<File>) {
+  if (!openId) return;
+  draft(openId).files.push(...[...files].filter((f) => f.type.startsWith("image/")));
+  renderAttachments();
+}
+
+const sending = new Set<string>();
+
+async function send() {
+  const id = openId;
+  if (!id || sending.has(id)) return;
+  const own = draft(id);
+  const text = input.value.trim();
+  const files = [...own.files];
+  if (!text && !files.length) return;
+  sending.add(id);
+  input.value = own.text = "";
+  try {
+    const uploads: string[] = [];
+    for (const file of files) {
+      const response = await call(`${route(id)}/uploads?name=${encodeURIComponent(file.name)}`, "POST", file);
+      uploads.push((await response.json()).name);
+    }
+    await call(`${route(id)}/message`, "POST", { text, uploads });
+    own.files = own.files.filter((f) => !files.includes(f));
+    files.forEach(release);
+    if (id === openId) renderAttachments();
+  } catch (error) {
+    // What was typed comes back, unless more has been typed since.
+    if (id === openId) {
+      input.value ||= text;
+      fail(error);
+    } else own.text ||= text;
+  } finally {
+    sending.delete(id);
+  }
+}
+
+// Mode
+
+function enter() {
+  if (active() || narrow.matches) return;
+  document.body.classList.add("ai");
+  toggle.setAttribute("aria-pressed", "true");
+  localStorage.setItem("ai-mode", "1");
+  viewer.takeOver(true);
+  carSelect.disabled = true;
+  poll = setInterval(() => listProjects().catch(console.error), POLL_MS);
+  showNote("Choose a project, or create one.");
+  renderStatus();
+  listProjects().then(() => {
+    if (!active() || openId) return;
+    const last = localStorage.getItem("ai-project");
+    const found = projects.find((p) => p.id === last) ?? projects[0];
+    newBox.open = !found;
+    if (found) return open(found.id);
+  }).catch(fail);
+}
+
+function leave(remember = true) {
+  if (!active()) return;
+  close();
+  clearInterval(poll);
+  document.body.classList.remove("ai");
+  toggle.setAttribute("aria-pressed", "false");
+  if (remember) localStorage.removeItem("ai-mode");
+  carSelect.disabled = false;
+  viewer.takeOver(false);
+}
+
+// Divider
+
+function split(percent: number) {
+  const kept = Math.max(MIN_SPLIT, Math.min(MAX_SPLIT, percent));
+  document.body.style.setProperty("--split", `${kept}%`);
+  divider.setAttribute("aria-valuenow", String(Math.round(kept)));
+  localStorage.setItem("ai-split", String(kept));
+}
+
+function listen() {
+  toggle.addEventListener("click", () => (active() ? leave() : enter()));
+  narrow.addEventListener("change", () => {
+    if (narrow.matches) leave(false);
+    else if (localStorage.getItem("ai-mode")) enter();
+  });
+  divider.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    divider.setPointerCapture(event.pointerId);
+  });
+  divider.addEventListener("pointermove", (event) => {
+    if (divider.hasPointerCapture(event.pointerId)) split((100 * event.clientY) / innerHeight);
+  });
+  divider.addEventListener("keydown", (event) => {
+    const step = { ArrowUp: -2, ArrowDown: 2 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    split(Number(divider.getAttribute("aria-valuenow")) + step);
+  });
+  newForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    create().catch(fail);
+  });
+  restoreButton.addEventListener("click", restore);
+  modelButton.addEventListener("click", openSetup);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    send();
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    send();
+  });
+  input.addEventListener("paste", (event) => attach(event.clipboardData?.files ?? []));
+  stopButton.addEventListener("click", () => {
+    if (openId) call(`${route(openId)}/stop`, "POST").catch(fail);
+  });
+  fileInput.addEventListener("change", () => {
+    attach(fileInput.files!);
+    fileInput.value = "";
+  });
+  document.addEventListener("drop", (event) => {
+    if (active()) attach(event.dataTransfer?.files ?? []);
+  });
+}
+
+function showModel({ settings, models }: AiState) {
+  const model = models.find((m) => m.provider === settings.provider && m.id === settings.model);
+  modelButton.textContent = model ? model.name : "Set up a model";
+  modelButton.classList.toggle("needed", !model);
+}
+
+/** Offer AI mode, if the server has it. */
+export async function startAi(from: Viewer) {
+  const response = await fetch("/api/ai/state").catch(() => undefined);
+  if (!response?.ok) return;
+  const state: AiState = await response.json();
+  viewer = from;
+  newCar.replaceChildren(...viewer.cars.map((car) => new Option(car.name, car.id)));
+  newCar.value = carSelect.value;
+  startSetup(state, showModel);
+  split(Number(localStorage.getItem("ai-split")) || 55);
+  listen();
+  toggle.hidden = false;
+  if (localStorage.getItem("ai-mode")) enter();
+}

@@ -5,7 +5,8 @@ services:
     init: true
     restart: unless-stopped
     ports:
-      # This machine only. Use "3000:3000" to share it on the network; there is no login.
+      # This machine only. Use "3000:3000" to share it on the network; there is no login, so anyone who can
+      # reach the port can run commands in this container and spend your AI model credit.
       - "127.0.0.1:3000:3000"
     volumes:
       - type: bind
@@ -23,6 +24,9 @@ services:
           create_host_path: false
       # Uploads saved from the web page.
       - irpaint-uploads:/uploads
+      # AI projects, car templates, model logins and your own skills.
+      - irpaint-ai:/ai
 
 volumes:
   irpaint-uploads:
+  irpaint-ai:

@@ -5,6 +5,7 @@ import { adjacentView, closestView } from "../core/presets.ts";
 import type { Rgb } from "../core/rgb.ts";
 import { type Geometry, MAX_ELEVATION, orbitCamera, SOURCES } from "../core/scene.ts";
 import type { SpecMap } from "../core/spec.ts";
+import { startAi } from "./ai.ts";
 import { cameraMap } from "./cameras.ts";
 import { Renderer } from "./gl.ts";
 
@@ -313,10 +314,50 @@ async function readPixels(response: Response): Promise<Rgb> {
   };
 }
 
+const BLANK: Rgb = { width: 1, height: 1, data: new Uint8Array([255, 255, 255]) };
+// The viewer's own paint and spec map, kept to bring back after AI mode has used the preview.
+const own = { paint: BLANK, spec: undefined as SpecMap | undefined, car: "" };
+let takenOver = false; // while AI mode has the preview
+
 function apply(image: Rgb) {
+  if (!takenOver) {
+    renderer.setPaint(image);
+    draw();
+  }
+  own.paint = image;
+  message.hidden = true;
+}
+
+function applySpec(image?: SpecMap) {
+  if (!takenOver) {
+    renderer.setSpec(image);
+    draw();
+  }
+  own.spec = image;
+}
+
+/** Show a paint without moving the camera; blank without arguments. */
+function showPaint(image = BLANK, specMap?: SpecMap) {
   renderer.setPaint(image);
+  renderer.setSpec(specMap);
   message.hidden = true;
   draw();
+}
+
+function takeOver(on: boolean) {
+  takenOver = on;
+  if (on) {
+    own.car = state.car!.id;
+    showPaint();
+    return;
+  }
+  showPaint(own.paint, own.spec);
+  if (state.car?.id !== own.car) loadCar(version(own.car)).catch(report);
+  saveLocation();
+}
+
+async function setCar(id: string) {
+  if (state.car?.id !== id && cars.some((c) => c.id === id)) await loadCar(version(id));
 }
 
 /** Read the file from the server; a file caught halfway through being saved is retried. */
@@ -408,8 +449,7 @@ async function loadSpec(serial: number, name: string, send: () => Promise<Respon
     const response = await send();
     const image: SpecMap = await readPixels(response);
     if (serial !== spec.serial) return;
-    renderer.setSpec(image);
-    draw();
+    applySpec(image);
     showSpecLine(`${name} · ${image.width}×${image.height} · ${upload ? "not saved" : new Date().toLocaleTimeString()}`);
     offerSave("spec", upload);
   } catch (error) {
@@ -443,8 +483,7 @@ function uploadSpec(file: File) {
 
 function clearSpec() {
   newSpec();
-  renderer.setSpec();
-  draw();
+  applySpec();
   showSpecLine("");
 }
 
@@ -568,7 +607,7 @@ function saveLocation() {
 }
 
 function writeLocation() {
-  if (!state.car) return;
+  if (!state.car || takenOver) return; // the address stays the viewer's
   const query = new URLSearchParams({ car: state.car.id });
   if (!detailedInput.checked) query.set("detailed", "0");
   if (paint.path) query.set("paint", paint.path);
@@ -673,7 +712,7 @@ document.addEventListener("dragover", (event) => event.preventDefault());
 document.addEventListener("drop", (event) => {
   event.preventDefault();
   const file = event.dataTransfer?.files[0];
-  if (file) upload(file);
+  if (file && !takenOver) upload(file); // AI mode takes drops as attachments
 });
 
 /** A button that has the server download a data file, then shows what arrived. */
@@ -717,7 +756,7 @@ async function offerUpdates() {
 
 async function start() {
   renderer = new Renderer(canvas);
-  renderer.setPaint({ width: 1, height: 1, data: new Uint8Array([255, 255, 255]) });
+  renderer.setPaint(BLANK);
   const listing = await (await request("/api/cars")).json();
   if (listing.missing) return offerDownload(listing.missing);
   offerUpdates().catch(report);
@@ -747,6 +786,7 @@ async function start() {
   if (wantedSpec) openSpec(wantedSpec);
   await loadCar(car);
   lock();
+  await startAi({ cars, takeOver, setCar, show: showPaint, readPixels });
 }
 
 // On a phone, only the car and paint controls start open.

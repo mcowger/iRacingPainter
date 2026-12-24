@@ -19,7 +19,7 @@ for platform in linux-x64 linux-arm64 macos-arm64 windows-x64; do
   mkdir "$dir"
   cp ../LICENSE "$dir"
   bun build --compile --target="bun-${platform/macos/darwin}" --define "IRPAINT_VERSION=\"$version\"" \
-    src/cli/main.ts --outfile "$dir/irpaint"
+    --root . src/cli/main.ts src/extensions/codemode/worker.ts --outfile "$dir/irpaint"
   if [ "$platform" = windows-x64 ]; then
     rm -f "$out/irpaint-$platform.zip"
     (cd "$dir" && zip -q "$out/irpaint-$platform.zip" ./*)
