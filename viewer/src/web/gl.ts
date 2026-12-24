@@ -167,7 +167,7 @@ void main() {
   color = vec4(total / weights, 1.0);
 }`;
 
-// preview.py: the paint on a captured view.
+// render.ts goldenImage: the paint on a captured view.
 const GOLDEN_FS = `${COMMON}${SPEC}
 uniform sampler2D white, black, paint, normals;
 uniform usampler2D coordinates;

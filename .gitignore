@@ -1,8 +1,6 @@
 /.omp/mcp.json
 /.env*
 !/.env.example
-__pycache__/
-*.pyc
 *contact-sheet*.png
 dist/*
 !dist/cars.irpack

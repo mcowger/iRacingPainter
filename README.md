@@ -53,28 +53,25 @@ Each was captured from 50 angles. For any other car, see [Add a car](#add-a-car)
 |---|---|
 | `viewer/` | the command-line renderer and web viewer |
 | `dist/cars.irpack` | the cars, in Git LFS, ready for the viewer. It holds no captured pictures: lighting and trim are averages of all 50 views, laid out on each car's surface |
-| `capture_tools/` | Python scripts that model captured cars and build `cars.irpack` |
+| `capture_tools/` | the list of cars, and scripts for worktrees and publishing the car data |
 | `captures/` | a submodule holding the Paint Shop captures and the models made from them |
 
-The captures are iRacing's artwork, so that submodule is a **private repository**. Everything in [Quick start](#quick-start) works without it. With access to it, run `git submodule update --init` (about 3.9 GB). In a `git worktree`, run `capture_tools/setup_worktree.sh` instead (Paseo does this itself): it shares the main checkout's captures rather than downloading them again. Without the captures, `preview.py`, `preview_angle.py` and `bake_pack.py` need cars you captured yourself, in the same layout: `captures/<paint folder>/`, with the model in its `mesh/` folder.
+The captures are iRacing's artwork, so that submodule is a **private repository**. Everything in [Quick start](#quick-start) works without it. With access to it, run `git submodule update --init` (about 3.9 GB). In a `git worktree`, run `capture_tools/setup_worktree.sh` instead (Paseo does this itself): it shares the main checkout's captures rather than downloading them again. Without the captures, `bun run bake` needs cars you captured yourself, in the same layout: `captures/<paint folder>/`, with the model in its `mesh/` folder.
 
 ### Which script does what
 
-Cars are captured on the iRacing PC by `irpaint-capture.exe` ([`viewer/src/capture`](viewer/src/capture)). The rest are in `capture_tools/`.
+Cars are captured on the iRacing PC by `irpaint-capture.exe` ([`viewer/src/capture`](viewer/src/capture)) and modeled by `bun run mesh` ([`viewer/src/mesh`](viewer/src/mesh)). Everything after that runs in `viewer/` with Bun.
 
 | Program | Purpose | Needs the iRacing PC |
 |---|---|---|
 | `irpaint-capture.exe` | Capture a car from 50 angles, or with `--spec` under test spec maps | yes |
-| `preview_angle.py` | Preview a paint from any angle | no |
-| `preview.py` | Preview a paint from one captured angle, more accurately | no |
-| `bake_pack.py`, `bake_lighting.py`, `bake_wheels.py` | Package the cars for the [compiled CLI and web viewer](#packaged-viewer-cli-and-web) | no |
-| `build_mesh.py` | Turn those captures into a 3D model | no |
-| `uv_patterns.py` | Decoding of the stripe paints, used by the scripts above | no |
-| `spec_fit.py` | Fit the viewer's spec map shading to those captures | no |
+| `bun run mesh` | Turn those captures into a 3D model | no |
+| `bun run bake`, `bake:full` | Package the cars for the [compiled CLI and web viewer](#packaged-viewer-cli-and-web) ([`viewer/src/bake`](viewer/src/bake)) | no |
+| `bun run spec-fit` | Fit the viewer's spec map shading to `--spec` captures ([`viewer/src/spec-fit`](viewer/src/spec-fit)) | no |
 
 ## Packaged viewer: CLI and web
 
-`cd viewer && bun install && bun run compile` makes `dist/irpaint`, which needs neither Python nor iRacing:
+`cd viewer && bun install && bun run compile` makes `dist/irpaint`, which does not need iRacing:
 
 | Command | What it is |
 |---|---|
@@ -101,7 +98,7 @@ dist/irpaint render livery.png --car 911 --background hangar --output hangar.jpg
 
 - Paints can be TGA, PNG, JPEG, WebP, BMP, TIFF or GIF. `--car` can be left out if the paint sits in a folder named after the car, as in iRacing's `paint` directory.
 - **Golden angles** (`--view`) are the captured camera positions. Presets are `front`, `front-right`, `right` and so on around the car, each also with `-mid` and `-high`, plus `top` and `default`. A preset is the nearest captured view, so `front` can be some degrees off dead ahead; `irpaint views` lists the real angles.
-- **Free angles** (`--azimuth`, `--elevation`) are interpolated, like `preview_angle.py`.
+- **Free angles** (`--azimuth`, `--elevation`) are interpolated between the captured ones.
 - `--sheet` puts several views in one image. `--json` gives machine-readable results and errors. Usage errors exit with 2, other errors with 1.
 - `--background garage`, `hangar` or `warehouse` puts the car in a [location](#backgrounds).
 
@@ -113,7 +110,7 @@ To see a paint with a spec map, give its TGA to `irpaint render --spec`, or in t
 dist/irpaint render car_123456.tga --car 911 --spec car_spec_123456.tga --output shiny.png
 ```
 
-The effect is an approximation, fitted to Paint Shop's renders of the 911 under uniform spec maps (`irpaint-capture.exe --spec`, then `spec_fit.py`). On a camera angle left out of the fit it was off by about 2 levels out of 255, and about 6 on spec values left out, mostly half-metallic ones. It cannot show sharp reflections of the surroundings in mirror-like finishes. Without a spec map, previews are unchanged.
+The effect is an approximation, fitted to Paint Shop's renders of the 911 under uniform spec maps (`irpaint-capture.exe --spec`, then `bun run spec-fit`). On a camera angle left out of the fit it was off by about 2 levels out of 255, and about 6 on spec values left out, mostly half-metallic ones. It cannot show sharp reflections of the surroundings in mirror-like finishes. Without a spec map, previews are unchanged.
 
 iRacing itself reads spec maps as `car_spec_<customer>.mip`, which it normally makes from the `.tga`. `irpaint` can make it without iRacing:
 
@@ -177,7 +174,7 @@ To have the container download the data itself, mount a volume at `/data` instea
 
 ### Development
 
-`bun run test`, `bun run typecheck`, `bun run lint` and `bun run format`, in `viewer/`, all use Bun's own tools. `src/core/render.ts` (software) and `src/web/gl.ts` (WebGL2) implement the same steps as `preview_angle.py`; change them together. After adding or rebuilding a car, run `bun run publish-cars "<commit message>"`. It runs `bun run cars`, commits and pushes the `captures` repository with `cars-full.irpack`, then commits `dist/cars.irpack` and the submodule here. `bun run cars` alone builds both files without committing. It bakes only cars whose captures, model, bake code or options changed since they were last baked; add `--force` to `bun run bake` or `bun run bake:full`, then pack, to bake them all again. `bun run dev` runs the web server from source and reloads it, and the open page, when the code changes. `bun install` adds a pre-commit hook that fixes lint and formatting in the staged files and requires them and the type check to pass.
+`bun run test`, `bun run typecheck`, `bun run lint` and `bun run format`, in `viewer/`, all use Bun's own tools. `src/core/render.ts` (software) and `src/web/gl.ts` (WebGL2) implement the same steps; change them together. After adding or rebuilding a car, run `bun run publish-cars "<commit message>"`. It runs `bun run cars`, commits and pushes the `captures` repository with `cars-full.irpack`, then commits `dist/cars.irpack` and the submodule here. `bun run cars` alone builds both files without committing. It bakes only cars whose captures, model, bake code or options changed since they were last baked; add `--force` to `bun run bake` or `bun run bake:full`, then pack, to bake them all again. `bun run dev` runs the web server from source and reloads it, and the open page, when the code changes. `bun install` adds a pre-commit hook that fixes lint and formatting in the staged files and requires them and the type check to pass.
 
 ### Releases
 
@@ -188,20 +185,18 @@ Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests
 ### How the base files were made
 
 1. `irpaint-capture.exe` temporarily replaces the car's paint with a series of colored stripe patterns, plus plain white and plain black, and takes a screenshot of each from the same camera position.
-2. The stripe colors at a screen pixel spell out which point of the paint file appears there. `uv_patterns.py` decodes them into a map from screen pixels to paint coordinates.
+2. The stripe colors at a screen pixel spell out which point of the paint file appears there. `bun run bake` decodes them into a map from screen pixels to paint coordinates.
 3. The white and black screenshots record the Paint Shop's lighting, along with the parts a paint doesn't cover, such as glass and tires.
 
 ### What it enables
 
-`preview.py` combines those files with any paint for the same car and writes a preview image in a few seconds. For the one livery compared with the Paint Shop's own render, the painted areas differed by about 3 levels out of 255 on average.
-
-`preview.py` can show any of the captured camera angles, but nothing in between. `build_mesh.py` turns the 50-view capture into a 3D model of the car, and `preview_angle.py` uses it to show a paint from any direction.
+A `car_<id>.tga` can then be previewed with `irpaint render`, without iRacing. For the one livery compared with the Paint Shop's own render at a captured angle, the painted areas differed by about 3 levels out of 255 on average. `bun run mesh` turns the 50-view capture into a 3D model of the car, which is used to show a paint from any direction.
 
 ### What the published pack leaves out
 
-`preview.py` and `preview_angle.py` use the captured pictures. `dist/cars.irpack` must not contain any, so `bake_lighting.py` averages all the views into textures on the car's surface, and draws each view's lighting from those. `bake_wheels.py` fits a turned surface to each wheel, so that its views line up and keep the lettering and spokes sharp. The floor shadow of the captured angles is a mix of blurred shadows of the car's shape, weighted to match the captures. Paint lands in the same place, but highlights are softer, trim is blurrier, glass is a dark tint, and thin parts such as antennas are missing. In some views the 911's windscreen is missing too.
+`dist/cars.irpack` must not contain any captured pictures, so the bake averages all the views into textures on the car's surface, and draws each view's lighting from those. It fits a turned surface to each wheel, so that its views line up and keep the lettering and spokes sharp. The floor shadow of the captured angles is a mix of blurred shadows of the car's shape, weighted to match the captures. Paint lands in the same place, but highlights are softer, trim is blurrier, glass is a dark tint, and thin parts such as antennas are missing. In some views the 911's windscreen is missing too.
 
-With the captures, `bun run cars` also builds `captures/cars-full.irpack`, with `bake_pack.py --screenshots`, which keeps the pictures for the best quality. Do not publish that file outside the private captures repository.
+With the captures, `bun run cars` also builds `captures/cars-full.irpack`, with `bun run bake:full`, which keeps the pictures for the best quality. Do not publish that file outside the private captures repository.
 
 The captures repository already has that file, and the viewer finds it there. Without a checkout, **Get detailed captures** on the web page, or `irpaint download --detailed`, fetches it beside `cars.irpack`, and the page later offers **Update detailed captures** when it differs. Both need a GitHub login that can read the captures repository: `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth login` on the server. With `--host 0.0.0.0`, anyone who can reach the page can make the server fetch the file and view it. The web page uses it by default; turn off **Detailed captures** under the car list for the regular data. The command line also uses it by default; `--no-detailed` or `--data` gives the regular data, and `--detailed` fails if the file is missing. The switch only appears when the file is present; `irpaint cars` also says whether it is. To keep the file elsewhere, set `IRPAINT_DETAILED_DATA`.
 
@@ -217,13 +212,13 @@ To test this, five views were left out of a trial model of each car, then predic
 | Rear, 66° up (`orbit3_05`) | 9.5 | 9.5 | 11.3 |
 | Low rear, 8° up (`orbit0_10`) | 13.5 | 15.7 | 28.0 |
 
-The liveries differ, so compare the cars only roughly. Glass, tires and trim are less accurate, at about 14 to 28. These figures are for `preview_angle.py`, not the published pack. The models in `captures/` use all 50 views.
+The liveries differ, so compare the cars only roughly. Glass, tires and trim are less accurate, at about 14 to 28. These figures are for rendering from the captured pictures, not the published pack. The models in `captures/` use all 50 views.
 
 ### Known limits
 
-- The Python previews do not apply spec maps. Some cars were captured with their owner's spec map in place, which tints their previews, with or without a spec map.
+- Some cars were captured with their owner's spec map in place, which tints their previews, with or without a spec map.
 - The car number, its panel, glass and tires come from the captures, so they are the same on every paint.
-- Edges are slightly jagged in `preview_angle.py`, and wheel arches and windows are rough.
+- Edges can be slightly jagged, and wheel arches and windows are rough.
 - Thin parts can be ragged or missing, such as the 911's wing supports and antennas and the P217's front splitter.
 - The P217 is weakest from low behind, with ragged edges around the rear wing and deck.
 - The 911 shows a pale gap at one edge of the windscreen from some front angles.
@@ -242,16 +237,15 @@ Have nothing covering Paint Shop on the iRacing PC, and leave its mouse and keyb
 
 2. Look through a few views in the output directory. The car should be visible, with no other window over it. Its ends may leave the frame in the higher views; that is expected.
 
-3. Build the model. This takes about two minutes.
+3. Build the model, in `viewer/`. This takes about a minute and a half.
 
    ```sh
-   uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/build_mesh.py \
-     captures/porsche992rgt3 --output captures/porsche992rgt3/mesh
+   bun run mesh ../captures/porsche992rgt3 --output ../captures/porsche992rgt3/mesh
    ```
 
    Check that it reports `posed 50 views`, with a mean error of about 0.2 px. The shadow overlap was 64% to 80% for the cars so far. A much lower value suggests bad captures: it was 43% when a window covered two views.
 
-4. Preview a paint from a few angles, and compare with the `reference.png` files if you captured them.
+4. Run `bun run cars`, then preview a paint from a few angles with `irpaint render`, and compare with the `reference.png` files if you captured them.
 
 5. Run `bun run publish-cars "feat: add <car>"` in `viewer/`. It adds the car to both data files of the [packaged viewer](#packaged-viewer-cli-and-web), commits and pushes the captures and model with `cars-full.irpack` in the `captures` repository, then commits `dist/cars.irpack` and the submodule here.
 
@@ -281,10 +275,10 @@ To accept a zip, unpack it into `captures/`, then continue from step 2 above.
 
 ## Requirements
 
-- `mise install` (Python, `uv`, Bun and `git-lfs`; see `mise.toml`)
+- `mise install` (Bun and `git-lfs`; see `mise.toml`)
 - `git lfs install --local && git lfs pull` once per clone, to fetch `cars.irpack`
 
-To capture cars, also a Windows PC with iRacing, with the requested car available in Paint Shop. To process captures, the Python packages from `capture_tools/requirements.txt`.
+To capture cars, also a Windows PC with iRacing, with the requested car available in Paint Shop.
 
 Do not commit `.env` or `.omp/mcp.json`.
 
@@ -314,44 +308,25 @@ The default is 50 views in five rings:
 
 The output directory holds:
 
-- `orbit<ring>_<view>/`: one folder per view, with `white.png`, `black.png`, `code0.png` … `code5.png`, and `reference.png` if requested. Any of these folders can be passed to `preview.py --captures`.
+- `orbit<ring>_<view>/`: one folder per view, with `white.png`, `black.png`, `code0.png` … `code5.png`, and `reference.png` if requested.
 - `white.tga`, `black.tga`, `code0.tga` … `code5.tga`: the paints that were shown
 - `metadata.json`: the car, capture settings, and the finished views in order, each with its total drag from the default view
 
 To add angles for every car, append rings to `ORBITS` in `viewer/src/capture/orbits.ts`. Changing or reordering the existing ones would stop older captures from being extended.
 
-## Preview a livery
-
-```sh
-uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/preview.py \
-  car_123456.tga --captures captures/porsche963gtp/orbit0_00 --output preview.png
-```
-
-Renders the livery from the captured angle without connecting to the iRacing PC. Glass, tires, and the car number come from the white capture. Custom spec maps (`car_spec_*.mip`) are not applied.
-
 ## Build a car mesh
 
 ```sh
-uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/build_mesh.py \
-  captures/porsche963gtp --output captures/porsche963gtp/mesh
+cd viewer
+bun run mesh ../captures/porsche963gtp --output ../captures/porsche963gtp/mesh
 ```
 
-Runs locally on the CPU, without iRacing, in about two minutes on 16 cores. Z is up; the scale is arbitrary. Writes:
+Runs locally on the CPU, without iRacing, using all cores (`--workers <count>` to limit them). Z is up, and the cameras orbit at a radius of 4.05 model units. Writes:
 
 - `mesh.obj`: the painted bodywork, with texture coordinates that match the paint file. Surfaces seen by fewer than two views, or only at steep angles, are left as holes.
 - `shell.obj`: a rougher closed shape of the whole car, including tires and glass
 - `cameras.json`: the camera position of each captured view, the floor height and the shadow direction
 - `outline_*.png` and `backdrop_*.png`: the car's outline in each view, and the scene without the car
-
-## Preview from any angle
-
-```sh
-uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/preview_angle.py \
-  car_123456.tga --model captures/porsche963gtp/mesh --captures captures/porsche963gtp \
-  --azimuth 45 --elevation 15 --output preview.png
-```
-
-`--azimuth` goes around the car: 0 is the front, 90 its right side, 180 the rear. `--elevation` is 0 to 80 degrees above the horizon. Lighting, glass and tires come from the nearest captured views, so they are approximate in between, and most approximate above about 66 degrees, the highest captured view. Use `preview.py` when a captured angle will do; it is more accurate.
 
 ## License
 

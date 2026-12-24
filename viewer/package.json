@@ -4,10 +4,11 @@
   "type": "module",
   "scripts": {
     "dev": "bun --watch src/web/server.ts --data ../dist/cars.irpack --root ..",
-    "bake": "cd .. && uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/bake_pack.py viewer/.stage",
+    "bake": "bun src/bake/main.ts .stage",
     "pack": "bun pack.ts .stage ../dist/cars.irpack",
-    "bake:full": "cd .. && uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/bake_pack.py viewer/.stage-full --screenshots",
+    "bake:full": "bun src/bake/main.ts .stage-full --screenshots",
     "pack:full": "bun pack.ts .stage-full ../captures/cars-full.irpack",
+    "mesh": "bun src/mesh/main.ts",
     "compile": "bun build --compile --root . src/cli/main.ts src/extensions/codemode/worker.ts --outfile ../dist/irpaint",
     "compile:capture": "bun build --compile --target=bun-windows-x64 --root . src/capture/main.ts --outfile ../dist/irpaint-capture.exe",
     "cars": "bun run bake && bun run pack && bun run bake:full && bun run pack:full",
@@ -15,7 +16,8 @@
     "test": "bun test",
     "typecheck": "bun check",
     "lint": "bun lint --no-script --fix",
-    "format": "bun fmt --no-script"
+    "format": "bun fmt --no-script",
+    "spec-fit": "bun src/spec-fit/main.ts"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.11.0",
@@ -35,7 +37,10 @@
     "@nut-tree-fork/libnut-win32": "2.7.5",
     "@tesseract.js-data/eng": "1.0.0",
     "@types/bun": "^1.5.0",
+    "colmap-wasm": "0.1.0",
+    "isosurface": "1.0.0",
     "lefthook": "^2.3.3",
+    "ml-matrix": "^6.15.1",
     "tesseract-wasm": "0.11.0"
   }
 }

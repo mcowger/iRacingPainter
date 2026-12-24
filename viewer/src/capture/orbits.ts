@@ -1,4 +1,4 @@
-// The orbit captures capture_tools/build_mesh.py reads.
+// The orbit captures src/mesh reads.
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";

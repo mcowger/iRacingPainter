@@ -13,9 +13,12 @@ line, a web server and, in the web page, **AI Assisted Creation**, where an agen
 | `viewer/src/web` | server (`server.ts`) and page (`app.ts`, `cameras.ts`, `gl.ts`, `ai*.ts`) |
 | `viewer/src/ai` | agent sessions, tools, system prompt, projects, model settings; `api.ts` is the server/page contract |
 | `viewer/src/livery` | paint engine for `design.ts`, and `SKILL.md`, the agent's design guide |
-| `viewer/src/capture` | `irpaint-capture.exe`, which captures a car on the iRacing PC; `capture_tools/uv_patterns.py` decodes its stripe paints, so change those together |
-| `viewer/test` | `bun test` |
-| `capture_tools` | Python that builds meshes and data from captures (needs the private `captures` submodule) |
+| `viewer/src/capture` | `irpaint-capture.exe`, which captures a car on the iRacing PC; `viewer/src/bake/uv.ts` decodes its stripe paints, so change those together |
+| `viewer/src/mesh` | builds a car mesh from a capture, in stages (`read`, `poses`, `surface`, `outlines`, `shell`); the units a stage repeats run in Bun Workers, so keep them independent |
+|`viewer/src/bake`|stages car data from captures and their meshes, in stages that run in Bun Workers|
+|`viewer/src/spec-fit`|fits `src/core/spec-model.json` to `--spec` captures; must agree with `src/core/spec.ts`|
+|`viewer/test`|`bun test`|
+|`capture_tools`|the list of cars, and scripts for worktrees and publishing car data|
 | `dist/cars.irpack` | car data, in Git LFS |
 
 ## Setup and commands
@@ -31,14 +34,16 @@ Use Bun 1.5 for everything; do not add Node, `tsc` or other test, lint or format
 | `bun run lint <files>` | lint and fix (`bun lint --fix`); without files, everything |
 | `bun run format <files>` | format in place (`bun fmt`, 120 columns from `bunfig.toml`) |
 | `bun test` | tests; those needing `dist/cars.irpack` are skipped without it |
+|`bun run mesh <captures> --output <dir>`|builds a car mesh from a capture (`--workers <n>`)|
+|`bun run bake` / `bake:full`|stages car data from `captures/` (private submodule)|
+|`bun run spec-fit <shots> <capture>`|fits the spec map model (`--validate` writes nothing)|
 | `bun run compile` | builds `dist/irpaint` |
 | `bun run compile:capture` | builds `dist/irpaint-capture.exe` (Windows x64) |
 | `bun run dev` | server with `--watch` |
 | `./release.sh <tag>` | release archives for all four platforms, into `dist/release` |
 
 After a change, run `typecheck`, `lint` and the tests that cover it, then `compile`: a bad import of a package can
-pass the type check and still fail to bundle. `src/core/render.ts`, `src/web/gl.ts` and
-`capture_tools/preview_angle.py` implement the same rendering steps; change them together.
+pass the type check and still fail to bundle. `src/core/render.ts` and `src/web/gl.ts` implement the same rendering steps; change them together.
 
 Let `bun fmt` and `bun lint --fix` make their own fixes: run `lint` and `format` rather than editing by hand, and
 fix only what they report and cannot fix. Formatting does not require retesting anything. `.prettierignore` leaves out the generated `src/core/spec-model.json`.

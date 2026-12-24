@@ -1,5 +1,5 @@
 // Paint Shop under uniform spec maps, to calibrate the viewer's spec map shading with
-// capture_tools/spec_fit.py. Each shot is <view>/<metallic>_<roughness>_<clearcoat>_<mask>-<paint>.png.
+// src/spec-fit. Each shot is <view>/<metallic>_<roughness>_<clearcoat>_<mask>-<paint>.png.
 // The views are orbit views, so a normal capture of the car gives the same pixels without a spec
 // map of yours.
 import { mkdir, rename } from "node:fs/promises";

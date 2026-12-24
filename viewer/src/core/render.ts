@@ -141,7 +141,7 @@ function relighter({ spec, geometry, normals }: Gloss, camera: Camera, { surface
   };
 }
 
-/** Apply the paint to a captured view, as preview.py does. */
+/** Apply the paint to a captured view. */
 function goldenImage(
   { uv, white, black }: GoldenLayers,
   view: ViewEntry,

@@ -1,4 +1,4 @@
-/** Package the directory written by bake_pack.py into one .irpack file. */
+/** Package the directory written by `bun run bake` into one .irpack file. */
 import { mkdirSync, readdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {

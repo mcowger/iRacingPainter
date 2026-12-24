@@ -1,4 +1,4 @@
-// Gray-code stripe paints, decoded later by capture_tools/uv_patterns.py; change them together.
+// Gray-code stripe paints, decoded by the bake stages in viewer/src/bake/uv.ts; change them together.
 // Each paint carries three stripe patterns, one per color channel. All-white and all-black paints
 // give the per-pixel reference levels used to read the stripes.
 import type { Picture } from "./image";

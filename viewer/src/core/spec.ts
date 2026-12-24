@@ -1,5 +1,5 @@
 /**
- * Spec maps in the preview: a small network, fitted to Paint Shop by capture_tools/spec_fit.py,
+ * Spec maps in the preview: a small network, fitted to Paint Shop by `bun run spec-fit`,
  * turns a painted pixel's light under no spec map into its light under the spec map's value.
  */
 import model from "./spec-model.json";
@@ -16,13 +16,24 @@ export interface SpecMap {
  * Weights then biases, one row per input and a last one of biases, with outputs padded to
  * whole texels of four for the GPU.
  */
-export const LAYERS = model.layers.map(({ inputs, outputs, data }) => {
-  const raw = new Float32Array(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)).buffer);
-  const padded = Math.ceil(outputs / 4) * 4;
-  const weights = new Float32Array((inputs + 1) * padded);
-  for (let row = 0; row <= inputs; row++) weights.set(raw.subarray(row * outputs, (row + 1) * outputs), row * padded);
-  return { inputs, outputs: padded, weights };
-});
+export interface ModelLayer {
+  inputs: number;
+  outputs: number;
+  data: string;
+}
+
+/** Decode a model file's layers, padding outputs to whole texels of four for the GPU. */
+export function decodeLayers(layers: ModelLayer[]) {
+  return layers.map(({ inputs, outputs, data }) => {
+    const raw = new Float32Array(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)).buffer);
+    const padded = Math.ceil(outputs / 4) * 4;
+    const weights = new Float32Array((inputs + 1) * padded);
+    for (let row = 0; row <= inputs; row++) weights.set(raw.subarray(row * outputs, (row + 1) * outputs), row * padded);
+    return { inputs, outputs: padded, weights };
+  });
+}
+
+export const LAYERS = decodeLayers(model.layers);
 
 /** Area-weighted normal of every vertex. */
 export function vertexNormals(position: Float32Array, index: Uint32Array): Float32Array {
