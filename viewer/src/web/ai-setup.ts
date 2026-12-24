@@ -4,6 +4,7 @@ import { call, element, get, node } from "./ai-common.ts";
 
 const dialog = element<HTMLDialogElement>("ai-setup");
 const modelSelect = element<HTMLSelectElement>("ai-model");
+const imageSelect = element<HTMLSelectElement>("ai-image-model");
 const thinkingSelect = element<HTMLSelectElement>("ai-thinking");
 const customerInput = element<HTMLInputElement>("ai-customer");
 const providerList = element("ai-providers");
@@ -65,25 +66,40 @@ function provider({ id, name, configured, apiKey }: AiState["providers"][number]
   return node("details", {}, summary, body);
 }
 
-function render(next: AiState) {
-  state = next;
-  const { settings, models, providers } = state;
+/** The models grouped by provider, after a first option that stands for none. */
+function fill(
+  select: HTMLSelectElement,
+  models: AiState["models"],
+  provider: string | null,
+  id: string | null,
+  none: string,
+) {
   const groups = new Map<string, HTMLOptGroupElement>();
   const options = models.map((model, i) => {
     let group = groups.get(model.provider);
     if (!group) {
-      const label = providers.find((p) => p.id === model.provider)?.name ?? model.provider;
+      const label = state.providers.find((p) => p.id === model.provider)?.name ?? model.provider;
       groups.set(model.provider, (group = node("optgroup", { label })));
     }
     group.append(new Option(model.name, String(i)));
     return group;
   });
-  const chosen = models.findIndex((m) => m.provider === settings.provider && m.id === settings.model);
-  modelSelect.replaceChildren(
-    new Option(models.length ? "Choose a model" : "Set up a provider first", ""),
-    ...new Set(options),
+  const chosen = models.findIndex((m) => m.provider === provider && m.id === id);
+  select.replaceChildren(new Option(none, ""), ...new Set(options));
+  select.value = chosen < 0 ? "" : String(chosen);
+}
+
+function render(next: AiState) {
+  state = next;
+  const { settings, models, imageModels, providers } = state;
+  fill(
+    modelSelect,
+    models,
+    settings.provider,
+    settings.model,
+    models.length ? "Choose a model" : "Set up a provider first",
   );
-  modelSelect.value = chosen < 0 ? "" : String(chosen);
+  fill(imageSelect, imageModels, settings.imageProvider, settings.imageModel, "None");
   thinkingSelect.value = settings.thinking;
   element("ai-search-set").hidden = !state.searchKey;
   if (document.activeElement !== customerInput) customerInput.value = settings.customerId;
@@ -105,6 +121,10 @@ function render(next: AiState) {
 modelSelect.addEventListener("change", () => {
   const model = state.models[Number(modelSelect.value)];
   if (modelSelect.value) save({ provider: model.provider, model: model.id });
+});
+imageSelect.addEventListener("change", () => {
+  const model = imageSelect.value ? state.imageModels[Number(imageSelect.value)] : undefined;
+  save({ imageProvider: model?.provider ?? null, imageModel: model?.id ?? null });
 });
 thinkingSelect.addEventListener("change", () => save({ thinking: thinkingSelect.value as Settings["thinking"] }));
 customerInput.addEventListener("change", () => save({ customerId: customerInput.value.trim() }));

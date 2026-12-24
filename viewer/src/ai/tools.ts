@@ -5,13 +5,14 @@
 import { constants, existsSync } from "node:fs";
 import { access, cp, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import type { AssistantImages, ImagesContext, ImagesOptions } from "@earendil-works/pi-ai";
 import { createReadToolDefinition, type ToolDefinition, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { decodeImage, encodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
 import type { Rgb } from "../core/rgb.ts";
 import type { Engine, EngineEnv } from "../livery/types.ts";
 import type { ProjectEvent } from "./api.ts";
 import { collage, differences, trace } from "./artwork.ts";
-import { forModel, imageContent, imageType } from "./images.ts";
+import { forModel, imageContent, imageType, MAX_PIXELS } from "./images.ts";
 import { editImage, MAX_EDIT_SIDE, type Operation, OPERATIONS } from "./imaging.ts";
 import { CATEGORIES, type FontQuery, type Lettering, lettering, searchFonts } from "./lettering.ts";
 import { type Meta, type Projects, readJson, writeJson } from "./projects.ts";
@@ -23,6 +24,8 @@ export interface ToolDeps {
   engine: Engine;
   env: () => EngineEnv;
   searchKey: () => string | undefined;
+  /** Set when the user picked an image model; without it there is no generate_image tool. */
+  generateImages?: (context: ImagesContext, options: ImagesOptions) => Promise<AssistantImages>;
   emit: (event: ProjectEvent) => void;
 }
 
@@ -42,6 +45,10 @@ const NOTES = "notes.json"; // by name
 const MAX_NOTES = 50; // every project_info repeats them all
 const MAX_NOTE = 1000; // characters
 const MAX_PAGE = 20_000; // characters of a fetched page in one result
+const MAX_REFERENCE_SIDE = 2048; // of an image sent to the image model
+const MAX_REFERENCES = 6;
+const ASPECT_RATIOS = ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"];
+const SIZES = ["1K", "2K", "4K"];
 const NOTE_NAME = {
   type: "string",
   pattern: "^[\\w -]{1,60}$",
@@ -115,7 +122,8 @@ function dominantColours({ width, height, data }: Rgb, count: number) {
     }));
 }
 
-export function liveryTools({ meta, projects, engine, env, searchKey, emit }: ToolDeps): ToolDefinition[] {
+export function liveryTools(deps: ToolDeps): ToolDefinition[] {
+  const { meta, projects, engine, env, searchKey, generateImages, emit } = deps;
   const dir = projects.dir(meta.id);
   const local = (path: string) => relative(dir, path).split(sep).join("/");
   const load = async (path: string) => decodeImage(await Bun.file(resolve(dir, path)).bytes());
@@ -165,6 +173,63 @@ export function liveryTools({ meta, projects, engine, env, searchKey, emit }: To
       [`${stem}.svg`],
     );
   };
+
+  const reference = async (path: string) => {
+    const bytes = await new Bun.Image(inProject(path, false), { maxPixels: MAX_PIXELS })
+      .resize(MAX_REFERENCE_SIDE, MAX_REFERENCE_SIDE, { fit: "inside", withoutEnlargement: true })
+      .png()
+      .bytes();
+    return { type: "image" as const, data: Buffer.from(bytes).toString("base64"), mimeType: "image/png" };
+  };
+
+  const imageTool = (generate: NonNullable<ToolDeps["generateImages"]>): ToolDefinition => ({
+    name: "generate_image",
+    label: "Generate image",
+    exposure: "model-only",
+    description:
+      "Make artwork with an image model from a text prompt, saved as exports/<name>.png, which design.ts can load. " +
+      "With references (images in the project) it edits them or follows their style. Each call costs the user money.",
+    parameters: object(
+      {
+        name: string("File name without extension"),
+        prompt: string("What to draw, or how to change the references"),
+        references: { type: "array", items: { type: "string" }, maxItems: MAX_REFERENCES },
+        aspect_ratio: { type: "string", enum: ASPECT_RATIOS },
+        size: { type: "string", enum: SIZES, description: "Resolution; not every model offers it" },
+      },
+      ["name", "prompt"],
+    ),
+    executionMode: "sequential",
+    execute: async (_id, params, signal) => {
+      const { name, prompt, references, aspect_ratio, size } = params as {
+        name: string;
+        prompt: string;
+        references?: string[];
+        aspect_ratio?: string;
+        size?: string;
+      };
+      await exportPath(name, [".png"]); // a bad name fails before anything is paid for
+      const input = [
+        { type: "text" as const, text: prompt },
+        ...(await Promise.all((references ?? []).map(reference))),
+      ];
+      const result = await generate({ input }, { aspectRatio: aspect_ratio, size, signal });
+      if (result.stopReason !== "stop") throw new Error(result.errorMessage ?? "the image model failed");
+      const made: string[] = [];
+      const sizes: string[] = [];
+      for (const part of result.output) {
+        if (part.type !== "image") continue;
+        const stem = await exportPath(name, [".png"]);
+        const png = await new Bun.Image(Buffer.from(part.data, "base64"), { maxPixels: MAX_PIXELS }).png().bytes();
+        await Bun.write(join(dir, `${stem}.png`), png);
+        const { width, height } = await new Bun.Image(png).metadata();
+        made.push(`${stem}.png`);
+        sizes.push(`${stem}.png: ${width}x${height}`);
+      }
+      if (!made.length) throw new Error("the image model returned no image");
+      return { ...(await shown(`Saved ${sizes.join(", ")}`, made, made)), usage: result.usage };
+    },
+  });
 
   const transfer = (name: "copy_file" | "move_file", label: string, description: string): ToolDefinition => ({
     name,
@@ -635,6 +700,7 @@ export function liveryTools({ meta, projects, engine, env, searchKey, emit }: To
         return shown(`Saved ${made}: ${width}x${height}`, [made], [made]);
       },
     },
+    ...(generateImages ? [imageTool(generateImages)] : []),
     {
       name: "diff_images",
       label: "Compare images",

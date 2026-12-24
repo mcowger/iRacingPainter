@@ -850,6 +850,62 @@ describe("ai", () => {
     expect((await get(id)).transcript.at(-1)!.text).toContain("hello | hello | hello | hello");
   });
 
+  test("an image model adds generate_image, sent to the provider's overridden endpoint", async () => {
+    const png = await new Bun.Image(await encodeImage({ width: 8, height: 4, data: new Uint8Array(96) })).png().bytes();
+    const asked: { path: string; body: Record<string, unknown> }[] = [];
+    let fails = false;
+    const images = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        const body = (await request.json()) as Record<string, unknown>;
+        asked.push({ path: new URL(request.url).pathname, body });
+        if (fails) return Response.json({ error: { message: "no credit left" } }, { status: 402 });
+        const data = [{ b64_json: Buffer.from(png).toString("base64"), media_type: "image/png" }];
+        return Response.json({ data, usage: { prompt_tokens: 5, completion_tokens: 7, cost: 0.25 } });
+      },
+    });
+    await send("PUT", "auth/openrouter", { apiKey: KEY });
+    const endpoints = { openrouter: { url: `http://127.0.0.1:${images.port}/gateway`, on: true } };
+    await send("PUT", "settings", { endpoints });
+    const { imageModels } = (await (await call("state")).json()) as AiState;
+    const imageModel = "black-forest-labs/flux.2-flex";
+    expect(imageModels.some((m) => m.provider === "openrouter" && m.id === imageModel)).toBe(true);
+
+    const id = await create("artwork");
+    const say = async (text: string) => {
+      await message(id, text);
+      await until(async () => !(await get(id)).running);
+      return requests.at(-1)!.tools.map((t) => t.function.name);
+    };
+    expect(await say("hello")).not.toContain("generate_image");
+
+    await send("PUT", "settings", { imageProvider: "openrouter", imageModel });
+    const args = { name: "mascot", prompt: "a fox", aspect_ratio: "16:9" };
+    expect(await say(`tool generate_image ${JSON.stringify(args)}`)).toContain("generate_image");
+    expect(asked[0].path).toBe("/gateway/images");
+    expect(asked[0].body).toMatchObject({ model: imageModel, prompt: "a fox", aspect_ratio: "16:9" });
+    const project = join(dir, "projects", id);
+    expect((await decodeImage(await Bun.file(join(project, "exports/mascot.png")).bytes())).width).toBe(8);
+    expect((await get(id)).usage.cost).toBeGreaterThan(0.25);
+
+    await say(`tool generate_image ${JSON.stringify({ ...args, references: ["exports/mascot.png"] })}`);
+    expect(asked[1].body.input_references).toHaveLength(1);
+    expect(existsSync(join(project, "exports/mascot-2.png"))).toBe(true);
+
+    await say(`tool generate_image ${JSON.stringify({ ...args, references: ["../../agent/auth.json"] })}`);
+    expect(asked).toHaveLength(2);
+    expect((await get(id)).transcript.map((e) => JSON.stringify(e)).join()).toContain("not inside the project");
+
+    fails = true;
+    await say(`tool generate_image ${JSON.stringify(args)}`);
+    expect(JSON.stringify((await get(id)).transcript)).toContain("no credit left");
+
+    await send("PUT", "settings", { imageProvider: null, imageModel: null });
+    expect(await say("bye")).not.toContain("generate_image");
+    await send("PUT", "settings", { endpoints: { openrouter: { url: "", on: false } } });
+    images.stop(true);
+  });
+
   test("a reply that stops partway is aborted and reported", async () => {
     const id = await create("stalled");
     const stream = (await call(`projects/${id}/events`)).body!.getReader();

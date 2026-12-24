@@ -1,7 +1,7 @@
 /** Settings, API keys and endpoints, all kept in <ai dir>/agent. Keys go in and never come out. */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Api, Model } from "@earendil-works/pi-ai";
+import type { Api, ImageApi, ImageModel, ImagesContext, ImagesOptions, Model } from "@earendil-works/pi-ai";
 import { bedrockProviderModule } from "@earendil-works/pi-ai/bedrock-provider";
 import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import { setBedrockProviderModule } from "@earendil-works/pi-ai/compat";
@@ -19,6 +19,7 @@ const THINKING = ["off", "low", "medium", "high"];
 export interface Chosen {
   model: Model<Api>;
   thinking: Settings["thinking"];
+  image?: ImageModel<ImageApi>;
 }
 
 export class Models {
@@ -41,12 +42,21 @@ export class Models {
 
   async settings(): Promise<Settings> {
     const saved = await readJson<Partial<Settings>>(join(this.dir, "irpaint.json"));
-    return { provider: null, model: null, thinking: "medium", customerId: "", endpoints: {}, ...saved };
+    return {
+      provider: null,
+      model: null,
+      thinking: "medium",
+      imageProvider: null,
+      imageModel: null,
+      customerId: "",
+      endpoints: {},
+      ...saved,
+    };
   }
 
   async change(changes: Partial<Settings>) {
     const next = await this.settings();
-    for (const key of ["provider", "model"] as const) {
+    for (const key of ["provider", "model", "imageProvider", "imageModel"] as const) {
       const value = changes[key];
       if (value === undefined) continue;
       if (value !== null && typeof value !== "string") throw new HttpError(400, `bad ${key}`);
@@ -95,17 +105,43 @@ export class Models {
       })),
     );
     const models = (await this.available()).map((m) => ({ provider: m.provider, id: m.id, name: m.name }));
-    return { settings: await this.settings(), providers, models, searchKey: !!this.searchKey() };
+    const imageModels = (await this.runtime.getAvailableOfType("image")).map((m) => ({
+      provider: m.provider,
+      id: m.id,
+      name: m.name,
+    }));
+    return { settings: await this.settings(), providers, models, imageModels, searchKey: !!this.searchKey() };
   }
 
   /** The model the user picked. Never a default, so nothing is sent to a provider they did not choose. */
   async chosen(): Promise<Chosen> {
-    const { provider, model, thinking, endpoints } = await this.settings();
+    const { provider, model, thinking } = await this.settings();
     if (!provider || !model) throw new HttpError(400, "choose a model in the settings first");
     const found = (await this.available()).find((m) => m.provider === provider && m.id === model);
     if (!found) throw new HttpError(400, "the chosen model is not available: pick another in the settings");
-    const endpoint = endpoints[provider];
-    return { model: endpoint?.on ? { ...found, baseUrl: redirect(found.baseUrl, endpoint.url) } : found, thinking };
+    return { model: await this.redirected(found), thinking, image: await this.imageModel() };
+  }
+
+  /** The image model the user picked, if any. */
+  private async imageModel(): Promise<ImageModel<ImageApi> | undefined> {
+    const { imageProvider, imageModel } = await this.settings();
+    if (!imageProvider || !imageModel) return;
+    const available = await this.runtime.getAvailableOfType("image", imageProvider);
+    const found = available.find((m) => m.id === imageModel);
+    if (!found) throw new HttpError(400, "the chosen image model is not available: pick another in the settings");
+    return this.redirected(found);
+  }
+
+  async generateImages(context: ImagesContext, options: ImagesOptions) {
+    const model = await this.imageModel();
+    if (!model) throw new Error("no image model is set up");
+    return this.runtime.generateImages(model, context, options);
+  }
+
+  /** The model at the endpoint that overrides its provider's, if one does. */
+  private async redirected<T extends { provider: string; baseUrl: string }>(model: T): Promise<T> {
+    const endpoint = (await this.settings()).endpoints[model.provider];
+    return endpoint?.on ? { ...model, baseUrl: redirect(model.baseUrl, endpoint.url) } : model;
   }
 
   private provider(id: string) {

@@ -55,6 +55,7 @@ interface Run {
   listeners: Set<(event: ProjectEvent) => void>;
   session?: Promise<AgentSession>;
   live?: AgentSession;
+  imaging?: boolean; // whether the session was opened with generate_image
   running: boolean;
   stopped: boolean;
   done: Promise<void>;
@@ -262,6 +263,15 @@ export class Agents {
       await session.steer(message, images);
       return;
     }
+    // A session's tools are fixed when it opens, so one opened with or without an image model is opened anew.
+    if (run.session && run.imaging !== !!chosen.image) {
+      const old = run.session;
+      run.session = run.live = undefined;
+      void old.then(
+        (session) => session.dispose(),
+        () => {},
+      );
+    }
     run.running = true;
     run.stopped = false;
     this.status(run);
@@ -372,6 +382,7 @@ export class Agents {
         engine: this.deps.engine,
         env: this.deps.env,
         searchKey: () => models.searchKey(),
+        generateImages: chosen.image && ((context, options) => models.generateImages(context, options)),
         emit: (event) => this.emit(run, event),
       }),
     ];
@@ -460,6 +471,7 @@ export class Agents {
       }
     });
     run.live = session;
+    run.imaging = !!chosen.image;
     return session;
   }
 }

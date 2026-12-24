@@ -27,6 +27,8 @@ export interface Settings {
   provider: string | null;
   model: string | null;
   thinking: "off" | "low" | "medium" | "high";
+  imageProvider: string | null; // of the model the agent makes artwork with; null for none
+  imageModel: string | null;
   customerId: string; // empty for plain file names
   endpoints: Record<string, { url: string; on: boolean }>; // by provider id; url is a host or base URL, used while on
 }
@@ -35,6 +37,7 @@ export interface AiState {
   settings: Settings;
   providers: { id: string; name: string; configured: boolean; apiKey: boolean }[];
   models: { provider: string; id: string; name: string }[]; // image-capable models of configured providers
+  imageModels: AiState["models"]; // image generators of configured providers
   searchKey: boolean; // whether web searches use a Tavily key
 }
 

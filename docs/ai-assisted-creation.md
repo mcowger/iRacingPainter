@@ -26,7 +26,7 @@ AI mode and project management are web only. The CLI stays in the same program a
 | Agent | `@earendil-works/pi-coding-agent` SDK, inside the irpaint binary |
 | Engine | TypeScript. No Python for users. |
 | Agent access | Files and livery tools, no shell. Anyone who wants isolation runs it in Docker. |
-| Models | Users bring an API key. The model must accept images. |
+| Models | Users bring an API key. The model must accept images. An image model is optional; with one set, the agent can generate and edit artwork. |
 | Login to irpaint | None |
 | Project | One paint for one car |
 | Docker | One image, on a slim Debian base |
