@@ -207,7 +207,8 @@ export class Agents {
       let watchdog: Timer | undefined;
       try {
         const session = await (run.session ??= this.open(meta, run, chosen));
-        if (session.model?.provider !== chosen.model.provider || session.model.id !== chosen.model.id)
+        const { model } = chosen;
+        if (session.model?.provider !== model.provider || session.model.id !== model.id || session.model.baseUrl !== model.baseUrl)
           await session.setModel(chosen.model);
         session.setThinkingLevel(chosen.thinking);
         const { provider, id, contextWindow } = chosen.model;

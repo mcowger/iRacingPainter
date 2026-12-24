@@ -26,14 +26,14 @@ AI mode and project management are web only. The CLI stays in the same program a
 | Agent | `@earendil-works/pi-coding-agent` SDK, inside the irpaint binary |
 | Engine | TypeScript. No Python for users. |
 | Agent access | Full shell and files. Anyone who wants isolation runs it in Docker. |
-| Models | Users bring an API key or a login pi supports. The model must accept images. |
+| Models | Users bring an API key. The model must accept images. |
 | Login to irpaint | None |
 | Project | One paint for one car |
 | Docker | One image, moved to a base that has a shell |
 
 ### Why the pi SDK
 
-We don't want to maintain an agent. The SDK already has sessions, skills, model logins, tool calls, steering and abort. We write the chat panel and the livery tools.
+We don't want to maintain an agent. The SDK already has sessions, skills, model keys, tool calls, steering and abort. We write the chat panel and the livery tools.
 
 I tested it in a Bun-compiled Linux binary against a fake local model. A custom tool call, streaming, abort and a saved session all worked. It adds about 13 MB to the binary. Not yet tested on Windows or macOS.
 
@@ -141,7 +141,7 @@ It needs a persistent volume for projects, templates, logins and skills. The iRa
 ## Build order
 
 1. **Engine.** Port symmetry, hole and arch fitting, then template handling, build and checks.
-2. **Agent.** Sessions, livery tools, the built-in skill and model login.
+2. **Agent.** Sessions, livery tools, the built-in skill and model keys.
 3. **Projects.** Storage, versions, uploads and downloads.
 4. **Page.** Chat, left panel and live preview.
 5. **Packaging.** Release binaries, the Docker image and the README. The CLI commands don't change.

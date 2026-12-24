@@ -1,5 +1,5 @@
-/** The model setup dialog: provider keys and logins, the model, thinking and the customer ID. */
-import type { AiState, LoginEvent, Settings } from "../ai/api.ts";
+/** The model setup dialog: provider keys and endpoints, the model, thinking and the customer ID. */
+import type { AiState, Settings } from "../ai/api.ts";
 import { call, element, get, node } from "./ai-common.ts";
 
 const dialog = element<HTMLDialogElement>("ai-setup");
@@ -7,13 +7,10 @@ const modelSelect = element<HTMLSelectElement>("ai-model");
 const thinkingSelect = element<HTMLSelectElement>("ai-thinking");
 const customerInput = element<HTMLInputElement>("ai-customer");
 const providerList = element("ai-providers");
-const loginBox = element("ai-login");
 const errorLine = element("ai-setup-error");
 
 let state: AiState;
 let changed: (state: AiState) => void = () => {};
-let login: { id: string; events: EventSource } | undefined;
-let attempt = 0;
 
 const fail = (error: unknown) => (errorLine.textContent = (error as Error).message);
 
@@ -22,38 +19,41 @@ async function update(path: string, method: string, body?: unknown) {
   errorLine.textContent = "";
   try {
     render(await (await call(path, method, body)).json());
+    return true;
   } catch (error) {
     fail(error);
+    return false;
   }
 }
 
 const save = (settings: Partial<Settings>) => update("settings", "PUT", settings);
 
-function provider({ id, name, configured, stored, apiKey, login: canLogin }: AiState["providers"][number]) {
+function provider({ id, name, configured, apiKey }: AiState["providers"][number]) {
   const path = `auth/${encodeURIComponent(id)}`;
   const body = node("div", { className: "provider" });
-  if (apiKey) {
-    const key = node("input", { type: "password", placeholder: "API key", autocomplete: "off", required: true });
-    key.setAttribute("aria-label", `${name} API key`);
-    const form = node("form", {}, key, node("button", {}, "Save key"));
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      update(path, "PUT", { apiKey: key.value });
-    });
-    body.append(form);
-  }
-  const buttons = node("div", { className: "row" });
-  if (canLogin) {
-    const start = node("button", { type: "button" }, "Log in");
-    start.addEventListener("click", () => logIn(id, name));
-    buttons.append(start);
-  }
-  if (stored) {
-    const remove = node("button", { type: "button" }, "Remove credentials");
-    remove.addEventListener("click", () => update(path, "DELETE"));
-    buttons.append(remove);
-  }
-  body.append(buttons);
+  const saved = state.settings.endpoints[id];
+  const key = apiKey ? node("input", { type: "password", placeholder: "API key", autocomplete: "off" }) : undefined;
+  key?.setAttribute("aria-label", `${name} API key`);
+  const override = node("input", { type: "checkbox", id: `ai-override-${id}`, checked: !!saved?.on });
+  const caption = node("label", { htmlFor: override.id }, "Override endpoint");
+  const url = node("input", { type: "text", placeholder: "Endpoint", autocomplete: "off", spellcheck: false, value: saved?.url ?? "" });
+  url.setAttribute("aria-label", `${name} endpoint host or URL`);
+  const show = () => {
+    url.hidden = !override.checked;
+    caption.hidden = override.checked;
+    url.required = override.checked;
+  };
+  override.addEventListener("change", show);
+  show();
+  const row = node("div", { className: "row" }, override, caption, url, node("button", {}, "Save"));
+  const form = node("form", { className: "credentials" }, ...(key ? [key] : []), row);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const apiKeyValue = key?.value;
+    const endpoints = { [id]: { url: url.value, on: override.checked } };
+    if ((await save({ endpoints })) && apiKeyValue) await update(path, "PUT", { apiKey: apiKeyValue });
+  });
+  body.append(form);
   const summary = node("summary", {}, name, configured ? node("span", { className: "ok" }, " ✓ set up") : "");
   return node("details", {}, summary, body);
 }
@@ -78,7 +78,8 @@ function render(next: AiState) {
   thinkingSelect.value = settings.thinking;
   if (document.activeElement !== customerInput) customerInput.value = settings.customerId;
   const open = new Set([...providerList.querySelectorAll("details[open]")].map((d) => (d as HTMLElement).dataset.id));
-  providerList.replaceChildren(...[...providers]
+  providerList.replaceChildren(...providers
+    .filter((p) => p.apiKey || p.configured) // the rest only offer a login, which the page does not do
     .sort((a, b) => Number(b.configured) - Number(a.configured) || a.name.localeCompare(b.name))
     .map((p) => {
       const made = provider(p);
@@ -89,81 +90,6 @@ function render(next: AiState) {
   changed(state);
 }
 
-function endLogin(cancel: boolean) {
-  attempt++;
-  loginBox.hidden = true;
-  if (!login) return;
-  login.events.close();
-  if (cancel) call(`login/${encodeURIComponent(login.id)}`, "DELETE").catch(() => {});
-  login = undefined;
-}
-
-async function logIn(providerId: string, name: string) {
-  endLogin(true);
-  const mine = attempt;
-  errorLine.textContent = "";
-  const steps = node("div");
-  const cancel = node("button", { type: "button" }, "Cancel");
-  cancel.addEventListener("click", () => endLogin(true));
-  loginBox.replaceChildren(node("h4", {}, `Log in to ${name}`), steps, cancel);
-  loginBox.hidden = false;
-  try {
-    const { id } = await (await call("login", "POST", { provider: providerId })).json();
-    if (mine !== attempt) return void call(`login/${encodeURIComponent(id)}`, "DELETE").catch(() => {});
-    const events = new EventSource(`/api/ai/login/${encodeURIComponent(id)}/events`);
-    login = { id, events };
-    const status = node("p", { className: "hint", role: "status" });
-    steps.append(status);
-    const answer = (value: string, form: HTMLElement) => {
-      form.remove();
-      call(`login/${encodeURIComponent(id)}/answer`, "POST", { value }).catch(fail);
-    };
-    events.onmessage = ({ data }) => {
-      const event = JSON.parse(data) as LoginEvent;
-      if (event.type === "url") {
-        const link = node("a", { textContent: event.url, target: "_blank", rel: "noopener noreferrer" });
-        if (/^https?:\/\//i.test(event.url)) link.href = event.url;
-        steps.append(node("p", {}, "Open this page: ", link));
-        if (event.instructions) steps.append(node("p", {}, event.instructions));
-      } else if (event.type === "progress") status.textContent = event.message;
-      else if (event.type === "prompt") {
-        const form = node("form", { className: event.options ? "choices" : "" });
-        if (event.options)
-          form.append(...event.options.map((option) => {
-            const button = node("button", { type: "button" }, option.label);
-            button.addEventListener("click", () => answer(option.id, form.parentElement!));
-            return button;
-          }));
-        else {
-          const input = node("input", { type: "text", autocomplete: "off", spellcheck: false });
-          input.setAttribute("aria-label", event.message);
-          form.append(input, node("button", {}, "Send"));
-          form.addEventListener("submit", (submitted) => {
-            submitted.preventDefault();
-            answer(input.value, form.parentElement!);
-          });
-        }
-        steps.append(node("div", {}, node("p", {}, event.message), form));
-      } else if (event.type === "done") {
-        endLogin(false);
-        get<AiState>("state").then(render, fail);
-      } else {
-        endLogin(false);
-        errorLine.textContent = event.message;
-      }
-    };
-    events.onerror = () => {
-      if (events.readyState !== EventSource.CLOSED) return;
-      endLogin(false);
-      errorLine.textContent = "The login was interrupted.";
-    };
-  } catch (error) {
-    if (mine !== attempt) return;
-    endLogin(false);
-    fail(error);
-  }
-}
-
 modelSelect.addEventListener("change", () => {
   const model = state.models[Number(modelSelect.value)];
   if (modelSelect.value) save({ provider: model.provider, model: model.id });
@@ -171,7 +97,6 @@ modelSelect.addEventListener("change", () => {
 thinkingSelect.addEventListener("change", () => save({ thinking: thinkingSelect.value as Settings["thinking"] }));
 customerInput.addEventListener("change", () => save({ customerId: customerInput.value.trim() }));
 element("ai-setup-close").addEventListener("click", () => dialog.close());
-dialog.addEventListener("close", () => endLogin(true));
 
 export function startSetup(initial: AiState, listener: (state: AiState) => void) {
   changed = listener;

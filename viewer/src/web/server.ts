@@ -399,7 +399,6 @@ function aiRoutes() {
         return { pack: data.path, detailed: detailed.pack && detailed.path, cache };
       },
       hasCar: (id) => !!data.pack?.cars.some((c) => c.info.id === id),
-      hosts: process.env.IRPAINT_AI_HOSTS,
     });
     // Commands the agent started run in their own process groups, so they have to be stopped by hand.
     for (const signal of ["SIGINT", "SIGTERM"] as const)

@@ -1,6 +1,5 @@
 /** The /api/ai routes of api.ts. */
 import { mkdir } from "node:fs/promises";
-import { isIP } from "node:net";
 import { extname, join, resolve } from "node:path";
 import type { Engine, EngineEnv } from "../livery/types.ts";
 import { HttpError, pixels, specPixels } from "../web/http.ts";
@@ -20,15 +19,11 @@ export interface AiOptions {
   engine: Engine;
   env: (cache: string) => EngineEnv;
   hasCar: (id: string) => boolean;
-  hosts?: string; // IRPAINT_AI_HOSTS
   stallMs?: number; // abort a reply that goes silent for this long
 }
 
-/** Refuse other sites' pages, including ones that reach this server through a DNS name of their own. */
-function guard(request: Request, url: URL, hosts: string[]) {
-  const name = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (!isIP(name) && name !== "localhost" && !name.endsWith(".localhost") && !hosts.includes(name))
-    throw new HttpError(403, "unexpected Host header: list this name in IRPAINT_AI_HOSTS to allow it");
+/** Refuse other sites' pages. */
+function guard(request: Request, url: URL) {
   const origin = request.headers.get("origin");
   if (origin === null) return;
   const from = URL.parse(origin);
@@ -81,8 +76,6 @@ export async function createAi(options: AiOptions): Promise<Ai> {
     dir, projects, models, engine: options.engine, env: () => options.env(join(dir, "cache")),
     stallMs: options.stallMs,
   });
-  const hosts = (options.hosts ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
-
   const summary = (meta: Meta): ProjectSummary => ({ ...meta, running: agents.running(meta.id) });
 
   async function project(request: Request, url: URL, id: string, parts: string[]): Promise<Response> {
@@ -158,7 +151,7 @@ export async function createAi(options: AiOptions): Promise<Ai> {
   }
 
   async function route(request: Request, url: URL): Promise<Response> {
-    guard(request, url, hosts);
+    guard(request, url);
     // As for the server's own writes: other sites cannot send this header without permission, never given.
     if (request.method !== "GET" && !request.headers.has("x-irpaint")) throw new HttpError(403, "missing x-irpaint header");
     const parts = url.pathname.split("/").slice(3).map(decodeURIComponent);
@@ -172,21 +165,8 @@ export async function createAi(options: AiOptions): Promise<Ai> {
     }
     if (area === "auth" && id) {
       if (method === "PUT") await models.setKey(id, (await body(request)).apiKey);
-      else if (method === "DELETE") await models.removeKey(id);
       else throw new HttpError(405, "method not allowed");
       return state();
-    }
-    if (area === "login") {
-      if (!id && method === "POST") return Response.json({ id: models.startLogin((await body(request)).provider) });
-      if (id && sub === "events" && method === "GET") return events(request, (send) => models.watchLogin(id, send));
-      if (id && sub === "answer" && method === "POST") {
-        models.answerLogin(id, (await body(request)).value);
-        return none();
-      }
-      if (id && !sub && method === "DELETE") {
-        models.cancelLogin(id);
-        return none();
-      }
     }
     if (area === "projects") {
       if (id) return project(request, url, id, parts.slice(2));
@@ -213,7 +193,6 @@ export async function createAi(options: AiOptions): Promise<Ai> {
       }
     },
     async close() {
-      models.close();
       await agents.close();
     },
   };

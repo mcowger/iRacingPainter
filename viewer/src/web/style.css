@@ -151,14 +151,15 @@ dialog::backdrop { background: rgb(0 0 0 / 65%); }
 #ai-setup form { margin: 6px 0; }
 #ai-setup input { flex: 1; width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid #3c414b; border-radius: 6px; background: #282c34; color: inherit; font: inherit; }
 #ai-setup form button { flex: none; }
-#ai-setup form.choices { flex-wrap: wrap; }
+#ai-setup input[type="checkbox"] { flex: none; width: auto; }
+#ai-setup form.credentials { flex-direction: column; align-items: stretch; }
+#ai-setup .credentials .row { margin: 0; }
+#ai-setup .credentials label { flex: 1; }
 #ai-setup summary { margin: 8px 0 4px; text-transform: none; letter-spacing: 0; color: inherit; font-size: 14px; }
 #ai-setup .provider { padding-left: 16px; }
-#ai-setup a { color: #4c8dff; overflow-wrap: anywhere; }
 #ai-setup .ok { color: #3fb950; }
 #ai-setup-error { color: #f47067; }
 #ai-setup-error:empty { display: none; }
-#ai-login { padding: 8px 12px; border: 1px solid #4c8dff; border-radius: 8px; }
 #ai-image { max-width: 95vw; max-height: 95vh; padding: 0; border: 0; cursor: zoom-out; }
 #ai-image img { display: block; max-width: 95vw; max-height: 95vh; }
 @media (max-width: 800px) {

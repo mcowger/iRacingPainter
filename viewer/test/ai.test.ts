@@ -92,7 +92,7 @@ writeFileSync(join(dir, "agent", "models.json"), JSON.stringify({ providers: { f
 } } }));
 
 const options = {
-  dir, engine, env: (cache: string) => ({ pack: "unused", cache }), hasCar: (id: string) => id === "testcar", hosts: "paint.example", stallMs: 2000,
+  dir, engine, env: (cache: string) => ({ pack: "unused", cache }), hasCar: (id: string) => id === "testcar", stallMs: 2000,
 };
 let ai = await createAi(options);
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, maxRequestBodySize: 100 * 1024 * 1024, fetch: (r) => ai.handle(r) });
@@ -158,12 +158,11 @@ describe("ai", () => {
     expect((await get(id)).transcript).toEqual([]);
   });
 
-  test("refuses other origins and unknown host names", async () => {
+  test("refuses other origins", async () => {
     const status = async (headers: Record<string, string>) => (await call("projects", { headers })).status;
     expect((await call("projects", { method: "POST", body: "{}", headers: {} })).status).toBe(403);
     expect(await status({ origin: "http://evil.example" })).toBe(403);
     expect(await status({ origin: "null" })).toBe(403);
-    expect(await status({ host: "evil.example" })).toBe(403);
     expect(await status({ host: "paint.example", origin: "https://paint.example" })).toBe(200);
     expect(await status({ origin: `http://127.0.0.1:${server.port}` })).toBe(200);
   });
@@ -346,6 +345,26 @@ describe("ai", () => {
     expect(sent.mimeType).toBe("image/jpeg");
     expect((await decodeImage(sent.bytes)).width).toBe(1024);
     expect((await forModel(png)).bytes).toBe(png);
+  });
+
+  test("an endpoint override moves a session's requests, keeping the provider's path", async () => {
+    const hits: string[] = [];
+    const proxy = Bun.serve({ port: 0, fetch: (request) => (hits.push(new URL(request.url).pathname), new Response("no", { status: 400 })) });
+    const id = await create("endpoint");
+    const say = async () => {
+      await send("POST", `projects/${id}/message`, { text: "hello", uploads: [] });
+      while ((await get(id)).running) await Bun.sleep(20);
+    };
+    await say();
+    for (const endpoint of [`http://127.0.0.1:${proxy.port}`, `http://127.0.0.1:${proxy.port}/gateway/`]) {
+      expect((await send("PUT", "settings", { endpoints: { fake: { url: endpoint, on: true } } })).status).toBe(200);
+      await say();
+    }
+    await send("PUT", "settings", { endpoints: { fake: { url: `http://127.0.0.1:${proxy.port}`, on: false } } });
+    await say();
+    proxy.stop(true);
+    expect(hits).toEqual(["/v1/chat/completions", "/gateway/chat/completions"]);
+    expect((await get(id)).transcript.at(-1)!.text).toContain("hello | hello | hello | hello");
   });
 
   test("a reply that stops partway is aborted and reported", async () => {

@@ -1,13 +1,13 @@
-/** Settings, API keys and logins, all kept in <ai dir>/agent. Keys go in and never come out. */
+/** Settings, API keys and endpoints, all kept in <ai dir>/agent. Keys go in and never come out. */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Api, AuthEvent, AuthPrompt, Model } from "@earendil-works/pi-ai";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import { bedrockProviderModule } from "@earendil-works/pi-ai/bedrock-provider";
 import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import { setBedrockProviderModule } from "@earendil-works/pi-ai/compat";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { HttpError } from "../web/http.ts";
-import type { AiState, LoginEvent, Settings } from "./api.ts";
+import type { AiState, Settings } from "./api.ts";
 import { readJson, writeJson } from "./projects.ts";
 
 // A compiled binary cannot load these lazily, so they are linked in, as pi's own binary does.
@@ -15,24 +15,13 @@ registerBunOAuthFlows();
 setBedrockProviderModule(bedrockProviderModule);
 
 const THINKING = ["off", "low", "medium", "high"];
-const LOGIN_MS = 15 * 60 * 1000;
 
 export interface Chosen {
   model: Model<Api>;
   thinking: Settings["thinking"];
 }
 
-interface Login {
-  provider: string;
-  abort: AbortController;
-  events: LoginEvent[];
-  listeners: Set<(event: LoginEvent) => void>;
-  answer?: (value: string) => void;
-}
-
 export class Models {
-  private logins = new Map<string, Login>();
-
   private constructor(readonly dir: string, readonly runtime: ModelRuntime) {}
 
   static async create(dir: string): Promise<Models> {
@@ -46,7 +35,7 @@ export class Models {
 
   async settings(): Promise<Settings> {
     const saved = await readJson<Partial<Settings>>(join(this.dir, "irpaint.json"));
-    return { provider: null, model: null, thinking: "medium", customerId: "", ...saved };
+    return { provider: null, model: null, thinking: "medium", customerId: "", endpoints: {}, ...saved };
   }
 
   async change(changes: Partial<Settings>) {
@@ -66,6 +55,14 @@ export class Models {
         throw new HttpError(400, "the customer ID is a number");
       next.customerId = changes.customerId;
     }
+    for (const [id, value] of Object.entries(changes.endpoints ?? {})) {
+      this.provider(id);
+      const url = typeof value?.url === "string" ? value.url.trim() : undefined;
+      const on = value?.on;
+      if (url === undefined || typeof on !== "boolean" || (on && !endpointUrl(url))) throw new HttpError(400, "bad endpoint");
+      if (url) next.endpoints[id] = { url, on };
+      else delete next.endpoints[id];
+    }
     await writeJson(join(this.dir, "irpaint.json"), next);
   }
 
@@ -73,10 +70,6 @@ export class Models {
     return (await this.runtime.getAvailable()).filter((m) => m.input.includes("image"));
   }
 
-  /** Providers whose credentials are kept here, so can be removed here. */
-  private stored(): string[] {
-    return Object.keys(this.json("auth.json") ?? {});
-  }
 
   private json(name: string, reviver?: (key: string, value: unknown) => unknown): object | undefined {
     try {
@@ -87,14 +80,11 @@ export class Models {
   }
 
   async state(): Promise<AiState> {
-    const stored = this.stored();
     const providers = await Promise.all(this.runtime.getProviders().map(async (p) => ({
       id: p.id,
       name: p.name,
       configured: !!(await this.runtime.checkAuth(p.id).catch(() => undefined)),
-      stored: stored.includes(p.id),
       apiKey: !!p.auth.apiKey?.login,
-      login: !!p.auth.oauth,
     })));
     const models = (await this.available()).map((m) => ({ provider: m.provider, id: m.id, name: m.name }));
     return { settings: await this.settings(), providers, models };
@@ -102,11 +92,12 @@ export class Models {
 
   /** The model the user picked. Never a default, so nothing is sent to a provider they did not choose. */
   async chosen(): Promise<Chosen> {
-    const { provider, model, thinking } = await this.settings();
+    const { provider, model, thinking, endpoints } = await this.settings();
     if (!provider || !model) throw new HttpError(400, "choose a model in the settings first");
     const found = (await this.available()).find((m) => m.provider === provider && m.id === model);
     if (!found) throw new HttpError(400, "the chosen model is not available: pick another in the settings");
-    return { model: found, thinking };
+    const endpoint = endpoints[provider];
+    return { model: endpoint?.on ? { ...found, baseUrl: redirect(found.baseUrl, endpoint.url) } : found, thinking };
   }
 
   private provider(id: string) {
@@ -123,17 +114,11 @@ export class Models {
       prompt: async (prompt) => {
         if (prompt.type === "secret") return key.trim();
         if (prompt.type === "select") return prompt.default ?? prompt.options[0].id;
-        throw new HttpError(400, `${id} asks for more than a key: use its login`);
+        throw new HttpError(400, `${id} needs more than an API key`);
       },
     });
   }
 
-  async removeKey(id: string) {
-    this.provider(id);
-    if (!this.stored().includes(id))
-      throw new HttpError(400, `${id} is set up by the environment or models.json: remove its key there`);
-    await this.runtime.logout(id);
-  }
 
   /** Every secret known here, stored or from the environment, so that none is passed on. */
   secrets(): string[] {
@@ -159,78 +144,17 @@ export class Models {
     return text;
   }
 
-  startLogin(providerId: unknown): string {
-    if (typeof providerId !== "string") throw new HttpError(400, "missing provider");
-    const provider = this.provider(providerId);
-    const type = provider.auth.oauth ? "oauth" : provider.auth.apiKey?.login ? "api_key" : undefined;
-    if (!type) throw new HttpError(400, `${providerId} has no login`);
-    // Flows that listen for the browser's redirect share a port, so only one per provider.
-    for (const [id, login] of this.logins) if (login.provider === providerId) this.cancelLogin(id);
-    const id = crypto.randomUUID();
-    const login: Login = { provider: providerId, abort: new AbortController(), events: [], listeners: new Set() };
-    this.logins.set(id, login);
-    const emit = (event: LoginEvent) => {
-      login.events.push(event);
-      for (const listener of login.listeners) listener(event);
-    };
-    const timer = setTimeout(() => this.cancelLogin(id), LOGIN_MS);
-    timer.unref();
-    this.runtime.login(providerId, type, {
-      signal: login.abort.signal,
-      notify: (event) => emit(loginEvent(event)),
-      prompt: (prompt: AuthPrompt) => {
-        const { promise, resolve, reject } = Promise.withResolvers<string>();
-        const signal = prompt.signal ? AbortSignal.any([prompt.signal, login.abort.signal]) : login.abort.signal;
-        signal.addEventListener("abort", () => reject(new Error("login cancelled")), { once: true });
-        login.answer = resolve;
-        emit({ type: "prompt", message: prompt.message, ...(prompt.type === "select" && {
-          options: prompt.options.map(({ id, label }) => ({ id, label })),
-        }) });
-        return promise;
-      },
-    }).then(
-      () => emit({ type: "done" }),
-      (error) => emit({ type: "error", message: this.redact(error.message) }),
-    ).finally(() => clearTimeout(timer));
-    return id;
-  }
-
-  private login(id: string) {
-    const found = this.logins.get(id);
-    if (!found) throw new HttpError(404, "no such login");
-    return found;
-  }
-
-  /** Past events at once, then each new one; returns how to stop. */
-  watchLogin(id: string, send: (event: LoginEvent) => void) {
-    const login = this.login(id);
-    for (const event of login.events) send(event);
-    login.listeners.add(send);
-    return () => void login.listeners.delete(send);
-  }
-
-  answerLogin(id: string, value: unknown) {
-    const login = this.login(id);
-    if (typeof value !== "string" || !login.answer) throw new HttpError(400, "nothing to answer");
-    login.answer(value);
-    login.answer = undefined;
-  }
-
-  cancelLogin(id: string) {
-    this.login(id).abort.abort();
-    this.logins.delete(id);
-  }
-
-  close() {
-    for (const id of this.logins.keys()) this.cancelLogin(id);
-  }
 }
 
-function loginEvent(event: AuthEvent): LoginEvent {
-  if (event.type === "auth_url") return { type: "url", url: event.url, instructions: event.instructions };
-  if (event.type === "device_code")
-    return { type: "url", url: event.verificationUri, instructions: `Enter the code ${event.userCode}` };
-  if (event.type === "info")
-    return { type: "progress", message: [event.message, ...(event.links ?? []).map((l) => l.url)].join("\n") };
-  return { type: "progress", message: event.message };
+/** A bare host is taken as https. */
+function endpointUrl(endpoint: string): URL | null {
+  return URL.parse(/^https?:\/\//i.test(endpoint) ? endpoint : `https://${endpoint}`);
+}
+
+/** An endpoint with a path replaces the base URL; a bare host keeps the provider's path, placeholders and all. */
+function redirect(baseUrl: string, endpoint: string): string {
+  const to = endpointUrl(endpoint)!;
+  if (to.pathname !== "/") return to.href.replace(/\/$/, "");
+  const path = baseUrl.replace(/^[a-z]+:\/\/[^/]*/i, "").replace(/\/$/, "");
+  return to.origin + path;
 }

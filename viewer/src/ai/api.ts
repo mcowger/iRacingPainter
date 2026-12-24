@@ -6,11 +6,6 @@
  *   GET    state                                  -> AiState
  *   PUT    settings            Partial<Settings>  -> AiState
  *   PUT    auth/:provider      {apiKey}           -> AiState
- *   DELETE auth/:provider                         -> AiState
- *   POST   login               {provider}         -> {id}
- *   GET    login/:id/events    SSE, data: LoginEvent
- *   POST   login/:id/answer    {value}            -> 204
- *   DELETE login/:id                              -> 204
  *
  *   GET    projects                               -> ProjectSummary[]
  *   POST   projects            {name, car}        -> ProjectSummary
@@ -32,20 +27,14 @@ export interface Settings {
   model: string | null;
   thinking: "off" | "low" | "medium" | "high";
   customerId: string; // empty for plain file names
+  endpoints: Record<string, { url: string; on: boolean }>; // by provider id; url is a host or base URL, used while on
 }
 
 export interface AiState {
   settings: Settings;
-  providers: { id: string; name: string; configured: boolean; stored: boolean; apiKey: boolean; login: boolean }[];
+  providers: { id: string; name: string; configured: boolean; apiKey: boolean; }[];
   models: { provider: string; id: string; name: string }[]; // image-capable models of configured providers
 }
-
-export type LoginEvent =
-  | { type: "url"; url: string; instructions?: string }
-  | { type: "prompt"; message: string; options?: { id: string; label: string }[] }
-  | { type: "progress"; message: string }
-  | { type: "done" }
-  | { type: "error"; message: string };
 
 export interface ProjectSummary {
   id: string;
