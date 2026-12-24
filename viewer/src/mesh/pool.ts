@@ -10,7 +10,7 @@ interface Task {
 
 // A compiled binary flattens the main script into /$bunfs/root, while explicit entry points keep
 // their path from the build root; in development the worker sits next to this file.
-const workerUrl = /(\$bunfs|~BUN)/.test(import.meta.url)
+export const workerUrl = Bun.isStandaloneExecutable
   ? new URL("./src/mesh/worker.ts", import.meta.url)
   : new URL("./worker.ts", import.meta.url);
 

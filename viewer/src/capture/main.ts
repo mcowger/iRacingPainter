@@ -4,6 +4,8 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
+import { workerUrl as bakeWorker } from "../bake/pool";
+import { workerUrl as meshWorker } from "../mesh/pool";
 import { type Car, nameKey, resolveCar, searchCars } from "./cars";
 import { decodePng } from "./image";
 import { Interrupted, watchForStop } from "./interrupt";
@@ -97,6 +99,32 @@ async function preflight(pc: Pc, car: Car, check: string): Promise<void> {
   console.log(`checks passed; ${check} shows what will be captured`);
 }
 
+/** The first reply of a new worker to a message it cannot act on, which shows that it loads. */
+async function reply(url: URL | string, message: unknown): Promise<{ text?: string }> {
+  const worker = new Worker(url, { type: "module" });
+  try {
+    return await new Promise((resolve, reject) => {
+      worker.onmessage = (event: MessageEvent) => resolve(event.data);
+      worker.onerror = (event: ErrorEvent) => reject(new Error(event.message));
+      worker.postMessage(message);
+    });
+  } finally {
+    worker.terminate();
+  }
+}
+
+/** Processing a capture runs in workers, which a compiled program has to find. */
+async function checkWorkers(): Promise<void> {
+  await reply(meshWorker.href, { id: 0, job: { kind: "self-test" } });
+  await reply(bakeWorker.href, { id: 0, type: "self-test" });
+  const colmap = Bun.isStandaloneExecutable
+    ? new URL("./node_modules/colmap-wasm/dist/worker.js", import.meta.url)
+    : new URL("./worker.js", import.meta.resolve("colmap-wasm"));
+  // It answers only once its WebAssembly has loaded, or has failed to.
+  const { text } = await reply(colmap.href, { kind: "self-test" });
+  if (text?.includes("Aborted")) throw new Error(`COLMAP did not load: ${text}`);
+}
+
 /** Check that what is built in works, without needing iRacing. */
 async function selfTest(): Promise<void> {
   const text = await readLine(decodePng(await Bun.file(selfTestText).bytes()));
@@ -104,6 +132,7 @@ async function selfTest(): Promise<void> {
   loadLibnut();
   new Windows().screenSize();
   resolveCar("Ford Mustang GT3");
+  await checkWorkers();
   console.log(`self-test passed (${VERSION})`);
 }
 

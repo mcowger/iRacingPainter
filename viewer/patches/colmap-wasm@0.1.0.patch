@@ -1,5 +1,5 @@
 diff --git a/dist/estimate.js b/dist/estimate.js
-index 5847e81a091e894eacf9ed6d12d2e44a589f3840..549a234bddf0122ef87f3a24e2495d640ab3f7c2 100644
+index 5847e81a091e894eacf9ed6d12d2e44a589f3840..511ae3739e0852c6df17b30e42f9841f55a399b2 100644
 --- a/dist/estimate.js
 +++ b/dist/estimate.js
 @@ -3,7 +3,11 @@
@@ -8,7 +8,7 @@ index 5847e81a091e894eacf9ed6d12d2e44a589f3840..549a234bddf0122ef87f3a24e2495d64
  import { SiftMatcher } from "./sift-matcher.js";
 -const newWorker = () => new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
 +// A compiled Bun binary keeps a worker entry point's path from the build root.
-+const workerUrl = /(\$bunfs|~BUN)/.test(import.meta.url)
++const workerUrl = Bun.isStandaloneExecutable
 +    ? new URL("./node_modules/colmap-wasm/dist/worker.js", import.meta.url)
 +    : new URL("./worker.js", import.meta.url);
 +const newWorker = () => new Worker(workerUrl.href, { type: "module" });
