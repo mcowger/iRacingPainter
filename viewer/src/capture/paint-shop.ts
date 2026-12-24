@@ -1,0 +1,269 @@
+// Operating iRacing's Paint Shop by screen position and by reading its text.
+// capture_tools/sweep_capture.py drives the same screens from another machine.
+import { nameKey, sameCar } from "./cars";
+import { difference, encodePng, isBlank, isToggleOn, luminance, type Picture } from "./image";
+import { sleep } from "./interrupt";
+import { readLine } from "./ocr";
+import { type Pc, REFERENCE_WINDOW, type Region } from "./pc";
+
+type Point = readonly [x: number, y: number];
+
+const PAINT_SHOP_CLOSE: Point = [1862, 69];
+const PAINT_ICON: Point = [40, 268];
+const CUSTOM_PAINT_TOGGLE: Point = [1828, 409];
+const CUSTOM_PAINT_REGION: Region = { x: 1800, y: 395, width: 56, height: 28 };
+const DECALS_TOGGLE_REGION: Region = { x: 1800, y: 441, width: 56, height: 16 };
+const TITLE_REGION: Region = { x: 68, y: 52, width: 100, height: 28 };
+export const CAR_VIEW: Region = { x: 42, y: 186, width: 1416, height: 508 };
+const SIDE_PANEL_POINTER: Point = [1663, 500];
+const CAR_NAME_REGION: Region = { x: 1478, y: 236, width: 380, height: 36 };
+const SELECT_NEW_CAR: Point = [1663, 289];
+const SEARCH_BOX: Point = [1545, 370]; // with the car list scrolled to its top
+const LIST_REGION: Region = { x: 1610, y: 345, width: 215, height: 215 };
+const LIST_POINTER: Point = [1663, 450];
+const NO_RESULTS_REGION: Region = { x: 1532, y: 416, width: 140, height: 22 };
+const RESULT_X = 1640;
+const TEXT_LEVEL = 150;
+const MIN_TEXT_HEIGHT = 8;
+const LIST_EDGE = 25;
+const MODEL_LOAD = 10; // seconds for the 3D view to show a newly selected car
+const SEARCH_ATTEMPTS = 20;
+export const ZOOM_OUT_TICKS = 3;
+const CHANGED = 1.0; // mean RGB levels; captures of an unchanged view differ by about 0.4
+const SETTLED = 0.8;
+const RELOAD_TIMEOUT = 30;
+
+/** Paint Shop's search does not list the car. */
+export class CarNotFound extends Error {}
+
+async function click(pc: Pc, [x, y]: Point, settle = 0.5): Promise<void> {
+  pc.move(x, y);
+  await sleep(0.12);
+  pc.press();
+  try {
+    await sleep(0.08);
+  } finally {
+    pc.release();
+  }
+  await sleep(settle);
+}
+
+async function scroll(pc: Pc, direction: "up" | "down", notches: number): Promise<void> {
+  for (let i = 0; i < notches; i++) {
+    pc.wheel(direction);
+    await sleep(0.05);
+  }
+}
+
+export async function drag(pc: Pc, dx: number, dy: number): Promise<void> {
+  if (!dx && !dy) return;
+  const x = CAR_VIEW.x + Math.floor(CAR_VIEW.width / 2);
+  const y = CAR_VIEW.y + Math.floor(CAR_VIEW.height / 2);
+  pc.move(x, y);
+  await sleep(0.2);
+  pc.press();
+  try {
+    await sleep(0.2);
+    for (let step = 1; step <= 10; step++) {
+      pc.move(x + Math.floor((dx * step) / 10), y + Math.floor((dy * step) / 10));
+      await sleep(0.07);
+    }
+  } finally {
+    pc.release();
+  }
+  await sleep(1.2);
+}
+
+export function captureView(pc: Pc): Picture {
+  const picture = pc.capture(CAR_VIEW);
+  if (isBlank(picture)) throw new Error("the captured car view is blank");
+  return picture;
+}
+
+/** The view once it differs from previous and has stopped changing. */
+export async function captureReloaded(pc: Pc, previous: Picture, name: string): Promise<Picture> {
+  const start = performance.now();
+  let last = captureView(pc);
+  while (performance.now() - start < RELOAD_TIMEOUT * 1000) {
+    await sleep(0.7);
+    const picture = captureView(pc);
+    if (difference(picture, previous) > CHANGED && difference(picture, last) < SETTLED) {
+      return picture;
+    }
+    last = picture;
+  }
+  throw new Error(`Paint Shop did not show the new paint for ${name}`);
+}
+
+export function cameraMoved(view: Picture, before: Picture): boolean {
+  return difference(view, before) >= CHANGED;
+}
+
+/** Keep a picture of the whole window, to show what went wrong or what will be captured. */
+export async function saveScreen(pc: Pc, path: string): Promise<void> {
+  await Bun.write(path, encodePng(pc.capture(REFERENCE_WINDOW)));
+}
+
+/** Return each fully visible name in the open car list with its screen height. */
+async function listRows(pc: Pc): Promise<[text: string, y: number][]> {
+  const picture = pc.capture(LIST_REGION);
+  const { width, height } = picture;
+  const gray = luminance(picture);
+  // The light theme has dark text on white.
+  if (gray.toSorted()[gray.length >> 1]! > TEXT_LEVEL) {
+    for (let i = 0; i < gray.length; i++) gray[i] = 255 - gray[i]!;
+  }
+  const lit = Array.from({ length: height }, (_, y) =>
+    gray.subarray(y * width, (y + 1) * width).some((level) => level > TEXT_LEVEL),
+  );
+  const rows: [string, number][] = [];
+  let y = 0;
+  while (y < height) {
+    if (!lit[y]) {
+      y++;
+      continue;
+    }
+    const top = y;
+    while (y < height && lit[y]) y++;
+    // Rows near an edge may be cut off; scrolling brings every row clear of them.
+    if (top < LIST_EDGE || y > height - LIST_EDGE || y - top < MIN_TEXT_HEIGHT) continue;
+    const first = Math.max(0, top - 5);
+    const last = Math.min(height, y + 5);
+    const data = new Uint8Array(width * (last - first) * 3);
+    for (let i = 0; i < data.length; i += 3) data.fill(255 - gray[first * width + i / 3]!, i, i + 3);
+    const text = await readLine({ width, height: last - first, data });
+    if (nameKey(text) && !nameKey(text).startsWith("carname")) {
+      rows.push([text, LIST_REGION.y + Math.floor((top + y) / 2)]);
+    }
+  }
+  return rows;
+}
+
+async function openCarList(pc: Pc): Promise<void> {
+  await click(pc, SELECT_NEW_CAR);
+  for (let i = 0; i < SEARCH_ATTEMPTS; i++) {
+    await sleep(0.5);
+    if ((await listRows(pc)).length) return;
+  }
+  throw new Error("Paint Shop's car list did not open");
+}
+
+async function selectedCar(pc: Pc): Promise<string> {
+  // The panel can still be loading, so wait for the same name twice in a row.
+  let current = "";
+  for (let i = 0; i < 12; i++) {
+    const previous = current;
+    current = await readLine(pc.capture(CAR_NAME_REGION));
+    if (nameKey(current) && nameKey(current) === nameKey(previous)) break;
+    await sleep(0.5);
+  }
+  return current;
+}
+
+async function assertSelectedCar(pc: Pc, expected: string): Promise<string> {
+  let last = "";
+  for (let i = 0; i < 5; i++) {
+    last = await readLine(pc.capture(CAR_NAME_REGION));
+    if (sameCar(last, expected)) return last;
+    await sleep(0.6);
+  }
+  throw new Error(`selected car reads "${last}", expected "${expected}"`);
+}
+
+export async function selectCar(pc: Pc, name: string): Promise<void> {
+  let current = await selectedCar(pc);
+  if (sameCar(current, name)) {
+    console.log(`car already selected: ${current}`);
+    return;
+  }
+  await openCarList(pc);
+  // The list does not always open at its top, which moves the search box.
+  pc.move(...LIST_POINTER);
+  await scroll(pc, "up", 80);
+  await sleep(1);
+  await click(pc, SEARCH_BOX, 0.4);
+  for (const character of name.replace(/[. …]+$/, "")) {
+    pc.type(character);
+    await sleep(0.04);
+  }
+  let rows: [string, number][] = [];
+  let matches: [string, number][] = [];
+  for (let i = 0; i < SEARCH_ATTEMPTS && !matches.length; i++) {
+    await sleep(0.5);
+    rows = await listRows(pc);
+    matches = rows.filter(([text]) => sameCar(text, name));
+    if (matches.length) break;
+    if (nameKey(await readLine(pc.capture(NO_RESULTS_REGION))) === "noresultsfound") {
+      throw new CarNotFound(`searching for "${name}" found nothing`);
+    }
+  }
+  if (!matches.length) {
+    const found = rows.map(([text]) => `"${text}"`).join(", ") || "nothing";
+    const wanted = nameKey(name);
+    // Only a list of longer names holding this one shows the search worked without it.
+    if (!rows.length || rows.some(([text]) => !nameKey(text).includes(wanted) && !/(\.\.|…)$/.test(text))) {
+      throw new Error(`Paint Shop's car search did not work; its list shows ${found}`);
+    }
+    throw new CarNotFound(`searching for "${name}" found ${found}`);
+  }
+  const exact = matches.find(([text]) => nameKey(text) === nameKey(name));
+  await click(pc, [RESULT_X, (exact ?? matches[0]!)[1]], 1.2);
+  current = await assertSelectedCar(pc, name);
+  await sleep(MODEL_LOAD);
+  console.log(`selected car: ${current}`);
+}
+
+function customPaintOn(pc: Pc): boolean {
+  return isToggleOn(pc.capture(CUSTOM_PAINT_REGION));
+}
+
+export function customDecalsOn(pc: Pc): boolean {
+  return isToggleOn(pc.capture(DECALS_TOGGLE_REGION));
+}
+
+export async function ensureCustomPaint(pc: Pc): Promise<void> {
+  for (let i = 0; i < 10; i++) {
+    if (customPaintOn(pc)) return;
+    await sleep(0.5);
+  }
+  await click(pc, CUSTOM_PAINT_TOGGLE, 1.5);
+  for (let i = 0; i < 6; i++) {
+    if (customPaintOn(pc)) return;
+    await sleep(0.5);
+  }
+  throw new Error("could not enable Show Custom Paint");
+}
+
+export async function zoomOut(pc: Pc): Promise<void> {
+  pc.move(CAR_VIEW.x + Math.floor(CAR_VIEW.width / 2), CAR_VIEW.y + Math.floor(CAR_VIEW.height / 2));
+  await sleep(0.2);
+  for (let i = 0; i < ZOOM_OUT_TICKS; i++) {
+    pc.wheel("down");
+    await sleep(0.2);
+  }
+  await sleep(0.8);
+}
+
+/** Close and reopen Paint Shop so the camera returns to its default view. */
+export async function reopenPaintShop(pc: Pc): Promise<void> {
+  await click(pc, PAINT_SHOP_CLOSE, 1.2);
+  await click(pc, PAINT_ICON, 2.5);
+  // The side panel keeps its scroll position between openings.
+  pc.move(...SIDE_PANEL_POINTER);
+  await scroll(pc, "up", 30);
+  await sleep(1);
+}
+
+export async function paintShopIsOpen(pc: Pc): Promise<boolean> {
+  return nameKey(await readLine(pc.capture(TITLE_REGION))) === "paintshop";
+}
+
+/** Turn custom paint off and leave Paint Shop as it opens, ignoring what can no longer be done. */
+export async function closePaintShop(pc: Pc, turnPaintOff: boolean): Promise<void> {
+  try {
+    if (turnPaintOff && customPaintOn(pc)) await click(pc, CUSTOM_PAINT_TOGGLE, 1);
+    await reopenPaintShop(pc);
+  } catch {
+    // The window may be gone or covered; the paint file is restored either way.
+  }
+}

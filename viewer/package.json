@@ -9,6 +9,7 @@
     "bake:full": "cd .. && uv run --no-project --with-requirements capture_tools/requirements.txt python capture_tools/bake_pack.py viewer/.stage-full --screenshots",
     "pack:full": "bun pack.ts .stage-full ../captures/cars-full.irpack",
     "compile": "bun build --compile --root . src/cli/main.ts src/extensions/codemode/worker.ts --outfile ../dist/irpaint",
+    "compile:capture": "bun build --compile --target=bun-windows-x64 --root . src/capture/main.ts --outfile ../dist/irpaint-capture.exe",
     "cars": "bun run bake && bun run pack && bun run bake:full && bun run pack:full",
     "publish-cars": "bash ../capture_tools/publish_cars.sh",
     "test": "bun test",
@@ -31,7 +32,10 @@
     "quickjs-wasi": "3.6.2"
   },
   "devDependencies": {
+    "@nut-tree-fork/libnut-win32": "2.7.5",
+    "@tesseract.js-data/eng": "1.0.0",
     "@types/bun": "^1.5.0",
-    "lefthook": "^2.3.3"
+    "lefthook": "^2.3.3",
+    "tesseract-wasm": "0.11.0"
   }
 }

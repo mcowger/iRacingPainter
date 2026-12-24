@@ -13,6 +13,7 @@ line, a web server and, in the web page, **AI Assisted Creation**, where an agen
 | `viewer/src/web` | server (`server.ts`) and page (`app.ts`, `cameras.ts`, `gl.ts`, `ai*.ts`) |
 | `viewer/src/ai` | agent sessions, tools, system prompt, projects, model settings; `api.ts` is the server/page contract |
 | `viewer/src/livery` | paint engine for `design.ts`, and `SKILL.md`, the agent's design guide |
+| `viewer/src/capture` | `irpaint-capture.exe`, which captures a car on the iRacing PC; its captures match `capture_tools/uv_capture.py`, so change them together |
 | `viewer/test` | `bun test` |
 | `capture_tools` | Python that captures cars and builds meshes (needs the private `captures` submodule) |
 | `dist/cars.irpack` | car data, in Git LFS |
@@ -31,6 +32,7 @@ Use Bun 1.5 for everything; do not add Node, `tsc` or other test, lint or format
 | `bun run format <files>` | format in place (`bun fmt`, 120 columns from `bunfig.toml`) |
 | `bun test` | tests; those needing `dist/cars.irpack` are skipped without it |
 | `bun run compile` | builds `dist/irpaint` |
+| `bun run compile:capture` | builds `dist/irpaint-capture.exe` (Windows x64) |
 | `bun run dev` | server with `--watch` |
 | `./release.sh <tag>` | release archives for all four platforms, into `dist/release` |
 

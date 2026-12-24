@@ -37,7 +37,6 @@ LIST_EDGE = 25
 MODEL_LOAD = 10  # seconds for the 3D view to show a newly selected car
 DEFAULT_CAR = "Acura ARX-06 GTP"
 PAINT_DIR_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]*$")
-LOCAL = sys.platform == "win32"  # iRacing is on this PC; otherwise it is reached by VNC and SSH
 SEARCH_ATTEMPTS = 20
 
 
@@ -69,11 +68,6 @@ def temporary_paint(paint: Path, paint_dir: str, customer: int, name: str = "car
 
     Yields a function that replaces the installed paint with another file.
     """
-    if LOCAL:
-        import local_pc
-        with local_pc.temporary_paint(paint, paint_dir, customer, name=name) as install:
-            yield install
-        return
     directory = f"$HOME/Documents/iRacing/paint/{paint_dir}"
     target = f"{directory}/{name.format(customer)}"
     backup = f"{target}.bak"
@@ -138,16 +132,6 @@ def temporary_paint(paint: Path, paint_dir: str, customer: int, name: str = "car
             if restored != original:
                 raise RuntimeError(f"{target} does not match the original paint; check {backup}")
             print("original paint restored and verified", flush=True)
-
-
-def search_cars(text: str) -> list[str]:
-    """Return the names of the cars whose name or paint folder has every word of text."""
-    cars = json.loads(Path(__file__).with_name("car_paths.json").read_text(encoding="utf-8"))["cars"]
-    words = [name_key(word) for word in text.split() if name_key(word)]
-    if not words:
-        return []
-    return [name for name, folder in cars.items()
-            if all(word in name_key(name) or word in name_key(folder) for word in words)]
 
 
 def resolve_car(requested: str, paint_dir_override: str | None = None) -> tuple[str, str]:
@@ -481,13 +465,9 @@ def main() -> int:
 @contextmanager
 def paint_shop(display_name: str, region: tuple[int, int, int, int], zoom: int, scratch: Path):
     """Open Paint Shop on the car's default view with its custom paint shown."""
-    if LOCAL:
-        from local_pc import LocalClient
-        client = LocalClient()
-    else:
-        from vncdotool import api
-        client = api.connect(
-            setting("IRACING_VNC_HOST"), password=setting("VNCDOTOOL_PASSWORD"), timeout=20)
+    from vncdotool import api
+    client = api.connect(
+        setting("IRACING_VNC_HOST"), password=setting("VNCDOTOOL_PASSWORD"), timeout=20)
     try:
         reopen_paint_shop(client)
         select_car(client, scratch, display_name)

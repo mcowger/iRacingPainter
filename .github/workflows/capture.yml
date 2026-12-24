@@ -5,7 +5,7 @@ on:
   workflow_call:
   workflow_dispatch:
   pull_request:
-    paths: ["capture_tools/**", ".github/workflows/capture.yml"]
+    paths: ["viewer/src/capture/**", "viewer/bun.lock", "capture_tools/car_paths.json", ".github/workflows/capture.yml"]
 
 permissions:
   contents: read
@@ -16,9 +16,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Build
-        shell: pwsh
-        run: capture_tools/build_windows.ps1 -Version "${{ github.ref_type == 'tag' && github.ref_name || github.sha }}"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.x
+
+      - name: Build and test
+        shell: bash
+        working-directory: viewer
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+        run: |
+          bun install --frozen-lockfile
+          bun run compile:capture --define "IRPAINT_CAPTURE_VERSION=\"$VERSION\""
+          ../dist/irpaint-capture.exe --self-test
 
       - uses: actions/upload-artifact@v6
         with:
