@@ -151,8 +151,15 @@ export async function createAi(options: AiOptions): Promise<Ai> {
         return none();
       }
       if (request.method === "GET" && sub === "download") {
-        const zip = await projects.zip(id, n, (await models.settings()).customerId);
-        const name = `${meta.name.replace(/[^\w.-]+/g, "_")}-v${n}.zip`;
+        const log = url.searchParams.has("log");
+        const secrets = models.secrets();
+        const zip = await projects.zip(id, n, {
+          customerId: (await models.settings()).customerId,
+          brief: agents.history(id).transcript.find((e) => e.role === "user")?.text,
+          log,
+          redact: (text) => models.redact(text, secrets),
+        });
+        const name = `${meta.name.replace(/[^\w.-]+/g, "_")}-v${n}${log ? "-debug" : ""}.zip`;
         return new Response(zip as Uint8Array<ArrayBuffer>, {
           headers: {
             "content-type": "application/zip",

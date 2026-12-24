@@ -31,6 +31,7 @@ const carSelect = element<HTMLSelectElement>("car");
 const versionList = element("ai-version-list");
 const versionActions = element("ai-version-actions");
 const download = element<HTMLAnchorElement>("ai-download");
+const downloadLog = element<HTMLAnchorElement>("ai-download-log");
 const restoreButton = element<HTMLButtonElement>("ai-restore");
 const usageLine = element("ai-usage");
 const modelButton = element<HTMLButtonElement>("ai-settings");
@@ -287,7 +288,8 @@ function renderVersions() {
   versionActions.hidden = !project || shown === undefined;
   if (!project || shown === undefined) return;
   download.href = `/api/ai/${route(project.id)}/versions/${shown}/download`;
-  download.textContent = `Download v${shown}`;
+  downloadLog.href = `${download.href}?log`;
+  download.textContent = `Export v${shown}`;
   restoreButton.textContent = `Restore v${shown}`;
 }
 

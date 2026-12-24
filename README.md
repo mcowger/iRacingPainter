@@ -147,7 +147,7 @@ Only paint images under the `--root` and uploads folders (default root: the curr
 
 ### AI Assisted Creation
 
-In a desktop-width browser, the web page can have an AI agent design a paint: describe it, attach concept art, and watch the car change as it works. Ask for changes in the chat; every build is kept as a version you can preview, restore or download (paint TGA, spec map TGA and `.mip`, previews and the design source). The command line has no AI features.
+In a desktop-width browser, the web page can have an AI agent design a paint: describe it, attach concept art, and watch the car change as it works. Ask for changes in the chat; every build is kept as a version you can preview, restore or export (paint TGA, spec map TGA and `.mip`, previews, the design source, your first request, your uploaded images and the agent's notes). The bug button beside **Export** adds the whole chat, with its tool calls, as `conversation.jsonl.gz` for debugging; it includes folder paths on the server. The command line has no AI features.
 
 - Add a provider's API key in the page, then pick a model that accepts images. Nothing is sent to a provider until you pick one. You pay your provider for what it uses.
 - To send a provider's requests somewhere else, such as a proxy or gateway, check **Override endpoint** and enter a host name (`llm.example.com`, `http://localhost:4000`) to keep the provider's own path, or to a full base URL (`https://llm.example.com/v1`) to replace it.

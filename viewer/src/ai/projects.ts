@@ -43,6 +43,20 @@ export const readJson = async <T>(path: string): Promise<T | undefined> =>
   );
 
 const names = (folder: string) => readdir(folder).catch(() => [] as string[]);
+/** The files themselves in a folder, sorted: not folders, and not links, which may lead out of the project. */
+const plainFiles = async (folder: string) =>
+  (await readdir(folder, { withFileTypes: true }).catch(() => []))
+    .filter((e) => e.isFile() && !e.name.startsWith("."))
+    .map((e) => e.name)
+    .sort();
+
+export interface ZipOptions {
+  customerId: string;
+  brief?: string;
+  log: boolean;
+  /** Takes stored keys out of text that leaves the server. */
+  redact(text: string): string;
+}
 
 export class Projects {
   constructor(readonly root: string) {}
@@ -194,7 +208,13 @@ export class Projects {
     await this.touch(id);
   }
 
-  async zip(id: string, n: number, customerId: string): Promise<Uint8Array> {
+  /**
+   * A version to download, with what led to it: the user's first request, their images and the agent's notes.
+   * With `log`, the whole chat too, as the session files hold it.
+   */
+  async zip(id: string, n: number, { customerId, brief, log, redact }: ZipOptions): Promise<Uint8Array> {
+    const dir = this.dir(id);
+    const text = (value: string) => new TextEncoder().encode(redact(value));
     const version = await this.version(id, n);
     const read = async (path: string) => new Uint8Array(await Bun.file(await this.file(id, path)).arrayBuffer());
     const suffix = customerId ? `_${customerId}` : "";
@@ -207,13 +227,24 @@ export class Projects {
       [spec]: specTga,
       [mip]: await specToMip(specTga),
       "design.ts": await read(`versions/${n}/design.ts`),
-      "README.txt": new TextEncoder().encode(
+      "README.txt": text(
         `Copy ${paint} and ${mip} into this car's folder under Documents/iRacing/paint.\n` +
           `iRacing builds its own .mip from a spec .tga beside it and may overwrite ${mip},\n` +
           `so leave ${spec} out unless you want iRacing to do that.\n`,
       ),
     };
     for (const preview of version.previews) files[`previews/${basename(preview)}`] = await read(preview);
+    if (brief) files["brief.md"] = text(`${brief}\n`);
+    if ((await plainFiles(dir)).includes("notes.json"))
+      files["notes.json"] = text(await readFile(join(dir, "notes.json"), "utf8"));
+    for (const name of await plainFiles(join(dir, "uploads"))) files[`uploads/${name}`] = await read(`uploads/${name}`);
+    if (log) {
+      const session = join(dir, "session");
+      const parts = (await plainFiles(session)).filter((name) => name.endsWith(".jsonl"));
+      const lines = await Promise.all(parts.map((name) => readFile(join(session, name), "utf8")));
+      // Compressed already, so stored as it is.
+      files["conversation.jsonl.gz"] = [Bun.gzipSync(text(lines.join(""))), { level: 0 }];
+    }
     return zipSync(files, { level: 1 });
   }
 }

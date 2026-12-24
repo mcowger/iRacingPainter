@@ -18,7 +18,7 @@
  *   POST   projects/:id/stop                      -> 204
  *   GET    projects/:id/events SSE, data: ProjectEvent
  *   POST   projects/:id/versions/:n/restore       -> 204
- *   GET    projects/:id/versions/:n/download      -> zip
+ *   GET    projects/:id/versions/:n/download?log -> zip; with log, the whole chat too
  */
 import type { CheckReport } from "../livery/types.ts";
 

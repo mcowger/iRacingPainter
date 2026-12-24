@@ -290,16 +290,33 @@ describe("ai", () => {
     expect((await call(`projects/${id}/file?path=${build.images[0]}`)).headers.get("content-type")).toBe("image/png");
     expect((await call(`projects/${id}/pixels?version=1&kind=spec`)).headers.get("x-width")).toBe("1024");
 
+    writeFileSync(join(dir, "projects", id, "notes.json"), JSON.stringify({ colour: `red, key ${KEY}` }));
+    // A link is not the user's upload, and may lead anywhere.
+    symlinkSync(join(dir, "agent", "auth.json"), join(dir, "projects", id, "uploads", "link.png"));
     await send("PUT", "settings", { customerId: "123456" });
     const zip = unzipSync(await (await call(`projects/${id}/versions/1/download`)).bytes());
-    expect(Object.keys(zip).sort()).toEqual([
+    const files = [
       "README.txt",
+      "brief.md",
       "car_123456.tga",
       "car_spec_123456.mip",
       "car_spec_123456.tga",
       "design.ts",
+      "notes.json",
       "previews/sheet.png",
-    ]);
+      "uploads/art.png",
+    ];
+    expect(Object.keys(zip).sort()).toEqual(files);
+    expect(new TextDecoder().decode(zip["brief.md"])).toBe("build\n");
+    expect(new TextDecoder().decode(zip["notes.json"])).not.toContain(KEY);
+    const debug = unzipSync(await (await call(`projects/${id}/versions/1/download?log`)).bytes());
+    expect(Object.keys(debug).sort()).toEqual([...files, "conversation.jsonl.gz"].sort());
+    const log = new TextDecoder().decode(Bun.gunzipSync(debug["conversation.jsonl.gz"] as Uint8Array<ArrayBuffer>));
+    const entries = log
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(entries.flatMap((e) => e.message?.content ?? []).some((c) => c.name === "build_paint")).toBe(true);
     await send("PUT", "settings", { customerId: "" });
 
     const design = join(dir, "projects", id, "design.ts");
