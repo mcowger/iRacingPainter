@@ -7,8 +7,9 @@ import { parseArgs } from "node:util";
 import { workerUrl as bakeWorker } from "../bake/pool";
 import { workerUrl as meshWorker } from "../mesh/pool";
 import { type Car, nameKey, resolveCar, searchCars } from "./cars";
+import { findCustomer } from "./customer";
 import { decodePng } from "./image";
-import { Interrupted, watchForStop } from "./interrupt";
+import { Interrupted, sleep, watchForStop } from "./interrupt";
 import { readLine } from "./ocr";
 import { captureOrbits, packageCapture } from "./orbits";
 import {
@@ -33,7 +34,7 @@ const MAX_MATCHES = 15;
 
 const USAGE = `irpaint-capture [options]
   --car <name>       car display name or paint folder; default: ask
-  --customer <id>    your iRacing customer ID
+  --customer <id>    your iRacing customer ID; default: found on this PC, or ask
   --output <folder>  default: Documents\\irpaint-captures\\<car>
   --reference <tga>  also capture this livery, to compare previews with
   --check            only check that capturing would work
@@ -46,6 +47,15 @@ function ask(question: string): string {
   const answer = prompt(question);
   if (answer === null) throw new Interrupted();
   return answer.trim();
+}
+
+/** The ID found on this PC, unless the user types another; asks outright when there is none. */
+async function chooseCustomer(documents: string, yes: boolean): Promise<string> {
+  const found = await findCustomer(process.env.APPDATA ?? "", documents);
+  if (!found) return ask("Your iRacing customer ID (a number, on your account page):");
+  if (yes) return found;
+  // Not ask: a bare Enter, which prompt returns as null, accepts the ID.
+  return prompt(`Your iRacing customer ID is ${found} (press Enter to accept, or type another):`)?.trim() || found;
 }
 
 /** Ask for part of a car's name until exactly one car is picked. */
@@ -68,6 +78,16 @@ function chooseCar(): Car {
       console.log("Type the number of your car, or search again.");
     }
   }
+}
+
+/** Give the user time to let go before the program moves the mouse and types. */
+async function warnTakeover(): Promise<void> {
+  console.log("\nThe program is about to take over your mouse and keyboard. Do not touch them.");
+  for (let seconds = 3; seconds > 0; seconds--) {
+    process.stdout.write(`${seconds}... `);
+    await sleep(1);
+  }
+  console.log();
 }
 
 /** Select the car and check the layout, before any paint file is touched. */
@@ -169,9 +189,9 @@ async function run(args: Options): Promise<void> {
     "iRacing car capture\n\nStart the iRacing UI and leave it on its main page. " +
       "Its window will be moved and resized.\n",
   );
-  const customer = args.customer ?? ask("Your iRacing customer ID (a number, on your account page):");
-  if (!/^\d+$/.test(customer)) throw new Error("the customer ID is a number");
   const system = new Windows();
+  const customer = args.customer ?? (await chooseCustomer(system.documents(), args.yes));
+  if (!/^\d+$/.test(customer)) throw new Error("the customer ID is a number");
   const base = join(system.documents(), "irpaint-captures");
   await mkdir(base, { recursive: true });
 
@@ -191,6 +211,7 @@ async function run(args: Options): Promise<void> {
   let car: Car;
   for (;;) {
     car = requested ?? chooseCar();
+    await warnTakeover();
     const pc = await Pc.connect(system);
     try {
       await preflight(pc, car, join(base, "check.png"));
@@ -209,7 +230,9 @@ async function run(args: Options): Promise<void> {
     `\nCapturing the ${car.name} takes up to ${args.spec ? "an hour" : "half an hour"}. Do not use the mouse or ` +
       "keyboard until it finishes.\nTo stop, press Ctrl+Alt+Q; run again to continue.",
   );
-  if (!args.yes) ask("Press Enter to start...");
+  // Not ask: Bun's prompt returns null for a bare Enter.
+  if (!args.yes) prompt("Press Enter to start...");
+  await warnTakeover();
   const capture = {
     connect: () => Pc.connect(system),
     car,

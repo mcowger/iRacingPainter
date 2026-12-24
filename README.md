@@ -46,6 +46,7 @@ Open the printed address, pick a car and open a paint. This needs neither iRacin
 | Acura ARX-06 GTP | `acuraarx06gtp` |
 | Supercars Ford Mustang Gen 3 | `supercars fordmustanggen3` |
 | McLaren 570S GT4 | `mclaren570sgt4` |
+| Aston Martin Vantage GT4 | `amvantagegt4` |
 
 Each was captured from 50 angles. For any other car, see [Add a car](#add-a-car).
 
@@ -179,11 +180,13 @@ To have the container download the data itself, mount a volume at `/data` instea
 
 ### Development
 
-`bun run test`, `bun run typecheck`, `bun run lint` and `bun run format`, in `viewer/`, all use Bun's own tools. `src/core/render.ts` (software) and `src/web/gl.ts` (WebGL2) implement the same steps; change them together. After adding or rebuilding a car, run `bun run publish-cars "<commit message>"`. It runs `bun run cars`, commits and pushes the `captures` repository with `cars-full.irpack`, then commits `dist/cars.irpack` and the submodule here. `bun run cars` alone builds both files without committing. It bakes only cars that are new to a data file or whose model has changed, and carries the others over, even after the bake code changes. To bake them all again with new code, add `--force` to `bun run bake` or `bun run bake:full`, then pack. To drop a car, or after a change of data file format, delete the data files and run `bun run cars`; cars imported from processed zips have no captures, so import those zips again. `bun run dev` runs the web server from source and reloads it, and the open page, when the code changes. `bun install` adds a pre-commit hook that fixes lint and formatting in the staged files and requires them and the type check to pass.
+`bun run test`, `bun run typecheck`, `bun run lint` and `bun run format`, in `viewer/`, all use Bun's own tools. `src/core/render.ts` (software) and `src/web/gl.ts` (WebGL2) implement the same steps; change them together. After adding or rebuilding a car, run `bun run publish-cars "<commit message>"`. It runs `bun run cars`, commits and pushes the `captures` repository with `cars-full.irpack`, then commits `dist/cars.irpack` and the submodule here, and replaces `cars.irpack` in the latest release, so that installed programs are offered the new cars without a new release (`capture_tools/release_data.sh`; it refuses if the data format has changed since that release). `bun run cars` alone builds both files without committing. It bakes only cars that are new to a data file or whose model has changed, and carries the others over, even after the bake code changes. To bake them all again with new code, add `--force` to `bun run bake` or `bun run bake:full`, then pack. To drop a car, or after a change of data file format, delete the data files and run `bun run cars`; cars imported from processed zips have no captures, so import those zips again. `bun run dev` runs the web server from source and reloads it, and the open page, when the code changes. `bun install` adds a pre-commit hook that fixes lint and formatting in the staged files and requires them and the type check to pass.
 
 ### Releases
 
-Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests, builds the program for each platform with `viewer/release.sh`, pushes the Docker image, and publishes a release with the archives, `irpaint-capture.exe`, `cars.irpack` and checksums. A tag with a hyphen, such as `v1.0.0-rc1`, makes a pre-release.
+Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It tests, builds the program for each platform with `viewer/release.sh`, pushes the Docker image, and publishes a release with the archives, `cars.irpack` and checksums. A tag with a hyphen, such as `v1.0.0-rc1`, makes a pre-release.
+
+The capture program is released on its own: pushing a `capture-v*` tag runs [`capture.yml`](.github/workflows/capture.yml), which builds it, checks it and replaces the one in the [`capture` release](https://github.com/mcowger/iRacingPainter/releases/tag/capture).
 
 ## How it works
 
@@ -232,7 +235,7 @@ The liveries differ, so compare the cars only roughly. Glass, tires and trim are
 
 Have nothing covering Paint Shop on the iRacing PC, and leave its mouse and keyboard alone during step 1. The examples use the 911; use the car's paint folder name for the directories.
 
-1. Capture the car on the iRacing PC, with `irpaint-capture.exe` from a release or `bun run compile:capture`. This takes about half an hour and 500 MB.
+1. Capture the car on the iRacing PC, with `irpaint-capture.exe` from the [`capture` release](https://github.com/mcowger/iRacingPainter/releases/download/capture/irpaint-capture.exe) or `bun run compile:capture`. This takes about half an hour and 500 MB.
 
    ```powershell
    .\irpaint-capture.exe --car "Porsche 911 GT3 R (992)" --customer 123456
@@ -258,7 +261,7 @@ Have nothing covering Paint Shop on the iRacing PC, and leave its mouse and keyb
 
 ### Cars captured by others
 
-Someone who owns a car can capture it on their own iRacing PC with `irpaint-capture.exe`, attached to each [release](https://github.com/mcowger/iRacingPainter/releases) and built by the [`capture`](.github/workflows/capture.yml) workflow. It is a single Windows x64 program with its OCR built in, so nothing has to be installed, and it needs no second machine. `bun run compile:capture` in `viewer/` builds it on any system. Send them [CAPTURE.md](CAPTURE.md), which has the steps from their side.
+Someone who owns a car can capture it on their own iRacing PC with `irpaint-capture.exe`, published in the [`capture` release](https://github.com/mcowger/iRacingPainter/releases/tag/capture). It is a single Windows x64 program with its OCR built in, so nothing has to be installed, and it needs no second machine. `bun run compile:capture` in `viewer/` builds it on any system. Send them [CAPTURE.md](CAPTURE.md), which has the steps from their side.
 
 To accept either kind of zip, run this in `viewer/`:
 

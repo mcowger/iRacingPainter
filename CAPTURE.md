@@ -8,20 +8,20 @@ It takes about 40 minutes, and you can't use the PC for about half an hour of th
 
 - A Windows PC with iRacing
 - A car you own that [isn't in irpaint yet](README.md#cars-available)
-- Your iRacing customer ID (a number, on your account page)
+- Your iRacing customer ID (a number, on your account page). The program usually finds it itself
 - A main screen of at least 1920×1080, with Windows **Scale** set to **100%** (Settings → System → Display)
 - About 1 GB of free disk space
 
 ## Steps
 
-1. Download **`irpaint-capture.exe`** from the [latest release](https://github.com/mcowger/iRacingPainter/releases/latest).
+1. Download **`irpaint-capture.exe`** from [this link](https://github.com/mcowger/iRacingPainter/releases/download/capture/irpaint-capture.exe).
 2. Start the iRacing UI. Open Paint Shop, make sure **Show Custom Decals** is turned off, and close Paint Shop. Leave the UI on its main page, at its normal zoom.
 3. Double-click `irpaint-capture.exe`. Windows may warn you, because the program is not signed: click **More info**, then **Run anyway**.
-4. In the black window that opens, type your customer ID and press Enter.
+4. In the black window that opens, check the customer ID it shows and press Enter. If it asks for your ID instead, or shows the wrong one, type yours and press Enter.
 5. Type part of your car's name, such as `mustang gt3`, and press Enter. Type the number next to your car and press Enter.
-6. The program moves the iRacing window, opens Paint Shop and checks that it can see your car.
+6. After a 3-second warning, the program takes over the mouse and keyboard, moves the iRacing window, opens Paint Shop and checks that it can see your car. Don't touch anything until it asks you to press Enter.
 7. Before you start, close anything that could pop up over iRacing (chat apps, update prompts, overlays) and make sure the PC won't go to sleep.
-8. Press Enter to start. **Now leave the mouse and keyboard alone.**
+8. Press Enter to start. After another 3-second warning, the capture begins. **Now leave the mouse and keyboard alone.**
 9. After about half an hour it says **"The capture is done, and the mouse and keyboard are yours again."** Leave the black window open: it needs a few more minutes to process the pictures.
 10. When it says **Done**, you have two files on your Desktop.
 

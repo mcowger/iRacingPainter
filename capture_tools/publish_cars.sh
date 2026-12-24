@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build both data files from the captures and commit them together, so that they cannot drift apart:
 # the captures and cars-full.irpack in the captures repository, which is pushed, then cars.irpack and
-# the submodule here, which is left for you to push.
+# the submodule here, which is left for you to push. cars.irpack also goes into the latest release.
 set -euo pipefail
 message=${1:?usage: publish_cars.sh \"<commit message>\"}
 cd "$(dirname "$0")/.."
@@ -22,3 +22,5 @@ git -C captures push origin HEAD:main
 git add captures dist/cars.irpack
 git diff --cached --quiet -- captures dist/cars.irpack ||
   git commit --message "$message" -- captures dist/cars.irpack
+
+bash capture_tools/release_data.sh
