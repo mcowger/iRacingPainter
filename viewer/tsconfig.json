@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "noUncheckedIndexedAccess": false
   },
-  "include": ["src", "test", "pack.ts"]
+  "include": ["src", "test", "pack.ts", "import-capture.ts"]
 }

@@ -35,6 +35,7 @@ Use Bun 1.5 for everything; do not add Node, `tsc` or other test, lint or format
 | `bun run format <files>` | format in place (`bun fmt`, 120 columns from `bunfig.toml`) |
 | `bun test` | tests; those needing `dist/cars.irpack` are skipped without it |
 |`bun run mesh <captures> --output <dir>`|builds a car mesh from a capture (`--workers <n>`)|
+|`bun run import <zip>...`|unpacks a contributed capture zip into `captures/` and builds its mesh|
 |`bun run bake` / `bake:full`|stages car data from `captures/` (private submodule)|
 |`bun run spec-fit <shots> <capture>`|fits the spec map model (`--validate` writes nothing)|
 | `bun run compile` | builds `dist/irpaint` |

@@ -263,7 +263,11 @@ Someone who owns a car can capture it on their own iRacing PC with `irpaint-capt
 
 The program is not signed, so Windows SmartScreen asks for confirmation.
 
-To accept a zip, unpack it into `captures/`, then continue from step 2 above.
+To accept zips, run this in `viewer/`. It checks that each one holds a complete capture, unpacks it into `captures/<paint folder>` and builds the model (step 3). Then look through a few views (step 2) and continue from step 4 above.
+
+```sh
+bun run import "/path/to/irpaint-<car>.zip"
+```
 
 ### If a capture goes wrong
 
