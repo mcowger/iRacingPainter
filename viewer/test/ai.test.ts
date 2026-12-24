@@ -75,7 +75,7 @@ interface Sent {
 }
 interface Request {
   messages: Sent[];
-  tools: { function: { name: string } }[];
+  tools: { function: { name: string; parameters: { properties: object; required: string[] } } }[];
 }
 const requests: Request[] = [];
 const model = Bun.serve({
@@ -497,6 +497,20 @@ describe("ai", () => {
     expect((await run("delete_file", { path: "exports/cut.png" })).tool!.error).toBe(false);
     expect(existsSync(join(project, "exports", "cut.png"))).toBe(false);
   }, 20_000);
+
+  test("each tool takes an intent, which the chat shows with how long the call ran", async () => {
+    const id = await create("intents");
+    await message(id, `tool describe_car ${JSON.stringify({ i: "Checking the layers.", layer: "x" })}`);
+    await idle(id);
+
+    const { parameters } = requests.at(-1)!.tools.find((t) => t.function.name === "describe_car")!.function;
+    expect([Object.keys(parameters.properties)[0], parameters.required]).toEqual(["i", ["i"]]);
+    // As a reload reads it, from the session file.
+    const { transcript } = (await (await call(`projects/${id}`)).json()) as Project;
+    const row = transcript.find((e) => e.role === "tool")!;
+    expect(row.tool).toMatchObject({ intent: "Checking the layers", done: true, error: false });
+    expect(row.tool!.ms).toBeGreaterThanOrEqual(0);
+  });
 
   test("text_to_shapes merges a glyph's overlapping strokes and keeps its holes", async () => {
     // A downloaded font is kept in the cache, so one made here stands in for Google's. Its A is a square frame and

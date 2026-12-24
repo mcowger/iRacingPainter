@@ -19,10 +19,11 @@ import { setEmbeddedQuickJSWasmPath } from "../../node_modules/@earendil-works/p
 import skill from "../livery/SKILL.md" with { type: "text" };
 import type { Engine, EngineEnv } from "../livery/types.ts";
 import { HttpError } from "../web/http.ts";
-import type { Activity, ChatEntry, ProjectEvent, Usage } from "./api.ts";
+import type { Activity, ChatEntry, ProjectEvent, ToolCallInfo, Usage } from "./api.ts";
 import { imageContent, prunedImages } from "./images.ts";
 import type { Chosen, Models } from "./models.ts";
 import type { Meta, Projects } from "./projects.ts";
+import { intentOf, withIntent } from "./intent.ts";
 import { PI_TOOLS, systemPrompt } from "./prompt.ts";
 import { liveryTools, readTool } from "./tools.ts";
 
@@ -57,7 +58,7 @@ interface Run {
   running: boolean;
   stopped: boolean;
   done: Promise<void>;
-  calls: Map<string, { name: string; summary: string }>;
+  calls: Map<string, ToolCallInfo & { started: number }>;
   heard: number; // when the session last reported anything
   activity: Omit<Activity, "elapsed"> & { since: number };
 }
@@ -99,20 +100,27 @@ function assistantEntry(message: AssistantMessage): ChatEntry | undefined {
   if (text) return { id: `a${message.timestamp}`, role: "assistant", text, images: [] };
 }
 
+const toolCall = (name: string, args: Record<string, unknown>): ToolCallInfo => ({
+  name,
+  summary: summary(args),
+  intent: intentOf(args),
+});
+
 function toolEntry(
   id: string,
-  call: { name: string; summary: string },
+  call: ToolCallInfo,
   result?: { content: (TextContent | ImageContent)[]; details?: unknown },
   error = false,
 ): ChatEntry {
   const text = result ? textOf(result.content) : "";
+  const details = result?.details as { images?: string[]; save?: string[]; ms?: number } | undefined;
   return {
     id,
     role: "tool",
     text: text.length > MAX_CHAT_TEXT ? `${text.slice(0, MAX_CHAT_TEXT)}…` : text,
-    images: (result?.details as { images?: string[] } | undefined)?.images ?? [],
-    save: (result?.details as { save?: string[] } | undefined)?.save,
-    tool: { ...call, done: result !== undefined, error },
+    images: details?.images ?? [],
+    save: details?.save,
+    tool: { ...call, ms: details?.ms, done: result !== undefined, error },
   };
 }
 
@@ -194,7 +202,7 @@ export class Agents {
   history(id: string): { transcript: ChatEntry[]; usage: Usage } {
     const entries = this.manager(id).getBranch();
     const chat = new Map<string, ChatEntry>();
-    const calls = new Map<string, { name: string; summary: string }>();
+    const calls = new Map<string, ToolCallInfo>();
     const add = (entry: ChatEntry | undefined) => entry && chat.set(entry.id, entry);
     const messages = entries.flatMap((e) => (e.type === "message" ? [e.message as Message] : []));
     for (const [at, message] of messages.entries()) {
@@ -205,7 +213,7 @@ export class Agents {
         add(assistantEntry(message));
         for (const part of message.content) {
           if (part.type !== "toolCall") continue;
-          const call = { name: part.name, summary: summary(part.arguments) };
+          const call = toolCall(part.name, part.arguments);
           calls.set(part.id, call);
           add(toolEntry(part.id, call));
         }
@@ -383,6 +391,8 @@ export class Agents {
       customTools: tools,
     });
     await session.bindExtensions({});
+    const convert = session.agent.convertToLlm;
+    session.agent.convertToLlm = async (messages) => withIntent(await convert(messages));
     // Stored keys stay out of the session file, should a command print one.
     const after = session.agent.afterToolCall;
     session.agent.afterToolCall = async (context, signal) => {
@@ -391,7 +401,10 @@ export class Agents {
       const content = (changed?.content ?? context.result.content).map((c) =>
         c.type === "text" ? { ...c, text: models.redact(c.text, secrets) } : c,
       );
-      return { ...changed, content };
+      // Kept with the result, so that the chat still shows it after a reload.
+      const started = run.calls.get(context.toolCall.id)?.started;
+      const details = changed?.details ?? context.result.details;
+      return { ...changed, content, details: started ? { ...(details as object), ms: Date.now() - started } : details };
     };
     session.subscribe((event) => {
       run.heard = Date.now();
@@ -433,8 +446,8 @@ export class Agents {
         const entry = last?.role === "assistant" && last.stopReason === "error" && assistantEntry(last);
         if (entry) this.emit(run, { type: "entry", entry });
       } else if (event.type === "tool_execution_start") {
-        const call = { name: event.toolName, summary: summary(event.args) };
-        run.calls.set(event.toolCallId, call);
+        const call = toolCall(event.toolName, event.args);
+        run.calls.set(event.toolCallId, { ...call, started: Date.now() });
         executing();
         this.emit(run, { type: "entry", entry: toolEntry(event.toolCallId, call) });
       } else if (event.type === "tool_execution_end") {

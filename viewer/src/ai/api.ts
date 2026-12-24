@@ -51,13 +51,20 @@ export interface Version {
   previews: string[]; // project-relative, contact sheet first
 }
 
+export interface ToolCallInfo {
+  name: string;
+  summary: string; // the argument that tells calls apart
+  intent?: string; // what the model says the call is for
+  ms?: number; // how long it ran
+}
+
 export interface ChatEntry {
   id: string; // an entry with a known id replaces the earlier one
   role: "user" | "assistant" | "tool";
   text: string;
   images: string[]; // project-relative paths
   save?: string[]; // project-relative files offered to the user
-  tool?: { name: string; summary: string; done: boolean; error: boolean };
+  tool?: ToolCallInfo & { done: boolean; error: boolean };
 }
 
 export interface Usage {

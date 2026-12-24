@@ -570,38 +570,87 @@ a.button {
 }
 .entry.tool summary {
   display: flex;
+  align-items: center;
   gap: 8px;
   margin: 0;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: #21242b;
+  padding: 3px 0;
+  list-style: none;
   text-transform: none;
   letter-spacing: 0;
   font-weight: normal;
 }
-.entry.tool summary span:last-child {
+.entry.tool summary::-webkit-details-marker {
+  display: none;
+}
+.entry.tool summary::after {
+  content: "›";
+  font-size: 16px;
+  line-height: 1;
+}
+.entry.tool details[open] summary::after {
+  transform: rotate(90deg);
+}
+.entry.tool .intent {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  font-family: ui-monospace, monospace;
+}
+.tool-icon {
+  flex: none;
+  padding: 3px;
+  border-radius: 6px;
+  background: #3a3e47;
+}
+.tool-icon.run {
+  color: #d08b4c;
+  background: #3f342c;
+}
+.tool-icon.write {
+  color: #6ea8fe;
+  background: #273246;
+}
+.tool-icon.look {
+  color: #c39ae0;
+  background: #352d40;
+}
+.tool-icon.find {
+  color: #5fc2b0;
+  background: #243a38;
+}
+.entry.tool .called {
+  padding: 2px 0 0 26px;
+  overflow-wrap: anywhere;
 }
 .entry.tool pre:empty {
   display: none;
 }
+.mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  font-size: 10px;
+  color: #101216;
+}
+.mark.done {
+  background: #4f9d77;
+}
 .mark.done::before {
   content: "✓";
-  color: #3fb950;
+}
+.mark.failed {
+  background: #f47067;
 }
 .mark.failed::before {
   content: "✗";
-  color: #f47067;
-}
-.mark.busy::before {
-  content: "●";
-  color: #4c8dff;
 }
 .mark.busy {
+  background: #4c8dff;
   animation: pulse 0.8s ease-in-out infinite alternate;
 }
 .entry.failure {

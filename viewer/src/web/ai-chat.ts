@@ -9,6 +9,44 @@ const NEAR_END = 40; // pixels from the end within which the transcript follows 
 
 viewer.addEventListener("click", () => viewer.close());
 
+/** The kinds of tool a row's icon tells apart, and the SVG path of each. Any other tool gets the last. */
+const TOOL_ICONS: { kind: string; tools: string[]; path: string }[] = [
+  { kind: "run", tools: ["codemode", "build_paint"], path: "M4 4h16v16H4zM8 9l3 3-3 3M13 15h3" },
+  { kind: "write", tools: ["write", "edit", "save_note", "delete_note"], path: "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3" },
+  {
+    kind: "look",
+    tools: ["view_image", "render_paint", "ortho_view", "diff_images", "image_colors"],
+    path: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 .1 0",
+  },
+  {
+    kind: "find",
+    tools: ["read", "ls", "find", "grep", "search_fonts", "describe_car", "project_info", "read_all_notes"],
+    path: "M10 4a6 6 0 1 0 .1 0M15 15l5 5",
+  },
+  {
+    kind: "other",
+    tools: [],
+    path: "M9 4h5v3h4v5h3v0a2 2 0 0 1-3 3v5H6v-5H4a2 2 0 0 1 0-4h2V7h3z",
+  },
+];
+
+function toolIcon(name: string): SVGSVGElement {
+  const { kind, path } = TOOL_ICONS.find((i) => i.tools.includes(name)) ?? TOOL_ICONS.at(-1)!;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", `glyph tool-icon ${kind}`);
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const outline = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  outline.setAttribute("d", path);
+  svg.append(outline);
+  return svg;
+}
+
+function duration(ms: number) {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
 function enlarge(src: string) {
   viewer.querySelector("img")!.src = src;
   viewer.showModal();
@@ -95,9 +133,17 @@ function fill(row: HTMLElement, entry: ChatEntry, file: (path: string) => string
   if (entry.role === "tool") {
     const tool = entry.tool ?? { name: "tool", summary: entry.text, done: true, error: false };
     const open = row.querySelector("details")?.open ?? false;
-    const mark = node("span", { className: `mark ${tool.error ? "failed" : tool.done ? "done" : "busy"}` });
-    const summary = node("summary", {}, mark, node("b", {}, tool.name), node("span", {}, tool.summary));
-    row.replaceChildren(node("details", { open }, summary, node("pre", {}, entry.text)), images, saves);
+    const called = `${tool.name} ${tool.summary}`.trim();
+    const summary = node(
+      "summary",
+      { title: called },
+      toolIcon(tool.name),
+      node("span", { className: "intent" }, tool.intent ?? called),
+      node("span", {}, tool.ms === undefined ? "" : duration(tool.ms)),
+      node("span", { className: `mark ${tool.error ? "failed" : tool.done ? "done" : "busy"}` }),
+    );
+    const body = [node("div", { className: "called" }, called), node("pre", {}, entry.text)];
+    row.replaceChildren(node("details", { open }, summary, ...body), images, saves);
   } else if (entry.role === "user") row.replaceChildren(node("p", {}, entry.text), images);
   else row.replaceChildren(...markdown(entry.text), images);
 }
