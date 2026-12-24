@@ -17,6 +17,9 @@
     "build": {
       "command": "bash -c 'cd viewer && bun run compile'"
     },
+    "deploy:staging": {
+      "command": "bash -c 'cd viewer && bun run deploy:staging'"
+    },
     "test": {
       "command": "bash -c 'cd viewer && bun run test && bun run typecheck && bun run lint'"
     }

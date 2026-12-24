@@ -18,7 +18,8 @@
     "typecheck": "bun check",
     "lint": "bun lint --no-script --fix",
     "format": "bun fmt --no-script",
-    "spec-fit": "bun src/spec-fit/main.ts"
+    "spec-fit": "bun src/spec-fit/main.ts",
+    "deploy:staging": "bun deploy-staging.ts"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.11.0",

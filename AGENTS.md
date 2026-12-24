@@ -40,7 +40,8 @@ Use Bun 1.5 for everything; do not add Node, `tsc` or other test, lint or format
 |`bun run spec-fit <shots> <capture>`|fits the spec map model (`--validate` writes nothing)|
 | `bun run compile` | builds `dist/irpaint` |
 | `bun run compile:capture` | builds `dist/irpaint-capture.exe` (Windows x64) |
-| `bun run dev` | server with `--watch` |
+|`bun run dev`|server with `--watch`|
+|`bun run deploy:staging`|builds the working tree on the staging Docker host, copies changed car data there and restarts it (see `deploy-staging.ts`)|
 | `./release.sh <tag>` | release archives for all four platforms, into `dist/release` |
 
 After a change, run `typecheck`, `lint` and the tests that cover it, then `compile`: a bad import of a package can
