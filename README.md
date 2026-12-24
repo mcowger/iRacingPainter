@@ -46,6 +46,7 @@ Open the printed address, pick a car and open a paint. This needs neither iRacin
 | Acura ARX-06 GTP | `acuraarx06gtp` |
 | Supercars Ford Mustang Gen 3 | `supercars fordmustanggen3` |
 | McLaren 570S GT4 | `mclaren570sgt4` |
+| Aston Martin Vantage GT4 | `amvantagegt4` |
 
 Each was captured from 50 angles. For any other car, see [Add a car](#add-a-car).
 
