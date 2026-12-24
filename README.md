@@ -149,6 +149,8 @@ In a desktop-width browser, the web page can have an AI agent design a paint: de
 - To send a provider's requests somewhere else, such as a proxy or gateway, check **Override endpoint** and enter a host name (`llm.example.com`, `http://localhost:4000`) to keep the provider's own path, or to a full base URL (`https://llm.example.com/v1`) to replace it.
 - A car's paint template is downloaded from iRacing when first used.
 - The agent has no shell, but **the `design.ts` it writes runs as the user running irpaint**, so it can still do anything that user can, and irpaint has no login. Do not expose the port to anyone you do not trust. Text in concept art or web pages can also steer the agent; run it in Docker to limit what it can reach.
+- The agent can search the web with [Tavily](https://tavily.com), which receives its queries. Searches work without a key at a limited rate; save a Tavily API key under **Model setup** (or set `TAVILY_API_KEY`) for more.
+- The agent can fetch web pages and pictures from URLs, such as inspiration you link to. It can reach anything the machine running irpaint can, including your local network.
 - The agent can set lettering in [Google Fonts](https://fonts.google.com) (downloaded when first used), edit images, trace artwork to SVG, compare images and put together a design collage; the chat offers these files to save.
 - Projects, keys and settings are kept in the folder of the data file (`--ai-dir` or `IRPAINT_AI_DIR` changes it). Your own [pi skills](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) go in `skills/` there.
 

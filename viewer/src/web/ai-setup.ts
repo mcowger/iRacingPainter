@@ -7,6 +7,7 @@ const modelSelect = element<HTMLSelectElement>("ai-model");
 const thinkingSelect = element<HTMLSelectElement>("ai-thinking");
 const customerInput = element<HTMLInputElement>("ai-customer");
 const providerList = element("ai-providers");
+const searchInput = element<HTMLInputElement>("ai-search-key");
 const errorLine = element("ai-setup-error");
 
 let state: AiState;
@@ -84,6 +85,7 @@ function render(next: AiState) {
   );
   modelSelect.value = chosen < 0 ? "" : String(chosen);
   thinkingSelect.value = settings.thinking;
+  element("ai-search-set").hidden = !state.searchKey;
   if (document.activeElement !== customerInput) customerInput.value = settings.customerId;
   const open = new Set([...providerList.querySelectorAll("details[open]")].map((d) => (d as HTMLElement).dataset.id));
   providerList.replaceChildren(
@@ -106,6 +108,10 @@ modelSelect.addEventListener("change", () => {
 });
 thinkingSelect.addEventListener("change", () => save({ thinking: thinkingSelect.value as Settings["thinking"] }));
 customerInput.addEventListener("change", () => save({ customerId: customerInput.value.trim() }));
+element("ai-search").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (await update("search", "PUT", { apiKey: searchInput.value })) searchInput.value = "";
+});
 element("ai-setup-close").addEventListener("click", () => dialog.close());
 
 export function startSetup(initial: AiState, listener: (state: AiState) => void) {

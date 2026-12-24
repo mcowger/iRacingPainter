@@ -15,12 +15,14 @@ import { forModel, imageContent, imageType } from "./images.ts";
 import { editImage, MAX_EDIT_SIDE, type Operation, OPERATIONS } from "./imaging.ts";
 import { CATEGORIES, type FontQuery, type Lettering, lettering, searchFonts } from "./lettering.ts";
 import { type Meta, type Projects, readJson, writeJson } from "./projects.ts";
+import { download, pageText, search } from "./web.ts";
 
 export interface ToolDeps {
   meta: Meta;
   projects: Projects;
   engine: Engine;
   env: () => EngineEnv;
+  searchKey: () => string | undefined;
   emit: (event: ProjectEvent) => void;
 }
 
@@ -39,6 +41,7 @@ const MAX_COLLAGE = 12;
 const NOTES = "notes.json"; // by name
 const MAX_NOTES = 50; // every project_info repeats them all
 const MAX_NOTE = 1000; // characters
+const MAX_PAGE = 20_000; // characters of a fetched page in one result
 const NOTE_NAME = {
   type: "string",
   pattern: "^[\\w -]{1,60}$",
@@ -112,7 +115,7 @@ function dominantColours({ width, height, data }: Rgb, count: number) {
     }));
 }
 
-export function liveryTools({ meta, projects, engine, env, emit }: ToolDeps): ToolDefinition[] {
+export function liveryTools({ meta, projects, engine, env, searchKey, emit }: ToolDeps): ToolDefinition[] {
   const dir = projects.dir(meta.id);
   const local = (path: string) => relative(dir, path).split(sep).join("/");
   const load = async (path: string) => decodeImage(await Bun.file(resolve(dir, path)).bytes());
@@ -137,11 +140,11 @@ export function liveryTools({ meta, projects, engine, env, emit }: ToolDeps): To
   };
 
   /** A new path under exports/, so that files offered earlier in the chat stay as they were. */
-  const exportPath = async (name: string, extensions: string[]) => {
+  const exportPath = async (name: string, extensions: string[], folder = "exports") => {
     if (!/^[\w-]{1,80}$/.test(name)) throw new Error("name may hold only letters, digits, - and _");
-    await mkdir(join(dir, "exports"), { recursive: true });
+    await mkdir(join(dir, folder), { recursive: true });
     for (let n = 1; ; n++) {
-      const stem = `exports/${n === 1 ? name : `${name}-${n}`}`;
+      const stem = `${folder}/${n === 1 ? name : `${name}-${n}`}`;
       if (!extensions.some((e) => existsSync(join(dir, stem + e)))) return stem;
     }
   };
@@ -347,6 +350,66 @@ export function liveryTools({ meta, projects, engine, env, emit }: ToolDeps): To
         const path = await scratch();
         await Bun.write(path, await encodeImage({ width, height, data: stacked }));
         return shown(paths.map((p, i) => `${p}: ${images[i].width}x${images[i].height}`).join("\n"), [local(path)]);
+      },
+    },
+    {
+      name: "web_search",
+      label: "Search the web",
+      description:
+        "Search the web, such as for liveries to take inspiration from. Returns pages with a summary of each, " +
+        "and the URLs of pictures, as JSON. Look at what it finds with fetch_url.",
+      parameters: object(
+        {
+          query: { type: "string", minLength: 1, maxLength: 400 },
+          limit: { type: "integer", minimum: 1, maximum: 20, description: "Pages to return (default 5)" },
+        },
+        ["query"],
+      ),
+      outputSchema: DATA,
+      execute: async (_id, params, signal) => {
+        const { query, limit = 5 } = params as { query: string; limit?: number };
+        return data(await search(query, limit, searchKey(), signal));
+      },
+    },
+    {
+      name: "fetch_url",
+      label: "Fetch URL",
+      exposure: "model-only",
+      description:
+        "Fetch an http or https URL, such as inspiration the user links to. A png, jpeg, webp or gif is saved " +
+        "under downloads/ and shown. A web page is returned as Markdown with the URLs of its links and pictures, " +
+        "and other text as it is; `offset` continues a long one.",
+      parameters: object(
+        {
+          url: string("Address to fetch"),
+          offset: { type: "integer", minimum: 0, description: "Characters of a page's text to skip" },
+        },
+        ["url"],
+      ),
+      executionMode: "sequential",
+      execute: async (_id, params, signal) => {
+        const { url, offset = 0 } = params as { url: string; offset?: number };
+        const fetched = await download(url, signal);
+        const kind = imageType(fetched.bytes);
+        if (kind) {
+          const file = new URL(fetched.url).pathname.split("/").at(-1)!;
+          const name = file.replace(/\.\w+$/, "").replace(/[^\w-]+/g, "-") || "download";
+          const extension = `.${kind}`;
+          const path = `${await exportPath(name.slice(0, 80), [extension], "downloads")}${extension}`;
+          const small = await forModel(fetched.bytes);
+          await Bun.write(join(dir, path), fetched.bytes);
+          // The page shows pictures from renders/, not downloads/.
+          const shot = await scratch();
+          await Bun.write(shot, small.bytes);
+          const { width, height } = await new Bun.Image(fetched.bytes).metadata();
+          return shown(`Saved ${path}: ${width}x${height}`, [local(shot)]);
+        }
+        if (!/^text\/|json|xml/i.test(fetched.type)) throw new Error(`cannot read ${fetched.type || "this file"}`);
+        const body = fetched.bytes.toString();
+        const text = /html/i.test(fetched.type) ? await pageText(body, fetched.url) : body;
+        const end = offset + MAX_PAGE;
+        const more = end < text.length ? `\n\n[${text.length - end} more characters: offset ${end}]` : "";
+        return shown(`${fetched.url}\n\n${text.slice(offset, end)}${more}`, []);
       },
     },
     {

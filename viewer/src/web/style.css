@@ -798,6 +798,12 @@ dialog::backdrop {
 #ai-setup .provider {
   padding-left: 16px;
 }
+#ai-search-set {
+  flex: 1;
+}
+#ai-search-set[hidden] + button {
+  margin-left: auto;
+}
 #ai-setup .ok {
   color: #3fb950;
 }

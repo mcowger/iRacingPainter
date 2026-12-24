@@ -209,6 +209,17 @@
           autocomplete="off"
       /></label>
       <p id="ai-setup-error" role="alert"></p>
+      <h3>Web search</h3>
+      <form id="ai-search" class="credentials">
+        <input
+          id="ai-search-key"
+          type="password"
+          placeholder="Tavily API key (optional)"
+          aria-label="Tavily API key"
+          autocomplete="off"
+        />
+        <div class="row"><span id="ai-search-set" class="ok">✓ set up</span><button>Save</button></div>
+      </form>
       <h3>Providers</h3>
       <div id="ai-providers"></div>
     </dialog>

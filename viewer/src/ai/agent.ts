@@ -371,6 +371,7 @@ export class Agents {
         projects,
         engine: this.deps.engine,
         env: this.deps.env,
+        searchKey: () => models.searchKey(),
         emit: (event) => this.emit(run, event),
       }),
     ];

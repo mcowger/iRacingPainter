@@ -27,9 +27,9 @@ export interface Meta {
 }
 
 /** Written whole and renamed into place, so that nothing reads half a file. */
-export async function writeJson(path: string, value: unknown) {
+export async function writeJson(path: string, value: unknown, mode?: number) {
   const partial = `${path}.${crypto.randomUUID()}.part`;
-  await writeFile(partial, JSON.stringify(value, null, 2));
+  await writeFile(partial, JSON.stringify(value, null, 2), { mode });
   await rename(partial, path);
 }
 

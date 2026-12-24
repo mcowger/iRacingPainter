@@ -190,6 +190,10 @@ export async function createAi(options: AiOptions): Promise<Ai> {
       else throw new HttpError(405, "method not allowed");
       return state();
     }
+    if (area === "search" && method === "PUT") {
+      await models.setSearchKey((await body(request)).apiKey);
+      return state();
+    }
     if (area === "projects") {
       if (id) return project(request, url, id, parts.slice(2));
       if (method === "GET") return Response.json((await projects.list()).map(summary));
