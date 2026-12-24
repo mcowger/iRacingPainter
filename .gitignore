@@ -1,4 +1,5 @@
 /.omp/mcp.json
+/.agents/skills/*/local.md
 /.env*
 !/.env.example
 *contact-sheet*.png
