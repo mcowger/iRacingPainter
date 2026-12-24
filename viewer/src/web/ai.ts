@@ -1,5 +1,5 @@
 /** AI Assisted Creation: projects, versions and the chat that drives the agent. Server: src/ai. */
-import type { AiState, Project, ProjectEvent, ProjectSummary, Usage, Version } from "../ai/api.ts";
+import type { Activity, AiState, Project, ProjectEvent, ProjectSummary, Usage, Version } from "../ai/api.ts";
 import type { Rgb } from "../core/rgb.ts";
 import type { SpecMap } from "../core/spec.ts";
 import { clearChat, showEntry, showError, showNote } from "./ai-chat.ts";
@@ -41,6 +41,13 @@ const attachments = element("ai-attachments");
 const sendButton = element<HTMLButtonElement>("ai-send");
 const stopButton = element<HTMLButtonElement>("ai-stop");
 const activity = element("ai-activity");
+const [activityDot, activityText] = activity.children as unknown as HTMLElement[];
+/** How often the status line's clock and rate are redrawn. */
+const STATUS_MS = 250;
+const CHARS_PER_TOKEN = 4; // providers count tokens only at the end of a reply
+/** The open project's last reported activity, on this clock, and whether its event stream is down. */
+let doing: (Activity & { since: number }) | undefined;
+let offline = false;
 const divider = element("divider");
 const narrow = matchMedia("(max-width: 800px)");
 
@@ -103,7 +110,8 @@ async function listProjects() {
 function close() {
   if (openId) draft(openId).text = input.value;
   events?.close();
-  events = undefined;
+  events = doing = undefined;
+  offline = false;
   openId = project = shown = pending = undefined;
   syncSerial++;
   pixelSerial++;
@@ -132,7 +140,14 @@ async function open(id: string) {
     if (pending) pending.push(event);
     else if (project) handle(event);
   };
-  events.onopen = () => sync(id); // also after a reconnection, to catch up on what was missed
+  events.onopen = () => {
+    offline = false;
+    sync(id); // also after a reconnection, to catch up on what was missed
+  };
+  events.onerror = () => {
+    offline = true;
+    renderActivity();
+  };
   await sync(id);
 }
 
@@ -183,6 +198,11 @@ function handle(event: ProjectEvent) {
       renderProjects();
     }
     renderStatus();
+  } else if (event.type === "activity") {
+    const changed = doing?.phase !== event.activity.phase || doing.tool !== event.activity.tool;
+    doing = { ...event.activity, since: Date.now() - event.activity.elapsed };
+    // Deltas arrive far faster than the line is worth redrawing; the clock below picks them up.
+    if (changed) renderActivity();
   } else if (event.type === "version") {
     const at = current.versions.findIndex((v) => v.n === event.version.n);
     if (at < 0) current.versions.push(event.version);
@@ -277,10 +297,41 @@ async function restore() {
 const tokens = (n: number) => (n < 1000 ? String(n) : n < 1e6 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1e6).toFixed(2)}M`);
 const spent = ({ input, output, cost }: Usage) => `${tokens(input)} in · ${tokens(output)} out · $${cost.toFixed(cost < 1 ? 3 : 2)}`;
 
+function activityLine(): string {
+  if (offline) return "Reconnecting…";
+  if (!project?.running) return "Idle";
+  if (!doing) return "Waiting…";
+  const elapsed = Date.now() - doing.since;
+  const time = `${(elapsed / 1000).toFixed(1)}s`;
+  // The first moments would give a wild rate.
+  const rate = `~${Math.round(doing.chars / CHARS_PER_TOKEN / (Math.max(elapsed, STATUS_MS) / 1000))} tok/s`;
+  switch (doing.phase) {
+    case "waiting": return `Waiting… ${time}`;
+    case "thinking": return `Thinking… ${rate}`;
+    case "receiving": return `Receiving… ${rate}`;
+    case "preparing": return `Writing call… (${doing.tool ?? "tool"}, ${rate})`;
+    case "executing": return `Executing… (${doing.tool}, ${time})`;
+    case "retrying": return `Retrying ${doing.attempt}… ${time}`;
+    case "compacting": return `Compacting history… ${time}`;
+    case "stopping": return `Stopping… ${time}`;
+  }
+}
+
+function renderActivity() {
+  activity.hidden = !project;
+  activityDot.hidden = !project?.running || offline;
+  activityText.textContent = activityLine();
+}
+
+setInterval(() => {
+  if (project?.running && !offline) renderActivity();
+}, STATUS_MS);
+
 function renderStatus() {
   const running = project?.running ?? false;
   usageLine.textContent = project ? spent(project.usage) : "";
-  activity.hidden = !running;
+  if (!running) doing = undefined;
+  renderActivity();
   stopButton.hidden = !running;
   sendButton.textContent = running ? "Steer" : "Send";
   sendButton.title = running ? "Reaches the agent after its current step" : "";

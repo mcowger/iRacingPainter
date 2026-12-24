@@ -73,7 +73,17 @@ export interface Project extends ProjectSummary {
   usage: Usage;
 }
 
+/** What a running agent is doing now; idle is a status that is not running. */
+export interface Activity {
+  phase: "waiting" | "thinking" | "receiving" | "preparing" | "executing" | "retrying" | "compacting" | "stopping";
+  tool?: string; // preparing and executing
+  attempt?: string; // retrying, such as 2/3
+  elapsed: number; // ms in this phase
+  chars: number; // received in this phase
+}
+
 export type ProjectEvent =
+  | { type: "activity"; activity: Activity }
   | { type: "entry"; entry: ChatEntry }
   | { type: "status"; running: boolean; usage: Usage }
   | { type: "version"; version: Version }

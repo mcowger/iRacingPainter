@@ -68,6 +68,12 @@ const model = Bun.serve({
     const call = (name: string, args: object) => ({
       tool_calls: [{ index: 0, id: `call_${crypto.randomUUID()}`, type: "function", function: { name, arguments: JSON.stringify(args) } }],
     });
+    const chunk = (value: object) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: "fake", ...value })}\n\n`;
+    if (asked === "ponder")
+      return new Response(chunk({ choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "hmm" } }] }) +
+        chunk({ choices: [{ index: 0, delta: { content: "so" } }] }) +
+        chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } });
     if (asked === "stall") {
       const part = { id: "x", object: "chat.completion.chunk", model: "fake", choices: [{ index: 0, delta: { role: "assistant", content: "par" } }] };
       return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(part)}\n\n`)) }),
@@ -80,7 +86,6 @@ const model = Bun.serve({
     else if (asked.split("\n")[0] === "build" && results === 0) delta = call("write", { path: "design.ts", content: "// design\n" });
     else if (asked.split("\n")[0] === "build" && results === 1) delta = call("build_paint", {});
     else delta = { content: `heard: ${users.map(text).join(" | ")}` };
-    const chunk = (value: object) => `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: "fake", ...value })}\n\n`;
     return new Response(
       chunk({ choices: [{ index: 0, delta: { role: "assistant", ...delta } }] }) +
         chunk({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" in delta ? "tool_calls" : "stop" }] }) +
@@ -475,6 +480,45 @@ describe("ai", () => {
     expect((await run("delete_note", { name: "number" })).tool!.error).toBe(true);
     expect(await notes()).toEqual({ font: "Racing Sans One", accent: "#ff6600" });
     expect(JSON.parse((await run("read_all_notes", {})).text)).toEqual(await notes());
+  });
+
+  test("the event stream says what a run is doing, also to a page that joins late", async () => {
+    const id = await create("watched");
+    const watch = async (until: (event: any, i: number, all: any[]) => boolean) => {
+      const reader = (await call(`projects/${id}/events`)).body!.pipeThrough(new TextDecoderStream()).getReader();
+      const seen: any[] = [];
+      let text = "";
+      while (!seen.some(until)) {
+        text += (await reader.read()).value;
+        const parts = text.split("\n\n");
+        text = parts.pop()!;
+        seen.push(...parts.filter((p) => p.startsWith("data: ")).map((p) => JSON.parse(p.slice(6))));
+      }
+      await reader.cancel();
+      return seen;
+    };
+    // The stream opens with an idle status; the run's end is the idle one after some activity.
+    const whole = watch((e, i, all) => e.type === "status" && !e.running && all.slice(0, i).some((a) => a.type === "activity"));
+    await Bun.sleep(50);
+    await message(id, "slow 600");
+    await Bun.sleep(300);
+    const late = await watch((e) => e.type === "activity");
+    const joined = late.find((e) => e.type === "activity").activity;
+    expect([joined.phase, joined.tool]).toEqual(["executing", "describe_car"]);
+    expect(joined.elapsed).toBeGreaterThan(0);
+
+    const reported = (await whole).filter((e) => e.type === "activity").map((e) => e.activity);
+    // Each phase's clock starts with the phase.
+    expect(Math.max(...reported.map((a) => a.elapsed))).toBeLessThan(10_000);
+    const phases = reported.map((a) => a.phase)
+      .filter((p, i, all) => p !== all[i - 1]);
+    expect(phases).toEqual(["waiting", "preparing", "executing", "waiting", "receiving"]);
+
+    const reasoned = watch((e, i, all) => e.type === "status" && !e.running && all.slice(0, i).some((a) => a.type === "activity"));
+    await Bun.sleep(50);
+    await message(id, "ponder");
+    expect((await reasoned).filter((e) => e.type === "activity").map((e) => e.activity.phase)
+      .filter((p, i, all) => p !== all[i - 1])).toEqual(["waiting", "thinking", "receiving"]);
   });
 
   test("view_image stacks images into the chat, and image_colors names their colours", async () => {

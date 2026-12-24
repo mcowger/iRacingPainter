@@ -13,7 +13,7 @@ import { setEmbeddedQuickJSWasmPath } from "../../node_modules/@earendil-works/p
 import skill from "../livery/SKILL.md" with { type: "text" };
 import type { Engine, EngineEnv } from "../livery/types.ts";
 import { HttpError } from "../web/http.ts";
-import type { ChatEntry, ProjectEvent, Usage } from "./api.ts";
+import type { Activity, ChatEntry, ProjectEvent, Usage } from "./api.ts";
 import { imageContent, prunedImages } from "./images.ts";
 import type { Chosen, Models } from "./models.ts";
 import type { Meta, Projects } from "./projects.ts";
@@ -53,6 +53,7 @@ interface Run {
   done: Promise<void>;
   calls: Map<string, { name: string; summary: string }>;
   heard: number; // when the session last reported anything
+  activity: Omit<Activity, "elapsed"> & { since: number };
 }
 
 const summary = (args: Record<string, unknown>) =>
@@ -115,7 +116,9 @@ export class Agents {
   private run(id: string): Run {
     let run = this.runs.get(id);
     if (!run) {
-      run = { id, listeners: new Set(), running: false, stopped: false, done: Promise.resolve(), calls: new Map(), heard: 0 };
+      run = {
+        id, listeners: new Set(), running: false, stopped: false, done: Promise.resolve(), calls: new Map(), heard: 0, activity: { phase: "waiting", since: 0, chars: 0 },
+      };
       this.runs.set(id, run);
     }
     return run;
@@ -130,6 +133,22 @@ export class Agents {
     if (event.type === "entry") event.entry.text = this.deps.models.redact(event.entry.text);
     if (event.type === "error") event.message = this.deps.models.redact(event.message);
     for (const listener of run.listeners) listener(event);
+  }
+
+  /** Report what the run is doing. The phase's clock restarts only when the phase or tool changes. */
+  private doing(run: Run, phase: Activity["phase"], { tool, attempt, chars = 0 }: Partial<Activity> = {}) {
+    // Nothing replaces "stopping" until the next run.
+    if (run.stopped && phase !== "stopping") return;
+    const before = run.activity;
+    run.activity = before.phase === phase && before.tool === tool && before.attempt === attempt
+      ? { ...before, chars: before.chars + chars }
+      : { phase, tool, attempt, chars, since: Date.now() };
+    this.reportActivity(run, this.emit.bind(this, run));
+  }
+
+  private reportActivity(run: Run, send: (event: ProjectEvent) => void) {
+    const { since, ...activity } = run.activity;
+    send({ type: "activity", activity: { ...activity, elapsed: Date.now() - since } });
   }
 
   private sessions(id: string) {
@@ -179,6 +198,7 @@ export class Agents {
   watch(id: string, listener: (event: ProjectEvent) => void) {
     const run = this.run(id);
     listener({ type: "status", running: run.running, usage: usageOf(this.manager(id).getBranch()) });
+    if (run.running) this.reportActivity(run, listener);
     run.listeners.add(listener);
     return () => void run.listeners.delete(listener);
   }
@@ -205,6 +225,8 @@ export class Agents {
     run.running = true;
     run.stopped = false;
     this.status(run);
+    run.activity = { phase: "waiting", chars: 0, since: Date.now() };
+    this.reportActivity(run, this.emit.bind(this, run));
     run.done = (async () => {
       let watchdog: Timer | undefined;
       try {
@@ -243,6 +265,7 @@ export class Agents {
     const run = this.runs.get(id);
     if (!run?.running) return;
     run.stopped = true;
+    this.doing(run, "stopping");
     const session = await run.session?.catch(() => undefined);
     session?.clearQueue();
     await session?.abort();
@@ -322,6 +345,23 @@ export class Agents {
       run.heard = Date.now();
       // Calls made by a codemode script are not in the session, so the chat shows only the script.
       if ("parentToolCallId" in event && event.parentToolCallId) return;
+      const executing = () => this.doing(run, "executing", { tool: [...run.calls.values()].map((c) => c.name).join(", ") });
+      if (event.type === "message_update") {
+        const update = event.assistantMessageEvent;
+        if (update.type === "thinking_delta") this.doing(run, "thinking", { chars: update.delta.length });
+        else if (update.type === "text_delta") this.doing(run, "receiving", { chars: update.delta.length });
+        else if (update.type === "toolcall_start" || update.type === "toolcall_delta") {
+          const part = update.partial.content[update.contentIndex];
+          this.doing(run, "preparing", {
+            tool: part?.type === "toolCall" ? part.name : undefined,
+            chars: update.type === "toolcall_delta" ? update.delta.length : 0,
+          });
+        }
+      } else if (event.type === "turn_start") this.doing(run, "waiting");
+      else if (event.type === "compaction_start") this.doing(run, "compacting");
+      else if (event.type === "compaction_end") this.doing(run, "waiting");
+      else if (event.type === "auto_retry_start")
+        this.doing(run, "retrying", { attempt: `${event.attempt}/${event.maxAttempts}` });
       if (event.type === "message_start" && event.message.role === "user") {
         this.emit(run, { type: "entry", entry: userEntry(event.message) });
       } else if ((event.type === "message_update" || event.type === "message_end") && event.message.role === "assistant") {
@@ -339,10 +379,13 @@ export class Agents {
       } else if (event.type === "tool_execution_start") {
         const call = { name: event.toolName, summary: summary(event.args) };
         run.calls.set(event.toolCallId, call);
+        executing();
         this.emit(run, { type: "entry", entry: toolEntry(event.toolCallId, call) });
       } else if (event.type === "tool_execution_end") {
         const call = run.calls.get(event.toolCallId) ?? { name: event.toolName, summary: "" };
         run.calls.delete(event.toolCallId);
+        if (run.calls.size) executing();
+        else this.doing(run, "waiting");
         this.emit(run, { type: "entry", entry: toolEntry(event.toolCallId, call, event.result, event.isError) });
       }
     });
