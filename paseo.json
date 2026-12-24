@@ -4,9 +4,6 @@
       "bash capture_tools/setup_worktree.sh",
       "bash -c 'cd viewer && bun install --frozen-lockfile'",
       "bash -c 'git lfs pull'"
-    ],
-    "teardown": [
-      "bash capture_tools/setup_worktree.sh teardown"
     ]
   },
   "scripts": {

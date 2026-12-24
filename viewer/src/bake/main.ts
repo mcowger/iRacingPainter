@@ -33,7 +33,7 @@ async function main(): Promise<void> {
 
   const cars: Car[] = [];
   if (!existsSync(captures)) {
-    console.error(`no cars with a model in ${captures}; is the captures submodule checked out?`);
+    console.error(`no cars with a model in ${captures}; is the captures repository cloned?`);
     process.exit(2);
   }
   for (const name of readdirSync(captures).sort()) {
@@ -48,7 +48,7 @@ async function main(): Promise<void> {
     cars.push({ name, captures: capturesDirectory, directory });
   }
   if (!cars.length) {
-    console.error(`no cars with a model in ${captures}; is the captures submodule checked out?`);
+    console.error(`no cars with a model in ${captures}; is the captures repository cloned?`);
     process.exit(2);
   }
   // The staging directory holds only what this run bakes.

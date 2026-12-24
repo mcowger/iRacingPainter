@@ -57,9 +57,9 @@ Each was captured from 50 angles. For any other car, see [Add a car](#add-a-car)
 | `viewer/` | the command-line renderer and web viewer |
 | `dist/cars.irpack` | the cars, in Git LFS, ready for the viewer. It holds no captured pictures: lighting and trim are averages of all 50 views, laid out on each car's surface |
 | `capture_tools/` | the list of cars, and scripts for worktrees and publishing the car data |
-| `captures/` | a submodule holding the Paint Shop captures and the models made from them |
+| `captures/` | not part of this repository: a clone of the one holding the Paint Shop captures and the models made from them |
 
-The captures are iRacing's artwork, so that submodule is a **private repository**. Everything in [Quick start](#quick-start) works without it. With access to it, run `git submodule update --init` (about 3.9 GB). In a `git worktree`, run `capture_tools/setup_worktree.sh` instead (Paseo does this itself): it shares the main checkout's captures rather than downloading them again. Without the captures, `bun run bake` needs cars you captured yourself, in the same layout: `captures/<paint folder>/`, with the model in its `mesh/` folder.
+The captures are iRacing's artwork, so their repository is **private**. Everything in [Quick start](#quick-start) works without it. With access to it, run `git clone https://github.com/mcowger/iRacingPainter-captures.git captures` here (about 3.9 GB, with Git LFS). In a `git worktree`, run `capture_tools/setup_worktree.sh` (Paseo does this itself): it links to the main checkout's captures, so all worktrees share one copy. Without the captures, `bun run bake` needs cars you captured yourself, in the same layout: `captures/<paint folder>/`, with the model in its `mesh/` folder.
 
 ### Which script does what
 
@@ -255,7 +255,7 @@ Have nothing covering Paint Shop on the iRacing PC, and leave its mouse and keyb
 
 4. Run `bun run cars`, then preview a paint from a few angles with `irpaint render`, and compare with the `reference.png` files if you captured them.
 
-5. Run `bun run publish-cars "feat: add <car>"` in `viewer/`. It adds the car to both data files of the [packaged viewer](#packaged-viewer-cli-and-web), commits and pushes the captures and model with `cars-full.irpack` in the `captures` repository, then commits `dist/cars.irpack` and the submodule here.
+5. Run `bun run publish-cars "feat: add <car>"` in `viewer/`. It adds the car to both data files of the [packaged viewer](#packaged-viewer-cli-and-web), commits and pushes the captures and model with `cars-full.irpack` in the `captures` repository, then commits `dist/cars.irpack` here.
 
 6. Add the car to the table above, commit that, and push.
 

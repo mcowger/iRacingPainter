@@ -36,7 +36,7 @@ Use Bun 1.5 for everything; do not add Node, `tsc` or other test, lint or format
 | `bun test` | tests; those needing `dist/cars.irpack` are skipped without it |
 |`bun run mesh <captures> --output <dir>`|builds a car mesh from a capture (`--workers <n>`)|
 |`bun run import <zip>...`|adds a contributed zip: a processed one to the data files, a full one to `captures/` with its mesh|
-|`bun run bake` / `bake:full`|stages car data from `captures/` (private submodule)|
+|`bun run bake` / `bake:full`|stages car data from `captures/` (a clone of the private captures repository)|
 |`bun run spec-fit <shots> <capture>`|fits the spec map model (`--validate` writes nothing)|
 | `bun run compile` | builds `dist/irpaint` |
 | `bun run compile:capture` | builds `dist/irpaint-capture.exe` (Windows x64) |

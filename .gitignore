@@ -9,3 +9,4 @@ viewer/node_modules/
 viewer/.stage*/
 /uploads/
 /web.log
+/captures

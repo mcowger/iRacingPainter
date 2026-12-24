@@ -100,7 +100,7 @@ The run passed if all of these hold:
 t=$(mktemp -d); mkdir "$t/processed"
 desktop=$(ssh HOST '[Environment]::GetFolderPath("Desktop").Replace("\", "/")' | tr -d '\r')
 scp "HOST:$desktop/irpaint-CAR.zip" "HOST:$desktop/irpaint-CAR-processed.zip" "$t/"
-cp dist/cars.irpack "$t/"; cp captures/cars-full.irpack "$t/processed/"   # the second needs the captures submodule
+cp dist/cars.irpack "$t/"; cp captures/cars-full.irpack "$t/processed/"   # the second needs the captures repository
 cd viewer
 bun run import --data "$t/cars.irpack" --captures "$t/processed" "$t/irpaint-CAR-processed.zip"
 bun run import --data "$t/cars.irpack" --captures "$t/raw" "$t/irpaint-CAR.zip"
