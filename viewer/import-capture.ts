@@ -1,21 +1,67 @@
-/** Unpack zips from irpaint-capture.exe into captures/ and build their meshes. */
+/**
+ * Import zips from irpaint-capture.exe. A processed one is added to both data files; a full one is
+ * unpacked into captures/ and its mesh built.
+ */
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { unzipSync } from "fflate";
 
 import carPaths from "../capture_tools/car_paths.json";
+import { writePack } from "./src/bake/pack";
 import { loadMetadata, planViews } from "./src/capture/orbits";
 import { PAINT_NAMES } from "./src/capture/paints";
+import { Pack } from "./src/core/pack";
 
-const USAGE = "usage: bun run import <zip>... [--captures <dir>]";
+const USAGE = "usage: bun run import <zip>... [--captures <dir>] [--data <file.irpack>]";
 
-async function importCapture(zip: string, captures: string): Promise<void> {
+/** Add the car of a processed zip to the data files. */
+async function importProcessed(
+  files: Record<string, Uint8Array>,
+  paintDir: string,
+  targets: { data: string; captures: string },
+): Promise<void> {
+  const outputs = [
+    ["car", targets.data],
+    ["car-full", join(targets.captures, "cars-full.irpack")],
+  ] as const;
+  // Writing a data file that is not there would leave it with this car alone.
+  const absent = outputs.find(([, output]) => !existsSync(output));
+  if (absent) throw new Error(`${absent[1]} does not exist`);
+  const work = await mkdtemp(join(tmpdir(), "irpaint-import-"));
+  try {
+    const packs: [string, string][] = [];
+    for (const [name, output] of outputs) {
+      const path = join(work, `${name}.irpack`);
+      const data = files[`${paintDir}/${name}.irpack`];
+      if (!data) throw new Error(`${paintDir}/${name}.irpack is missing`);
+      await Bun.write(path, data);
+      const pack = Pack.open(path);
+      const ids = pack.cars.map((car) => car.info.id);
+      pack.close();
+      if (ids.length !== 1 || ids[0] !== paintDir) throw new Error(`${name}.irpack holds ${ids.join(", ")}`);
+      packs.push([path, output]);
+    }
+    const stage = join(work, "stage");
+    await mkdir(stage);
+    for (const [path, output] of packs) await writePack(stage, output, [path]);
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+  const report = files[`${paintDir}/report.json`];
+  if (report) console.log(`mesh: ${new TextDecoder().decode(report).trim()}`);
+}
+
+async function importCapture(zip: string, targets: { data: string; captures: string }): Promise<void> {
+  const { captures } = targets;
   const files = unzipSync(await Bun.file(zip).bytes());
   const paintDir = Object.keys(files)[0]?.split("/")[0];
   const car = Object.entries(carPaths.cars).find(([, path]) => path === paintDir);
   if (!paintDir || !car) throw new Error(`no car in car_paths.json has the paint folder "${paintDir}"`);
+
+  if (files[`${paintDir}/car.irpack`]) return importProcessed(files, paintDir, targets);
 
   // Only the names packageCapture writes, so that no entry can land outside the car's folder.
   const views = planViews().map(({ record }) => record.view);
@@ -59,7 +105,7 @@ async function importCapture(zip: string, captures: string): Promise<void> {
 }
 
 const { values, positionals } = parseArgs({
-  options: { captures: { type: "string" } },
+  options: { captures: { type: "string" }, data: { type: "string" } },
   allowPositionals: true,
 });
 if (!positionals.length) {
@@ -67,9 +113,10 @@ if (!positionals.length) {
   process.exit(1);
 }
 const captures = resolve(values.captures ?? join(import.meta.dir, "../captures"));
+const data = resolve(values.data ?? join(import.meta.dir, "../dist/cars.irpack"));
 for (const zip of positionals) {
   try {
-    await importCapture(resolve(zip), captures);
+    await importCapture(resolve(zip), { data, captures });
   } catch (error) {
     console.error(`${zip}: ${(error as Error).message}`);
     process.exitCode = 1;

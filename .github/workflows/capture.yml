@@ -5,7 +5,7 @@ on:
   workflow_call:
   workflow_dispatch:
   pull_request:
-    paths: ["viewer/src/capture/**", "viewer/bun.lock", "capture_tools/car_paths.json", ".github/workflows/capture.yml"]
+    paths: ["viewer/src/capture/**", "viewer/src/mesh/**", "viewer/src/bake/**", "viewer/src/core/**", "viewer/patches/**", "viewer/bun.lock", "capture_tools/car_paths.json", ".github/workflows/capture.yml"]
 
 permissions:
   contents: read

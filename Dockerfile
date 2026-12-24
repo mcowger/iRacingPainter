@@ -2,6 +2,7 @@
 FROM --platform=$BUILDPLATFORM oven/bun:1.5-slim AS build
 WORKDIR /app/viewer
 COPY viewer/package.json viewer/bun.lock ./
+COPY viewer/patches ./patches
 RUN bun install --frozen-lockfile --production
 COPY viewer/tsconfig.json ./
 COPY viewer/src ./src

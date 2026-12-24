@@ -1,0 +1,38 @@
+diff --git a/dist/estimate.js b/dist/estimate.js
+index 5847e81a091e894eacf9ed6d12d2e44a589f3840..549a234bddf0122ef87f3a24e2495d640ab3f7c2 100644
+--- a/dist/estimate.js
++++ b/dist/estimate.js
+@@ -3,7 +3,11 @@
+ // global mapper in a worker.
+ import { exhaustivePairs } from "./pairs.js";
+ import { SiftMatcher } from "./sift-matcher.js";
+-const newWorker = () => new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
++// A compiled Bun binary keeps a worker entry point's path from the build root.
++const workerUrl = /(\$bunfs|~BUN)/.test(import.meta.url)
++    ? new URL("./node_modules/colmap-wasm/dist/worker.js", import.meta.url)
++    : new URL("./worker.js", import.meta.url);
++const newWorker = () => new Worker(workerUrl.href, { type: "module" });
+ const aborted = () => new DOMException("cancelled", "AbortError");
+ /** One request on a worker; rejects on its errors and on `signal`. */
+ function request(w, req, log, signal) {
+diff --git a/dist/worker.js b/dist/worker.js
+index 195d7588b5bfe6296746458164d7698c0b193bc1..f79d4fdf7e2d5b770ef20bef31869e99965205f4 100644
+--- a/dist/worker.js
++++ b/dist/worker.js
+@@ -2,12 +2,16 @@
+ // time, or the mapping of a whole set (geometric verification, view-graph
+ // calibration, global mapper). One request at a time per worker.
+ import createModule from "../wasm/colmap.mjs";
++// Embedded, so that a compiled Bun binary has it.
++import wasm from "../wasm/colmap.wasm" with { type: "file" };
+ /** COLMAP's default SIFT max image size (`FeatureExtractionOptions::EffMaxImageSize`). */
+ const MAX_IMAGE_SIZE = 3200;
+ const post = (m, transfer = []) => self.postMessage(m, transfer);
+ // Mapping logs are useful (stage timings, camera counts); extraction logs are noise.
+ let forwardLogs = false;
+ const module = createModule({
++    // Emscripten fetches this URL; in a worker it cannot read the embedded path itself.
++    locateFile: () => URL.createObjectURL(Bun.file(wasm, { type: "application/wasm" })),
+     print: (s) => forwardLogs && post({ kind: "log", text: s }),
+     // glog lines: "I20261019 07:45:00.123 1 file.cc:123] text"
+     printErr: (s) => forwardLogs && post({ kind: "log", text: s.replace(/^[IWEF]\d{8} [\d:.]+\s+\d+ [^\]]+\] /, "") }),

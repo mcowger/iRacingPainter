@@ -175,7 +175,7 @@ To have the container download the data itself, mount a volume at `/data` instea
 
 ### Development
 
-`bun run test`, `bun run typecheck`, `bun run lint` and `bun run format`, in `viewer/`, all use Bun's own tools. `src/core/render.ts` (software) and `src/web/gl.ts` (WebGL2) implement the same steps; change them together. After adding or rebuilding a car, run `bun run publish-cars "<commit message>"`. It runs `bun run cars`, commits and pushes the `captures` repository with `cars-full.irpack`, then commits `dist/cars.irpack` and the submodule here. `bun run cars` alone builds both files without committing. It bakes only cars whose captures, model, bake code or options changed since they were last baked; add `--force` to `bun run bake` or `bun run bake:full`, then pack, to bake them all again. `bun run dev` runs the web server from source and reloads it, and the open page, when the code changes. `bun install` adds a pre-commit hook that fixes lint and formatting in the staged files and requires them and the type check to pass.
+`bun run test`, `bun run typecheck`, `bun run lint` and `bun run format`, in `viewer/`, all use Bun's own tools. `src/core/render.ts` (software) and `src/web/gl.ts` (WebGL2) implement the same steps; change them together. After adding or rebuilding a car, run `bun run publish-cars "<commit message>"`. It runs `bun run cars`, commits and pushes the `captures` repository with `cars-full.irpack`, then commits `dist/cars.irpack` and the submodule here. `bun run cars` alone builds both files without committing. It bakes only cars that are new to a data file or whose model has changed, and carries the others over, even after the bake code changes. To bake them all again with new code, add `--force` to `bun run bake` or `bun run bake:full`, then pack. To drop a car, or after a change of data file format, delete the data files and run `bun run cars`; cars imported from processed zips have no captures, so import those zips again. `bun run dev` runs the web server from source and reloads it, and the open page, when the code changes. `bun install` adds a pre-commit hook that fixes lint and formatting in the staged files and requires them and the type check to pass.
 
 ### Releases
 
@@ -260,15 +260,18 @@ Someone who owns a car can capture it on their own iRacing PC with `irpaint-capt
 2. Start the iRacing UI, on its main page.
 3. Run `irpaint-capture.exe`. Enter your customer ID, then part of the car's name, and pick the car from the matches. The program moves and resizes the iRacing window to 1920×1032 at the top left, and checks that Paint Shop offers the car before touching any paint.
 4. Press Enter, then leave the mouse and keyboard alone for up to half an hour. Ctrl+Alt+Q stops it, and running it again continues. Your own paint is set aside and restored.
-5. Upload `irpaint-<car>.zip` from your Desktop. It holds screenshots of the Paint Shop, which may show your name and car number.
+5. The program then processes the capture, which takes a few minutes. Upload `irpaint-<car>-processed.zip` from your Desktop (about 20 MB), and keep `irpaint-<car>.zip` (about 250 MB): we ask for it if the processed car has problems. The full zip holds screenshots of the Paint Shop, which may show your name and car number; so may the processed one's full-quality data.
 
 The program is not signed, so Windows SmartScreen asks for confirmation.
 
-To accept zips, run this in `viewer/`. It checks that each one holds a complete capture, unpacks it into `captures/<paint folder>` and builds the model (step 3). Then look through a few views (step 2) and continue from step 4 above.
+To accept either kind of zip, run this in `viewer/`:
 
 ```sh
-bun run import "/path/to/irpaint-<car>.zip"
+bun run import "/path/to/irpaint-<car>-processed.zip"
 ```
+
+- **Processed:** the car is added to `dist/cars.irpack` and `captures/cars-full.irpack`, which must both exist. Preview it with `irpaint render --car <car> --data ../dist/cars.irpack --no-detailed`, then continue from step 5 above.
+- **Full:** it checks that the zip holds a complete capture, unpacks it into `captures/<paint folder>` and builds the model (step 3). Look through a few views (step 2) and continue from step 4. This replaces the car's processed data.
 
 ### If a capture goes wrong
 

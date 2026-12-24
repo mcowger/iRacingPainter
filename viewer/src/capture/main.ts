@@ -19,6 +19,7 @@ import {
   selectCar,
 } from "./paint-shop";
 import { loadLibnut, Pc } from "./pc";
+import { processCapture } from "./process";
 import selfTestText from "./self-test.png" with { type: "file" };
 import { captureSpecs } from "./spec";
 import { Windows } from "./win32";
@@ -194,7 +195,17 @@ async function run(args: Options): Promise<void> {
   }
   await captureOrbits({ ...capture, reference: args.reference });
   const archive = await packageCapture(output, car.paintDir, system.desktop(), VERSION);
-  console.log(`\nDone. Please upload this file:\n\n  ${archive}\n`);
+  console.log("\nThe capture is done, and the mouse and keyboard are yours again. Processing it takes a few minutes.");
+  let processed: string;
+  try {
+    processed = await processCapture(output, car.paintDir, system.desktop(), VERSION);
+  } catch (error) {
+    console.log(`\nProcessing failed: ${(error as Error).message}\n\nPlease upload this file:\n\n  ${archive}\n`);
+    return;
+  }
+  console.log(
+    `\nDone. Please upload this file:\n\n  ${processed}\n\nKeep this one too: we may ask for it.\n\n  ${archive}\n`,
+  );
 }
 
 async function main(): Promise<number> {

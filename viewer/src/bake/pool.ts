@@ -1,5 +1,10 @@
 // A small pool of Bun workers. Each worker handles its messages in order; a task names the
 // worker it must run on, so stages can keep per-unit state on a worker and still run in parallel.
+// As in src/mesh/pool.ts: a compiled binary keeps a worker's path from the build root.
+const workerUrl = /(\$bunfs|~BUN)/.test(import.meta.url)
+  ? new URL("./src/bake/worker.ts", import.meta.url)
+  : new URL("./worker.ts", import.meta.url);
+
 export class WorkerPool {
   readonly workers: Worker[];
   private nextId = 1;
@@ -7,7 +12,7 @@ export class WorkerPool {
 
   constructor(
     readonly size: number,
-    url = new URL("./worker.ts", import.meta.url).href,
+    url = workerUrl.href,
   ) {
     this.workers = Array.from({ length: size }, () => new Worker(url, { type: "module" }));
     for (const worker of this.workers) {

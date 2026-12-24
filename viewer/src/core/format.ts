@@ -28,6 +28,8 @@ export interface ViewEntry {
 }
 
 export interface CarEntry {
+  /** Digest of the model the car was baked from; entries baked before it was recorded lack it. */
+  source?: string;
   /** Whether views hold captured pictures, rather than lighting averaged from all views. */
   screenshots?: boolean;
   id: string;
