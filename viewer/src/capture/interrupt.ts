@@ -15,6 +15,11 @@ export function watchForStop(stopRequested: () => boolean): void {
   raised = false;
 }
 
+/** Whether a sleep has thrown for the stop requested, even if its error was swallowed. */
+export function stopRaised(): boolean {
+  return raised;
+}
+
 export async function sleep(seconds: number): Promise<void> {
   const end = performance.now() + seconds * 1000;
   do {

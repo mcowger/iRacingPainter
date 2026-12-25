@@ -12,6 +12,16 @@ It takes about 40 minutes, and you can't use the PC for about half an hour of th
 - A main screen of at least 1920×1080, with Windows **Scale** set to **100%** (Settings → System → Display)
 - About 1 GB of free disk space
 
+## Several cars at once
+
+You can queue cars, for example to capture them overnight. After you choose a car, the program asks for another; press Enter on an empty line when that is all. From a terminal, repeat `--car`:
+
+```
+.\irpaint-capture.exe --car "mustang gt3" --car "porsche 911 gt3 r" --yes
+```
+
+It first checks every car, then captures them one after another, then processes them. A car that fails does not stop the others, and the program lists it at the end. Upload every file it names.
+
 ## Steps
 
 1. Download **`irpaint-capture.exe`** from [this link](https://github.com/mcowger/iRacingPainter/releases/download/capture/irpaint-capture.exe).

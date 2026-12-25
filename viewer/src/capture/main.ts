@@ -6,10 +6,11 @@ import { parseArgs } from "node:util";
 
 import { workerUrl as bakeWorker } from "../bake/pool";
 import { workerUrl as meshWorker } from "../mesh/pool";
+import { captureBatch } from "./batch";
 import { type Car, nameKey, resolveCar, searchCars } from "./cars";
 import { findCustomer } from "./customer";
 import { decodePng } from "./image";
-import { Interrupted, sleep, watchForStop } from "./interrupt";
+import { Interrupted, sleep, stopRaised, watchForStop } from "./interrupt";
 import { readLine } from "./ocr";
 import { captureOrbits, packageCapture } from "./orbits";
 import {
@@ -33,7 +34,7 @@ const VERSION = typeof IRPAINT_CAPTURE_VERSION === "string" ? IRPAINT_CAPTURE_VE
 const MAX_MATCHES = 15;
 
 const USAGE = `irpaint-capture [options]
-  --car <name>       car display name or paint folder; default: ask
+  --car <name>       car display name or paint folder; repeat to queue several; default: ask
   --customer <id>    your iRacing customer ID; default: found on this PC, or ask
   --output <folder>  default: Documents\\irpaint-captures\\<car>
   --reference <tga>  also capture this livery, to compare previews with
@@ -58,11 +59,15 @@ async function chooseCustomer(documents: string, yes: boolean): Promise<string> 
   return prompt(`Your iRacing customer ID is ${found} (press Enter to accept, or type another):`)?.trim() || found;
 }
 
-/** Ask for part of a car's name until exactly one car is picked. */
-function chooseCar(): Car {
+/** Ask for part of a car's name until exactly one car is picked, or, if optional, until a bare Enter. */
+function chooseCar(optional: boolean): Car | undefined {
   let matches: Car[] = [];
   for (;;) {
-    const answer = ask("Car (part of its name, such as mustang gt3):");
+    // Not ask: Bun's prompt returns null for a bare Enter.
+    const answer = optional
+      ? (prompt("Another car to capture (or press Enter if that is all):")?.trim() ?? "")
+      : ask("Car (part of its name, such as mustang gt3):");
+    if (optional && !answer) return;
     const picked = /^\d+$/.test(answer) ? matches[Number(answer) - 1] : undefined;
     if (picked) return picked;
     matches = searchCars(answer);
@@ -78,6 +83,18 @@ function chooseCar(): Car {
       console.log("Type the number of your car, or search again.");
     }
   }
+}
+
+/** Ask for the cars to capture, in order. */
+function chooseCars(several: boolean): Car[] {
+  const cars = [chooseCar(false)!];
+  while (several) {
+    const car = chooseCar(true);
+    if (!car) break;
+    if (!cars.includes(car)) cars.push(car);
+    console.log(`queued: ${cars.map((queued) => queued.name).join(", ")}`);
+  }
+  return cars;
 }
 
 /** Give the user time to let go before the program moves the mouse and types. */
@@ -157,7 +174,7 @@ async function selfTest(): Promise<void> {
 }
 
 interface Options {
-  car?: string;
+  car?: string[];
   customer?: string;
   output?: string;
   reference?: string;
@@ -171,7 +188,7 @@ interface Options {
 function options(): Options {
   return parseArgs({
     options: {
-      car: { type: "string" },
+      car: { type: "string", multiple: true },
       customer: { type: "string" },
       output: { type: "string" },
       reference: { type: "string" },
@@ -198,7 +215,10 @@ async function run(args: Options): Promise<void> {
   if (args.reference && !(await Bun.file(args.reference).exists())) {
     throw new Error(`${args.reference} does not exist`);
   }
-  const requested = args.car ? resolveCar(args.car) : undefined;
+  const requested = args.car && [...new Set(args.car.map(resolveCar))];
+  // Each of these names the file or folder of one car.
+  const single = args.output ? "--output" : args.reference ? "--reference" : undefined;
+  if (single && requested && requested.length > 1) throw new Error(`${single} works with one car only`);
   let stopping = false;
   const stop = () => {
     stopping = true;
@@ -208,56 +228,84 @@ async function run(args: Options): Promise<void> {
   }
   watchForStop(() => stopping || system.stopKeyDown());
 
-  let car: Car;
-  for (;;) {
-    car = requested ?? chooseCar();
+  // Every car is checked before the first capture, so that a queue does not fail while unattended.
+  const cars: Car[] = [];
+  while (!cars.length) {
+    const queue = requested ?? chooseCars(!single);
     await warnTakeover();
     const pc = await Pc.connect(system);
     try {
-      await preflight(pc, car, join(base, "check.png"));
-      break;
-    } catch (error) {
-      if (!(error instanceof CarNotFound) || requested) throw error;
-      console.log(`\n${error.message}\nStarting over; click this window.`);
+      for (const car of queue) {
+        try {
+          await preflight(pc, car, join(base, "check.png"));
+          cars.push(car);
+        } catch (error) {
+          if (!(error instanceof CarNotFound) || requested) throw error;
+          console.log(`\n${error.message}`);
+        }
+      }
     } finally {
       await closePaintShop(pc, false);
     }
+    if (stopRaised()) throw new Interrupted();
+    if (!cars.length) console.log("Starting over; click this window.");
   }
   if (args.check) return;
 
-  const output = args.output ?? join(base, args.spec ? `${car.paintDir}-spec` : car.paintDir);
+  const hours = cars.length * (args.spec ? 1 : 0.5);
+  const duration = hours === 0.5 ? "half an hour" : hours === 1 ? "an hour" : `${hours} hours`;
+  const subject = cars.length === 1 ? `the ${cars[0]!.name}` : `${cars.map((car) => car.name).join(", ")}`;
   console.log(
-    `\nCapturing the ${car.name} takes up to ${args.spec ? "an hour" : "half an hour"}. Do not use the mouse or ` +
-      "keyboard until it finishes.\nTo stop, press Ctrl+Alt+Q; run again to continue.",
+    `\nCapturing ${subject} takes up to ${duration}. ` +
+      "Do not use the mouse or keyboard until it finishes.\nTo stop, press Ctrl+Alt+Q; run again to continue.",
   );
   // Not ask: Bun's prompt returns null for a bare Enter.
   if (!args.yes) prompt("Press Enter to start...");
   await warnTakeover();
-  const capture = {
-    connect: () => Pc.connect(system),
-    car,
-    customer,
-    paintRoot: join(system.documents(), "iRacing", "paint"),
-    output,
-  };
-  if (args.spec) {
-    await captureSpecs(capture);
-    console.log(`\nDone. The shots are in ${output}\n`);
-    return;
+  const { done, failed } = await captureBatch(cars, async (car) => {
+    const output = args.output ?? join(base, args.spec ? `${car.paintDir}-spec` : car.paintDir);
+    const capture = {
+      connect: () => Pc.connect(system),
+      car,
+      customer,
+      paintRoot: join(system.documents(), "iRacing", "paint"),
+      output,
+    };
+    if (args.spec) {
+      await captureSpecs(capture);
+      return { output, archive: undefined };
+    }
+    await captureOrbits({ ...capture, reference: args.reference });
+    return { output, archive: await packageCapture(output, car.paintDir, system.desktop(), VERSION) };
+  });
+
+  const upload: string[] = [];
+  const keep: string[] = [];
+  if (done.length && !args.spec) {
+    console.log(
+      "\nCapturing is over, and the mouse and keyboard are yours again. Processing takes a few minutes a car.",
+    );
   }
-  await captureOrbits({ ...capture, reference: args.reference });
-  const archive = await packageCapture(output, car.paintDir, system.desktop(), VERSION);
-  console.log("\nThe capture is done, and the mouse and keyboard are yours again. Processing it takes a few minutes.");
-  let processed: string;
-  try {
-    processed = await processCapture(output, car.paintDir, system.desktop(), VERSION);
-  } catch (error) {
-    console.log(`\nProcessing failed: ${(error as Error).message}\n\nPlease upload this file:\n\n  ${archive}\n`);
-    return;
+  for (const [car, { output, archive }] of done) {
+    if (!archive) {
+      console.log(`\nThe shots of the ${car.name} are in ${output}`);
+      continue;
+    }
+    try {
+      upload.push(await processCapture(output, car.paintDir, system.desktop(), VERSION));
+      keep.push(archive);
+    } catch (error) {
+      console.log(`\nProcessing the ${car.name} failed: ${(error as Error).message}`);
+      upload.push(archive);
+    }
   }
-  console.log(
-    `\nDone. Please upload this file:\n\n  ${processed}\n\nKeep this one too: we may ask for it.\n\n  ${archive}\n`,
-  );
+  const list = (files: string[]) => files.map((file) => `  ${file}`).join("\n");
+  if (upload.length) console.log(`\nDone. Please upload:\n\n${list(upload)}\n`);
+  if (keep.length) console.log(`Keep these too: we may ask for them.\n\n${list(keep)}\n`);
+  if (failed.length) {
+    const reasons = failed.map(([car, error]) => `${car.name}: ${error.message}`);
+    throw new Error(`Not captured; run again to continue:\n\n${list(reasons)}\n`);
+  }
 }
 
 async function main(): Promise<number> {

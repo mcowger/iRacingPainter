@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readdir, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { captureBatch } from "../src/capture/batch";
 import { resolveCar, sameCar, searchCars } from "../src/capture/cars";
 import { findCustomer } from "../src/capture/customer";
 import { decodePng, difference, encodePng } from "../src/capture/image";
@@ -131,3 +132,31 @@ const EXPECTED_PAINTS = [
   "eed5dffeaf0486d8",
   "f3cc103136423a57",
 ];
+
+test("a queue goes on after a failed car", async () => {
+  watchForStop(() => false);
+  const cars = ["Ford Mustang GT3", "porsche992rgt3"].map(resolveCar);
+  const { done, failed } = await captureBatch(cars, async (car) => {
+    if (car === cars[0]) throw new Error("covered");
+    return car.paintDir;
+  });
+  expect(done).toEqual([[cars[1]!, "porsche992rgt3"]]);
+  expect(failed.map(([car, error]) => [car, error.message])).toEqual([[cars[0]!, "covered"]]);
+});
+
+test("stopping ends a queue, even when the stop was swallowed in cleanup", async () => {
+  const cars = ["Ford Mustang GT3", "porsche992rgt3"].map(resolveCar);
+  for (const swallow of [false, true]) {
+    watchForStop(() => true);
+    let started = 0;
+    const run = captureBatch(cars, async () => {
+      started++;
+      await sleep(0).catch((error) => {
+        if (!swallow) throw error;
+      });
+    });
+    await expect(run).rejects.toThrow(Interrupted);
+    expect(started).toBe(1);
+  }
+  watchForStop(() => false);
+});
