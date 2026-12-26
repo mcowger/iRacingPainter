@@ -47,6 +47,17 @@ Open the printed address, pick a car and open a paint. This needs neither iRacin
 | Supercars Ford Mustang Gen 3 | `supercars fordmustanggen3` |
 | McLaren 570S GT4 | `mclaren570sgt4` |
 | Aston Martin Vantage GT4 | `amvantagegt4` |
+| Audi RS3 LMS Gen2 TCR | `audirs3lmsgen2` |
+| BMW M2 Racing (G87) | `bmwm2g87` |
+| Caterham Academy | `caterham caterhamacademy` |
+| Caterham 420R | `caterham caterham420r` |
+| Ferrari 296 Challenge | `ferrari296challenge` |
+| FIA F4 | `formulair04` |
+| Formula Vee - Classic | `formulavee` |
+| Global Mazda MX-5 Cup | `mx5 mx52016` |
+| Ligier JS P320 | `ligierjsp320` |
+| Lotus 79 | `lotus79` |
+| Porsche 911 Cup (992.2) | `porsche9922cup` |
 
 Each was captured from 50 angles. For any other car, see [Add a car](#add-a-car).
 
