@@ -6,7 +6,7 @@ import { EigenvalueDecomposition, Matrix, solve } from "ml-matrix";
 import type { Camera, Optics, Vec3 } from "./camera";
 import { CELLS, GRID, type View } from "./read";
 
-const MIN_PAIR_CELLS = 50;
+const MIN_PAIR_CELLS = 12;
 // COLMAP gets every CELL_STRIDE-th cell along each axis: all of them take far longer to match and
 // pose the cameras no better.
 const CELL_STRIDE = 4;
