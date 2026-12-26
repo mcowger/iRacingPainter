@@ -1,6 +1,6 @@
 // Operating iRacing's Paint Shop by screen position and by reading its text.
 import { nameKey, sameCar } from "./cars";
-import { difference, encodePng, isBlank, isToggleOn, luminance, type Picture } from "./image";
+import { changedPixels, difference, encodePng, isBlank, isToggleOn, luminance, type Picture } from "./image";
 import { sleep } from "./interrupt";
 import { readLine } from "./ocr";
 import { type Pc, REFERENCE_WINDOW, type Region } from "./pc";
@@ -29,6 +29,7 @@ const MODEL_LOAD = 10; // seconds for the 3D view to show a newly selected car
 const SEARCH_ATTEMPTS = 20;
 export const ZOOM_OUT_TICKS = 3;
 const CHANGED = 1.0; // mean RGB levels; captures of an unchanged view differ by about 0.4
+const CHANGED_PIXELS = 50; // a tiny car can repaint too few pixels to move the mean above CHANGED
 const SETTLED = 0.8;
 const RELOAD_TIMEOUT = 30;
 
@@ -86,7 +87,7 @@ export async function captureReloaded(pc: Pc, previous: Picture, name: string): 
   while (performance.now() - start < RELOAD_TIMEOUT * 1000) {
     await sleep(0.7);
     const picture = captureView(pc);
-    if (difference(picture, previous) > CHANGED && difference(picture, last) < SETTLED) {
+    if (changedPixels(picture, previous) >= CHANGED_PIXELS && difference(picture, last) < SETTLED) {
       return picture;
     }
     last = picture;

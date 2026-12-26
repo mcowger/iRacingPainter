@@ -27,6 +27,23 @@ export function luminance({ width, height, data }: Picture): Uint8Array {
   return gray;
 }
 
+/** How many pixels clearly changed, so a small repainted area is not lost in the whole-view mean. */
+export function changedPixels(a: Picture, b: Picture, threshold = 16): number {
+  if (a.width !== b.width || a.height !== b.height) {
+    throw new Error("pictures differ in size");
+  }
+  let count = 0;
+  for (let i = 0; i < a.data.length; i += 3) {
+    const diff = Math.max(
+      Math.abs(a.data[i]! - b.data[i]!),
+      Math.abs(a.data[i + 1]! - b.data[i + 1]!),
+      Math.abs(a.data[i + 2]! - b.data[i + 2]!),
+    );
+    if (diff > threshold) count++;
+  }
+  return count;
+}
+
 /** The mean difference of the color channel that differs most. */
 export function difference(a: Picture, b: Picture): number {
   if (a.width !== b.width || a.height !== b.height) {

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { captureBatch } from "../src/capture/batch";
 import { resolveCar, sameCar, searchCars } from "../src/capture/cars";
 import { findCustomer } from "../src/capture/customer";
-import { decodePng, difference, encodePng } from "../src/capture/image";
+import { changedPixels, decodePng, difference, encodePng } from "../src/capture/image";
 import { Interrupted, sleep, watchForStop } from "../src/capture/interrupt";
 import { readLine } from "../src/capture/ocr";
 import { loadMetadata, planViews } from "../src/capture/orbits";
@@ -56,6 +56,14 @@ test("pictures survive PNG and differ by their most changed channel", () => {
   const before = { width: 2, height: 1, data: new Uint8Array([0, 0, 0, 0, 0, 0]) };
   const after = { width: 2, height: 1, data: new Uint8Array([0, 10, 0, 0, 0, 2]) };
   expect(difference(decodePng(encodePng(after)), before)).toBe(5);
+});
+
+test("a small repainted patch counts as a change even when the whole-view mean is tiny", () => {
+  const before = { width: 100, height: 100, data: new Uint8Array(100 * 100 * 3) };
+  const after = { width: 100, height: 100, data: before.data.slice() };
+  for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) after.data[(y * 100 + x) * 3] = 50;
+  expect(difference(after, before)).toBeLessThan(1);
+  expect(changedPixels(after, before)).toBe(25);
 });
 
 test("OCR reads the Paint Shop title", async () => {
