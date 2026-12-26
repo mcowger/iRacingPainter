@@ -36,6 +36,66 @@ function buffers_of(...arrays: ArrayBufferView[]): Transferable[] {
   return arrays.map((array) => array.buffer as Transferable);
 }
 
+// A number can span several stripe steps per screen pixel on an endplate. Average
+// opposite samples together so clipping at a panel edge doesn't shift the center.
+function refineUnderlay(uv: Float32Array, valid: Uint8Array, width: number, height: number, stamps: Uint8Array) {
+  const refined = uv.slice();
+  const limit = 3 / 256;
+  for (let p = 0; p < valid.length; p++) {
+    if (!valid[p] || stamps[p * 7] !== 2) continue;
+    const x = p % width,
+      y = Math.floor(p / width),
+      i = 2 * p;
+    const rx = Math.min(3, x, width - 1 - x),
+      ry = Math.min(3, y, height - 1 - y);
+    let u = uv[i],
+      v = uv[i + 1],
+      n = 1;
+    for (let dy = 0; dy <= ry; dy++)
+      for (let dx = dy ? -rx : 1; dx <= rx; dx++) {
+        const d = dy * width + dx;
+        if (!valid[p + d] || !valid[p - d]) continue;
+        const a = i + 2 * d,
+          b = i - 2 * d;
+        if (
+          Math.max(
+            Math.abs(uv[a] - uv[i]),
+            Math.abs(uv[b] - uv[i]),
+            Math.abs(uv[a + 1] - uv[i + 1]),
+            Math.abs(uv[b + 1] - uv[i + 1]),
+          ) >= limit
+        )
+          continue;
+        u += uv[a] + uv[b];
+        v += uv[a + 1] + uv[b + 1];
+        n += 2;
+      }
+    refined[i] = u / n;
+    refined[i + 1] = v / n;
+  }
+  return refined;
+}
+
+// Fit local diffuse and shadow levels underneath switchable markings. Only
+// painted neighbors of similar brightness contribute, never the background.
+function fitUnderlay(target: Uint8Array, raw: Uint8Array, stamps: Uint8Array, valid: Uint8Array, width: number) {
+  for (let p = 0; p < valid.length; p++) {
+    if (!valid[p] || stamps[p * 7] < 2) continue;
+    for (let i = p * 3; i < p * 3 + 3; i++) {
+      let n = 0,
+        sum = 0;
+      for (let row = -1; row <= 1; row++)
+        for (let col = -1; col <= 1; col++) {
+          const d = row * width + col;
+          if (d === 0 || !valid[p + d] || Math.abs(raw[i + 3 * d] - raw[i]) >= 20) continue;
+          sum += raw[i + 3 * d];
+          n++;
+        }
+      if (n >= 2) target[i] = Math.round(sum / n);
+    }
+  }
+}
+
 async function handle(task: { type: string; [key: string]: unknown }): Promise<TaskResult> {
   switch (task.type) {
     case "model": {
@@ -141,8 +201,10 @@ async function handle(task: { type: string; [key: string]: unknown }): Promise<T
       const decoded = decodeUv(pictures);
       const width = decoded.width;
       const height = decoded.height;
-      const uv = smoothUv(decoded.uv, decoded.valid, width, height);
+      const smoothed = smoothUv(decoded.uv, decoded.valid, width, height);
       const valid = decoded.valid;
+      const stamps = task.stamps ? await Bun.file(`${golden}/${name}.stamps`).bytes() : undefined;
+      const uv = stamps ? refineUnderlay(smoothed, valid, width, height, stamps) : smoothed;
       let white: Uint8Array;
       let black: Uint8Array;
       if (task.screenshots) {
@@ -153,6 +215,10 @@ async function handle(task: { type: string; [key: string]: unknown }): Promise<T
         const drawn = drawView(context!, lighting!, name, uv, valid);
         white = drawn.white;
         black = drawn.black;
+        if (stamps) {
+          fitUnderlay(black, pictures.get("black")!.data, stamps, valid, width);
+          fitUnderlay(white, pictures.get("white")!.data, stamps, valid, width);
+        }
       }
       let top = -1;
       let bottom = -1;

@@ -3,13 +3,15 @@ import { mkdir, mkdtemp, readdir, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { unzipSync } from "fflate";
+
 import { captureBatch } from "../src/capture/batch";
 import { resolveCar, sameCar, searchCars } from "../src/capture/cars";
 import { findCustomer } from "../src/capture/customer";
 import { changedPixels, decodePng, difference, encodePng } from "../src/capture/image";
 import { Interrupted, sleep, watchForStop } from "../src/capture/interrupt";
 import { readLine } from "../src/capture/ocr";
-import { loadMetadata, planViews } from "../src/capture/orbits";
+import { loadMetadata, packageCapture, planViews, STAMP_NAMES } from "../src/capture/orbits";
 import { encodeTga, makePaint, PAINT_NAMES } from "../src/capture/paints";
 import { withCapturePaint, withTemporaryPaint } from "../src/capture/temporary-paint";
 
@@ -97,6 +99,26 @@ test("a capture is only resumed for the same car", async () => {
   await Bun.write(join(folder, "metadata.json"), JSON.stringify(metadata));
   expect((await loadMetadata(folder, car)).views).toHaveLength(1);
   await expect(loadMetadata(folder, resolveCar("porsche992rgt3"))).rejects.toThrow("another car");
+});
+
+test("a capture is zipped with its stamp pictures, and one made before them still is", async () => {
+  const metadata = await loadMetadata(folder, resolveCar("Ford Mustang GT3"));
+  const { record } = planViews()[0]!;
+  metadata.views.push(record);
+  for (const name of PAINT_NAMES) await Bun.write(join(folder, record.view, `${name}.png`), name);
+  const save = (stamps?: boolean) => Bun.write(join(folder, "metadata.json"), JSON.stringify({ ...metadata, stamps }));
+  const zipped = async () =>
+    Object.keys(unzipSync(await Bun.file(await packageCapture(folder, "car", folder, "1")).bytes()));
+
+  await save(true);
+  await expect(zipped()).rejects.toThrow("white-stamps.png");
+  for (const name of STAMP_NAMES) await Bun.write(join(folder, record.view, `${name}.png`), name);
+  expect(await zipped()).toContain(`car/${record.view}/black-name.png`);
+
+  await rm(join(folder, record.view, "white-stamps.png"));
+  await save(undefined);
+  expect((await loadMetadata(folder, resolveCar("Ford Mustang GT3"))).stamps).toBeUndefined();
+  expect(await zipped()).not.toContain(`car/${record.view}/black-name.png`);
 });
 
 test("the owner's paint comes back after the capture fails", async () => {

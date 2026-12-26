@@ -436,6 +436,15 @@ async function api(request: Request, url: URL): Promise<Response> {
           headers: { "content-type": "application/gzip", "x-delta": String(entry.delta), ...cache },
         });
       }
+      if (layer === "stamps") {
+        const key = `golden/${name}/stamps`;
+        if (!found.info.blobs[key]) return new Response(null, { status: 204, headers: cache });
+        // Gzipped for the page to keep, like the coordinates.
+        const stamps = found.array(key) as Uint8Array<ArrayBuffer>;
+        return new Response(Bun.gzipSync(stamps, { level: 1 }), {
+          headers: { "content-type": "application/gzip", ...cache },
+        });
+      }
       if (Object.hasOwn(WEB_LAYERS, layer))
         return new Response(found.array(`golden/${name}/${layer}`) as Uint8Array<ArrayBuffer>, {
           headers: { "content-type": WEB_LAYERS[layer], ...cache },

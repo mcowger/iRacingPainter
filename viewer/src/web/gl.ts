@@ -10,6 +10,7 @@ import {
   SHELL_CLEARANCE,
   SURFACE_TOLERANCE,
   TEXTURE_BLUR,
+  underlayMip,
   backdropSources,
   nearestViews,
   rankViews,
@@ -23,6 +24,8 @@ export interface ViewLayers {
   white: ImageBitmap;
   black: ImageBitmap;
   outline: ImageBitmap;
+  /** Full frame, 7 bytes per pixel: kind, then the RGB to use over black and over white paint. */
+  stamps?: Uint8Array;
 }
 
 const NEAR = 0.05;
@@ -167,9 +170,21 @@ void main() {
   color = vec4(total / weights, 1.0);
 }`;
 
+// Stamps replace the captured paint limits where they are switched on. Kinds: 1 trim, 2 number, 3 driver name.
+const STAMPS = `
+uniform highp sampler2D stampBlack; // alpha is the kind
+uniform sampler2D stampWhite;
+uniform float stamped, showNumbers, showNames;
+bool stampAt(ivec2 p) {
+  if (stamped < 0.5) return false;
+  int kind = int(texelFetch(stampBlack, p, 0).a * 255.0 + 0.5);
+  return kind == 1 || (kind == 2 && showNumbers > 0.5) || (kind == 3 && showNames > 0.5);
+}
+`;
+
 // render.ts goldenImage: the paint on a captured view.
-const GOLDEN_FS = `${COMMON}${SPEC}
-uniform sampler2D white, black, paint, normals;
+const GOLDEN_FS = `${COMMON}${SPEC}${STAMPS}
+uniform sampler2D white, black, paint, underlay, normals;
 uniform usampler2D coordinates;
 uniform ivec4 crop;
 uniform mat3 rotation;
@@ -178,26 +193,33 @@ uniform vec2 principal;
 out vec4 color;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
-  vec3 lit = texelFetch(white, p, 0).rgb;
+  bool stamp = stampAt(p);
+  vec3 lit = stamp ? texelFetch(stampWhite, p, 0).rgb : texelFetch(white, p, 0).rgb;
   color = vec4(lit, 1.0);
   ivec2 q = p - crop.xy;
   if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, crop.zw))) return;
   uvec2 uv = texelFetch(coordinates, q, 0).rg;
   if (uv.x == ${NO_PAINT}u) return;
-  vec3 low = toLinear(texelFetch(black, q, 0).rgb);
+  vec3 low = toLinear(stamp ? texelFetch(stampBlack, p, 0).rgb : texelFetch(black, q, 0).rgb);
   vec3 high = toLinear(lit);
   vec2 at = (vec2(uv) + 0.5) / ${UV_STEPS}.0;
-  if (glossy > 0.5) {
+  if (glossy > 0.5 && !stamp) {
     vec3 ray = transpose(rotation) * vec3((vec2(p) + 0.5 - principal) / focal, 1.0);
     vec3 forward = transpose(rotation) * vec3(0.0, 0.0, 1.0);
     shadeSpec(high, low, texelFetch(normals, p, 0).xyz, ray, forward.xy, at);
   }
-  vec3 tone = textureLod(paint, at, 0.0).rgb;
-  color.rgb = toEncoded(low + max(high - low, 0.0) * tone);
+  vec3 tone = stamped>0.5 && int(texelFetch(stampBlack,p,0).a*255.0+0.5)==2
+    ? toLinear(textureLod(underlay,at,0.0).rgb) : textureLod(paint, at, 0.0).rgb;
+  if (stamp && int(texelFetch(stampBlack,p,0).a*255.0+0.5)==3) {
+    vec3 dark=texelFetch(black,q,0).rgb, bright=texelFetch(white,p,0).rgb;
+    vec3 base=toEncoded(toLinear(dark)+max(toLinear(bright)-toLinear(dark),0.0)*tone);
+    vec3 fraction=clamp((base-dark)/max(bright-dark,vec3(1.0/255.0)),0.0,1.0);
+    color.rgb=mix(texelFetch(stampBlack,p,0).rgb,lit,mix(vec3(1.0),fraction,greaterThan(bright-dark,vec3(10.0/255.0))));
+  } else color.rgb = toEncoded(low + max(high - low, 0.0) * tone);
 }`;
 
 // Project one captured view onto the pixels of the car; results from several views are added.
-const SOURCE_FS = `${COMMON}
+const SOURCE_FS = `${COMMON}${STAMPS}
 uniform sampler2D points, attributes, appearance, white, black, outline, depths;
 uniform usampler2D coordinates;
 uniform ivec4 crop;
@@ -208,6 +230,24 @@ uniform vec2 principal;
 layout(location = 0) out vec4 light; // rgb, weight of views that show paint here
 layout(location = 1) out vec4 shade; // rgb, weight of views that see the surface
 layout(location = 2) out vec4 other; // rgb, sharpened weight
+layout(location = 3) out vec4 share; // weight of views that show a stamp here
+// Bilinear sample of a captured layer with the stamps in place; alpha is how much of it is stamp.
+// The layer starts at \`origin\` in the frame.
+vec4 sampleStamped(sampler2D image, sampler2D stamp, vec2 s, ivec2 origin) {
+  vec2 corner = s - 0.5, f = fract(corner);
+  ivec2 first = ivec2(floor(corner)), last = textureSize(image, 0) - 1;
+  vec4 total = vec4(0.0);
+  for (int i = 0; i < 4; i++) {
+    ivec2 o = ivec2(i & 1, i >> 1);
+    ivec2 c = clamp(first + o, ivec2(0), last);
+    vec2 w = mix(1.0 - f, f, vec2(o));
+    bool on = stampAt(c + origin);
+    vec3 endpoint=on ? texelFetch(stamp,c+origin,0).rgb : texelFetch(image,c,0).rgb;
+    if(on && int(texelFetch(stampBlack,c+origin,0).a*255.0+0.5)==3)endpoint=texelFetch(appearance,c+origin,0).rgb;
+    total += w.x * w.y * vec4(endpoint, on ? 1.0 : 0.0);
+  }
+  return total;
+}
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec4 point = texelFetch(points, p, 0);
@@ -222,15 +262,23 @@ void main() {
   float seen = texelFetch(depths, at, 0).r;
   if (abs((seen == 0.0 ? 1e6 : seen) - local.z) >= ${SURFACE_TOLERANCE}) discard;
   light = vec4(0.0);
+  share = vec4(0.0);
   shade = vec4(0.0, 0.0, 0.0, weight);
   other = vec4(toLinear(textureLod(appearance, s / size, 0.0).rgb) * sharp, sharp);
   ivec2 q = at - crop.xy;
   if (texelFetch(attributes, p, 0).z < 0.5 || any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, crop.zw))) return;
   if (texelFetch(coordinates, q, 0).r == ${NO_PAINT}u) return;
-  light = vec4(toLinear(textureLod(white, s / size, 0.0).rgb) * weight, weight);
   // The texture is larger than the crop, so keep the filter inside it.
   vec2 b = clamp(s - vec2(crop.xy), vec2(0.5), vec2(crop.zw) - 0.5);
-  shade.rgb = toLinear(textureLod(black, b / vec2(textureSize(black, 0)), 0.0).rgb) * weight;
+  if (stamped < 0.5) {
+    light = vec4(toLinear(textureLod(white, s / size, 0.0).rgb) * weight, weight);
+    shade.rgb = toLinear(textureLod(black, b / vec2(textureSize(black, 0)), 0.0).rgb) * weight;
+    return;
+  }
+  vec4 high = sampleStamped(white, stampWhite, s, ivec2(0));
+  light = vec4(toLinear(high.rgb) * weight, weight);
+  shade.rgb = toLinear(sampleStamped(black, stampBlack, b, crop.xy).rgb) * weight;
+  share.r = high.a * weight;
 }`;
 
 const SHADOW_VS = `${COMMON}${PROJECT}
@@ -297,7 +345,7 @@ vec3 scenery(vec3 from, vec3 ray) {
 `;
 
 const COMPOSITE_FS = `${COMMON}${SCENERY}${SPEC}
-uniform sampler2D points, attributes, normals, light, shade, other, paint, shadow, plate0, plate1;
+uniform sampler2D points, attributes, normals, light, shade, other, stampShare, paint, shadow, plate0, plate1;
 uniform mat3 rotation, rotation0, rotation1;
 uniform vec3 center, center0, center1, dim;
 uniform float focal, scene;
@@ -332,7 +380,12 @@ void main() {
       vec3 lit = high.rgb / weight;
       if (glossy > 0.5) {
         vec3 forward = transpose(rotation) * vec3(0.0, 0.0, 1.0);
-        shadeSpec(lit, low, texelFetch(normals, p, 0).xyz, point.xyz - center, forward.xy, surface.xy);
+        vec3 glossLit = lit, glossLow = low;
+        shadeSpec(glossLit, glossLow, texelFetch(normals, p, 0).xyz, point.xyz - center, forward.xy, surface.xy);
+        // The spec map leaves stamps alone.
+        float kept = textureLod(stampShare, at, float(level)).r / weight;
+        lit = mix(glossLit, lit, kept);
+        low = mix(glossLow, low, kept);
       }
       vec3 tone = textureLod(paint, surface.xy, 0.0).rgb;
       color = vec4(toEncoded(low + max(lit - low, 0.0) * tone), 1.0);
@@ -413,6 +466,8 @@ interface Source {
   depths: Target;
   appearance: Target;
   paintVersion: number;
+  stamps?: { black: WebGLTexture; white: WebGLTexture };
+  stamped: boolean; // whether `stamps` holds this view's
 }
 
 interface Mesh {
@@ -455,7 +510,13 @@ export class Renderer {
   private sources = new Map<string, Source>();
   private plates = new Map<string, WebGLTexture>();
   private paint?: WebGLTexture;
+  private underlay?: WebGLTexture;
+  private original?: Rgb;
   private paintVersion = 0;
+  private showNumbers = false;
+  private showNames = false;
+  private blank: WebGLTexture; // stands in for the stamps of a view without any
+  private stampPixels?: { black: Uint8Array; white: Uint8Array }; // reused while unpacking stamps
   private spec?: WebGLTexture;
   private weights: WebGLTexture[];
   private frame?: { mesh: Target; shell: Target; surfaces: Target; sum: Target; shadow: Target[] };
@@ -481,6 +542,25 @@ export class Renderer {
     };
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     this.weights = LAYERS.map((l) => this.texture(l.outputs / 4, l.inputs + 1, "rgba32f", l.weights, "nearest"));
+    this.blank = this.texture(1, 1, "rgba8", new Uint8Array(4), "nearest");
+  }
+
+  /** Which of the optional stamps to show. */
+  setStamps(numbers: boolean, names: boolean) {
+    if (numbers === this.showNumbers && names === this.showNames) return;
+    this.showNumbers = numbers;
+    this.showNames = names;
+    this.paintVersion++;
+  }
+
+  private stampUniforms(source: Source): Record<string, Value> {
+    return {
+      stampBlack: source.stamped ? source.stamps!.black : this.blank,
+      stampWhite: source.stamped ? source.stamps!.white : this.blank,
+      stamped: source.stamped ? 1 : 0,
+      showNumbers: this.showNumbers ? 1 : 0,
+      showNames: this.showNames ? 1 : 0,
+    };
   }
 
   /** The spec map to show the paint with, or none. */
@@ -753,6 +833,9 @@ export class Renderer {
       this.fullscreen();
     }
     this.gl.deleteTexture(source);
+    if (this.underlay) this.gl.deleteTexture(this.underlay);
+    this.underlay = undefined;
+    this.original = { width, height, data };
     this.free(across);
     this.gl.deleteFramebuffer(blurred.framebuffer);
     if (this.paint) this.gl.deleteTexture(this.paint);
@@ -785,6 +868,8 @@ export class Renderer {
     this.overwrite(source.black, "rgba8", layers.black);
     this.overwrite(source.outline, "r8", layers.outline);
     this.overwrite(source.coordinates, "rg16ui", layers.uv, view.crop.width, view.crop.height);
+    source.stamped = !!layers.stamps;
+    if (layers.stamps) this.addStamps(source, layers.stamps, width, height);
     source.paintVersion = -1;
     // What this camera sees of the car never changes, so its depth is rendered once.
     this.native ??= this.surfaceTargets(width, height);
@@ -793,6 +878,29 @@ export class Renderer {
     this.use(this.programs.depth, { points: this.native.surfaces.textures[0] });
     this.fullscreen();
     this.sources.set(view.name, source);
+  }
+
+  /** Split the interleaved stamps into a texture for each paint limit. */
+  private addStamps(source: Source, stamps: Uint8Array, width: number, height: number) {
+    const size = width * height * 4;
+    if (this.stampPixels?.black.length !== size)
+      this.stampPixels = { black: new Uint8Array(size), white: new Uint8Array(size) };
+    const { black, white } = this.stampPixels;
+    for (let i = 0, o = 0; o < size; i += 7, o += 4) {
+      black[o] = stamps[i + 1];
+      black[o + 1] = stamps[i + 2];
+      black[o + 2] = stamps[i + 3];
+      black[o + 3] = stamps[i];
+      white[o] = stamps[i + 4];
+      white[o + 1] = stamps[i + 5];
+      white[o + 2] = stamps[i + 6];
+    }
+    source.stamps ??= {
+      black: this.texture(width, height, "rgba8", null, "nearest"),
+      white: this.texture(width, height, "rgba8", null, "nearest"),
+    };
+    this.overwrite(source.stamps.black, "rgba8", black, width, height);
+    this.overwrite(source.stamps.white, "rgba8", white, width, height);
   }
 
   /** Textures for one view. Once the cache is full, the least recently used view's are reused: allocating stalls. */
@@ -810,6 +918,7 @@ export class Renderer {
       depths: this.target(width, height, ["r32f"]),
       appearance: this.target(width, height, ["rgba8"]),
       paintVersion: -1,
+      stamped: false,
     };
   }
 
@@ -818,14 +927,14 @@ export class Renderer {
   private overwrite(
     texture: WebGLTexture,
     format: keyof typeof this.formats,
-    data: Uint16Array,
+    data: Uint8Array | Uint16Array,
     width: number,
     height: number,
   ): void;
   private overwrite(
     texture: WebGLTexture,
     format: keyof typeof this.formats,
-    data: ImageBitmap | Uint16Array,
+    data: ImageBitmap | Uint8Array | Uint16Array,
     width = 0,
     height = 0,
   ) {
@@ -840,6 +949,10 @@ export class Renderer {
   private dropSource(source: Source) {
     for (const texture of [source.white, source.black, source.outline, source.coordinates])
       this.gl.deleteTexture(texture);
+    if (source.stamps) {
+      this.gl.deleteTexture(source.stamps.black);
+      this.gl.deleteTexture(source.stamps.white);
+    }
     this.free(source.depths);
     this.free(source.appearance);
   }
@@ -896,15 +1009,21 @@ export class Renderer {
       const camera = viewCamera(this.car!, view);
       // Relighting needs to know which way each pixel's surface faces.
       if (this.spec) this.surfaces(camera, this.native!);
+      if (source.stamped && !this.underlay) {
+        const mip = underlayMip(this.original!);
+        this.underlay = this.texture(mip.width, mip.height, "rgb8", mip.data);
+      }
       this.bind(source.appearance);
       this.use(this.programs.golden, {
         white: source.white,
         black: source.black,
         paint: this.paint!,
+        underlay: this.underlay ?? this.blank,
         coordinates: source.coordinates,
         crop: new Int32Array([x, y, width, height]),
         ...(this.spec && { normals: this.native!.surfaces.textures[2], ...this.cameraUniforms(camera) }),
         ...this.specUniforms(),
+        ...this.stampUniforms(source),
       });
       this.fullscreen();
       source.paintVersion = this.paintVersion;
@@ -952,7 +1071,7 @@ export class Renderer {
         );
       this.frame = {
         ...this.surfaceTargets(width, height),
-        sum: this.target(width, height, ["rgba16f", "rgba16f", "rgba16f"], { filter: "mipmap" }),
+        sum: this.target(width, height, ["rgba16f", "rgba16f", "rgba16f", "rgba16f"], { filter: "mipmap" }),
         shadow: [0, 1].map(() => this.target(width >> 1, height >> 1, ["rgba8"])),
       };
     }
@@ -988,6 +1107,7 @@ export class Renderer {
         // Half floats cannot hold the fourth power of a tiny weight.
         weight,
         sharp: Math.max((weight / strongest) ** 4, 1e-3),
+        ...this.stampUniforms(source),
       });
       this.fullscreen();
     });
@@ -1034,6 +1154,7 @@ export class Renderer {
       light: frame.sum.textures[0],
       shade: frame.sum.textures[1],
       other: frame.sum.textures[2],
+      stampShare: frame.sum.textures[3],
       ...this.specUniforms(),
       paint: this.paint!,
       shadow: cast.textures[0],

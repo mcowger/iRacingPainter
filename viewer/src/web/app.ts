@@ -25,6 +25,8 @@ const azimuthInput = element<HTMLInputElement>("azimuth");
 const elevationInput = element<HTMLInputElement>("elevation");
 const detailedInput = element<HTMLInputElement>("detailed");
 const lockInput = element<HTMLInputElement>("lock");
+const numbersInput = element<HTMLInputElement>("numbers");
+const namesInput = element<HTMLInputElement>("names");
 const allFoldersInput = element<HTMLInputElement>("all-folders");
 const backgroundSelect = element<HTMLSelectElement>("background");
 const canvas = element<HTMLCanvasElement>("view");
@@ -85,7 +87,7 @@ const version = (id: string) =>
   (detailedInput.checked && detailedCars.find((c) => c.id === id)) || cars.find((c) => c.id === id)!;
 
 /** Compressed layers per car and view, kept so that revisiting a view needs no download. */
-const downloads = new Map<string, Promise<{ uv: Blob; delta: number; images: Blob[] }>>();
+const downloads = new Map<string, Promise<{ uv: Blob; delta: number; images: Blob[]; stamps?: Blob }>>();
 
 function download(car: CarInfo, view: ViewEntry) {
   const key = `${base(car)}/view/${view.name}`;
@@ -94,7 +96,8 @@ function download(car: CarInfo, view: ViewEntry) {
     found = Promise.all([
       request(`${key}/uv`).then(async (r) => ({ uv: await r.blob(), delta: Number(r.headers.get("x-delta")) })),
       Promise.all(["white", "black", "outline"].map((layer) => request(`${key}/${layer}`).then((r) => r.blob()))),
-    ]).then(([packed, images]) => ({ ...packed, images }));
+      request(`${key}/stamps`).then((r) => (r.status === 204 ? undefined : r.blob())),
+    ]).then(([packed, images, stamps]) => ({ ...packed, images, stamps }));
     found.catch(() => downloads.delete(key));
     downloads.set(key, found);
   }
@@ -103,14 +106,17 @@ function download(car: CarInfo, view: ViewEntry) {
 
 const bitmap = (blob: Blob) => createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
 
+const gunzip = (blob: Blob) => new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+
 async function addView(car: CarInfo, view: ViewEntry) {
-  const { uv: packed, delta, images } = await download(car, view);
-  const [filtered, white, black, outline] = await Promise.all([
-    new Response(packed.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer(),
+  const { uv: packed, delta, images, stamps: packedStamps } = await download(car, view);
+  const [filtered, stamps, white, black, outline] = await Promise.all([
+    gunzip(packed),
+    packedStamps && gunzip(packedStamps).then((buffer) => new Uint8Array(buffer)),
     ...images.map(bitmap),
-  ] as [Promise<ArrayBuffer>, ...Promise<ImageBitmap>[]]);
+  ] as [Promise<ArrayBuffer>, Promise<Uint8Array> | undefined, ...Promise<ImageBitmap>[]]);
   const uv = unfilter(new Uint8Array(filtered), "u16", delta) as Uint16Array;
-  if (state.car === car) renderer.addView(view, { uv, white, black, outline });
+  if (state.car === car) renderer.addView(view, { uv, white, black, outline, stamps });
   for (const image of [white, black, outline]) image.close();
 }
 
@@ -179,8 +185,15 @@ async function loadCar(car: CarInfo) {
     shell: { position: new Float32Array(shellPosition), index: new Uint32Array(shellIndex) },
   };
   renderer.setCar(car as unknown as CarEntry, geometry, new Map(plates));
+  numbersInput.disabled = !car.numbers;
+  namesInput.disabled = !car.names;
+  applyStamps();
   changed();
   prefetch(car);
+}
+
+function applyStamps() {
+  renderer.setStamps(numbersInput.checked && !numbersInput.disabled, namesInput.checked && !namesInput.disabled);
 }
 
 // Background
@@ -651,6 +664,8 @@ function writeLocation() {
   if (spec.path) query.set("spec", spec.path);
   if (backgroundSelect.value) query.set("background", backgroundSelect.value);
   if (!lockInput.checked) query.set("lock", "0");
+  if (numbersInput.checked) query.set("numbers", "1");
+  if (namesInput.checked) query.set("names", "1");
   if (state.golden) query.set("view", state.golden.name);
   else {
     query.set("azimuth", String(Math.round(state.azimuth)));
@@ -733,6 +748,12 @@ carSelect.addEventListener("change", () => {
 });
 allFoldersInput.addEventListener("change", () => browse(shownFolder).catch(report));
 detailedInput.addEventListener("change", () => loadCar(version(carSelect.value)).catch(report));
+for (const input of [numbersInput, namesInput])
+  input.addEventListener("change", () => {
+    applyStamps();
+    saveLocation();
+    draw();
+  });
 element<HTMLFormElement>("open").addEventListener("submit", (event) => {
   event.preventDefault();
   if (pathInput.value.trim()) openPath(pathInput.value.trim());
@@ -829,6 +850,8 @@ async function start() {
   const listed = cars.find((c) => c.id === query.get("car")) ?? cars.find((c) => c.id === folder) ?? cars[0];
   if (!listed) throw new Error("the data file has no cars");
   detailedInput.checked = query.get("detailed") !== "0";
+  numbersInput.checked = query.get("numbers") === "1";
+  namesInput.checked = query.get("names") === "1";
   const car = version(listed.id);
   const free = query.has("azimuth") || query.has("elevation");
   if (free) {

@@ -11,7 +11,7 @@ import { unzipSync } from "fflate";
 
 import carPaths from "../capture_tools/car_paths.json";
 import { writePack } from "./src/bake/pack";
-import { loadMetadata, planViews } from "./src/capture/orbits";
+import { loadMetadata, planViews, REFERENCE_NAMES, STAMP_NAMES } from "./src/capture/orbits";
 import { PAINT_NAMES } from "./src/capture/paints";
 import { Pack } from "./src/core/pack";
 
@@ -65,15 +65,11 @@ async function importCapture(zip: string, targets: { data: string; captures: str
 
   // Only the names packageCapture writes, so that no entry can land outside the car's folder.
   const views = planViews().map(({ record }) => record.view);
-  const required = [
-    "metadata.json",
-    ...views.flatMap((view) => PAINT_NAMES.map((paint) => `${view}/${paint}.png`)),
-  ].map((name) => `${paintDir}/${name}`);
-  const allowed = new Set([
-    ...required,
-    `${paintDir}/contributor.json`,
-    ...views.map((view) => `${paintDir}/${view}/reference.png`),
-  ]);
+  const pictures = (names: string[]) => views.flatMap((view) => names.map((name) => `${paintDir}/${view}/${name}.png`));
+  // Captures made before stamps have none; newer ones have them in every view.
+  const stamped = pictures(STAMP_NAMES).some((name) => files[name]);
+  const required = [`${paintDir}/metadata.json`, ...pictures([...PAINT_NAMES, ...(stamped ? STAMP_NAMES : [])])];
+  const allowed = new Set([...required, `${paintDir}/contributor.json`, ...pictures(REFERENCE_NAMES)]);
   const unexpected = Object.keys(files).filter((name) => !allowed.has(name));
   if (unexpected.length) throw new Error(`unexpected files: ${unexpected.slice(0, 5).join(", ")}`);
   const missing = required.filter((name) => !files[name]);
@@ -91,6 +87,7 @@ async function importCapture(zip: string, targets: { data: string; captures: str
     if (metadata.views.length !== views.length) {
       throw new Error(`metadata.json lists ${metadata.views.length} of ${views.length} views`);
     }
+    if (!!metadata.stamps !== stamped) throw new Error("metadata.json and the stamp captures disagree");
     await rename(join(staging, paintDir), target);
   } finally {
     await rm(staging, { recursive: true, force: true });

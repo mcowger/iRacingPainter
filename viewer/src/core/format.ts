@@ -32,6 +32,8 @@ export interface CarEntry {
   source?: string;
   /** Whether views hold captured pictures, rather than lighting averaged from all views. */
   screenshots?: boolean;
+  numbers?: boolean;
+  names?: boolean;
   id: string;
   name: string;
   width: number;

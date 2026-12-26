@@ -11,12 +11,15 @@ import {
   CAR_VIEW,
   cameraMoved,
   captureReloaded,
+  captureSwitched,
   captureView,
   closePaintShop,
   drag,
   ensureCustomPaint,
+  type Overlays,
   reopenPaintShop,
   selectCar,
+  showOverlays,
   withoutOverlays,
   ZOOM_OUT_TICKS,
   zoomOut,
@@ -35,6 +38,11 @@ const ORBITS: [down: number, views: number, left: number][] = [
   [50, 6, 144],
   [-130, 12, 72],
 ];
+
+/** White and black with the stamps, then with the driver name too, captured in every view. */
+export const STAMP_NAMES = ["white-stamps", "black-stamps", "white-name", "black-name"];
+/** The --reference livery in the same three states, held out of processing to compare with. */
+export const REFERENCE_NAMES = ["reference", "reference-stamps", "reference-name"];
 
 interface View {
   view: string;
@@ -61,6 +69,8 @@ interface Metadata {
   zoom_out: number;
   paint_size: number;
   neutral_spec?: boolean;
+  /** Each view holds STAMP_NAMES too. */
+  stamps?: boolean;
   views: View[];
 }
 
@@ -73,6 +83,7 @@ export async function loadMetadata(output: string, car: Car): Promise<Metadata> 
     zoom_out: ZOOM_OUT_TICKS,
     paint_size: PAINT_SIZE,
     neutral_spec: true,
+    stamps: true,
     views: [],
   };
   const file = Bun.file(join(output, "metadata.json"));
@@ -83,7 +94,8 @@ export async function loadMetadata(output: string, car: Car): Promise<Metadata> 
     return metadata;
   }
   const existing = (await file.json()) as Metadata;
-  if (!isDeepStrictEqual({ neutral_spec: true, ...existing, views: [] }, metadata)) {
+  // Older captures lack these flags; they stay readable, but cannot be extended.
+  if (!isDeepStrictEqual({ neutral_spec: true, stamps: true, ...existing, views: [] }, metadata)) {
     throw new Error(`${output} holds captures of another car or with other settings`);
   }
   const planned = planViews().map(({ record }) => record);
@@ -143,13 +155,23 @@ export async function captureOrbits(options: {
     throw new Error(`${output} predates neutral spec maps. Use --output with a new folder to capture all views.`);
   }
 
-  const names = [...PAINT_NAMES];
-  const paints = new Map(names.map((name) => [name, join(output, `${name}.tga`)]));
-  for (const [name, path] of paints) await Bun.write(path, encodeTga(makePaint(name)));
-  if (reference) {
-    names.push("reference");
-    paints.set("reference", reference);
+  if (!metadata.stamps) {
+    throw new Error(`${output} predates stamp captures. Use --output with a new folder to capture all views.`);
   }
+
+  const paints = new Map(PAINT_NAMES.map((name) => [name, join(output, `${name}.tga`)]));
+  for (const [name, path] of paints) await Bun.write(path, encodeTga(makePaint(name)));
+  if (reference) paints.set("reference", reference);
+
+  // Grouped by switch state, and run backwards in every other view, so that each view starts
+  // with what the previous one left showing.
+  const shots = (["none", "stamps", "name"] satisfies Overlays[]).flatMap((overlays) =>
+    [...(overlays === "none" ? PAINT_NAMES : ["white", "black"]), ...(reference ? ["reference"] : [])].map((paint) => ({
+      file: overlays === "none" ? paint : `${paint}-${overlays}`,
+      paint,
+      overlays,
+    })),
+  );
 
   const viewFile = (view: string, paint: string) => join(output, view, `${paint}.png`);
   const save = (view: string, paint: string, picture: Picture) => Bun.write(viewFile(view, paint), encodePng(picture));
@@ -157,18 +179,22 @@ export async function captureOrbits(options: {
   const paintCar = { root: paintRoot, paintDir: car.paintDir, customer };
   const spec = join(output, "neutral.mip");
   await Bun.write(spec, specMip([0, 128, 0, 255]));
-  await withCapturePaint(paintCar, paints.get(names[0]!)!, spec, async (install) => {
+  await withCapturePaint(paintCar, paints.get(shots[0]!.paint)!, spec, async (install) => {
     await withPaintShop(connect, car, async (pc) => {
+      // The owner's stamps may only just have been switched off.
+      await captureSwitched(pc, captureView(pc));
+      let overlays: Overlays = "none";
       for (const [number, { record, dx, dy }] of plan.entries()) {
         await drag(pc, dx, dy);
         if (number < done) continue;
         const { view } = record;
         await mkdir(join(output, view), { recursive: true });
-        // The first paint is already showing from the previous view.
+        // The first shot is already showing from the previous view.
+        const first = shots[0]!.file;
         let shown = captureView(pc);
-        await save(view, names[0]!, shown);
+        await save(view, first, shown);
         if (number) {
-          const before = viewFile(plan[number - 1]!.record.view, names[0]!);
+          const before = viewFile(plan[number - 1]!.record.view, first);
           if (!cameraMoved(shown, decodePng(await Bun.file(before).bytes()))) {
             // Whatever blocked the drag may also cover the previous view, so redo both.
             metadata.views.pop();
@@ -178,12 +204,18 @@ export async function captureOrbits(options: {
             );
           }
         }
-        for (const name of names.slice(1)) {
-          await install(paints.get(name)!);
-          shown = await captureReloaded(pc, shown, name);
-          await save(view, name, shown);
+        for (const shot of shots.slice(1)) {
+          // Settle the switches before the paint, whose reload is recognized by any change.
+          if (shot.overlays !== overlays) {
+            overlays = shot.overlays;
+            await showOverlays(pc, overlays);
+            shown = await captureSwitched(pc, shown);
+          }
+          await install(paints.get(shot.paint)!);
+          shown = await captureReloaded(pc, shown, shot.file);
+          await save(view, shot.file, shown);
         }
-        names.reverse();
+        shots.reverse();
         metadata.views.push(record);
         await writeMetadata(output, metadata);
         console.log(`captured ${view} (${number + 1} of ${plan.length})`);
@@ -206,9 +238,9 @@ export async function packageCapture(
     [`${paintDir}/metadata.json`]: await Bun.file(join(output, "metadata.json")).bytes(),
   };
   for (const { view } of metadata.views) {
-    for (const name of [...PAINT_NAMES, "reference"]) {
+    for (const name of [...PAINT_NAMES, ...(metadata.stamps ? STAMP_NAMES : []), ...REFERENCE_NAMES]) {
       const picture = Bun.file(join(output, view, `${name}.png`));
-      if (name === "reference" && !(await picture.exists())) continue;
+      if (REFERENCE_NAMES.includes(name) && !(await picture.exists())) continue;
       files[`${paintDir}/${view}/${name}.png`] = await picture.bytes();
     }
   }

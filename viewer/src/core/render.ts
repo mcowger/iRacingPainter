@@ -13,6 +13,7 @@ import {
   SHELL_CLEARANCE,
   SURFACE_TOLERANCE,
   TEXTURE_BLUR,
+  underlayMip,
   backdropSources,
   nearestViews,
   shadowSlope,
@@ -29,6 +30,7 @@ const encodeLevel = (linear: number) =>
 
 /** A livery in linear light, blurred slightly against aliasing in fine lettering. */
 export interface Texture {
+  readonly underlay?: Rgb;
   width: number;
   height: number;
   data: Float32Array;
@@ -61,7 +63,15 @@ export function makeTexture(paint: Rgb): Texture {
   const data = new Float32Array(paint.data.length);
   for (let i = 0; i < data.length; i++) data[i] = LINEAR[paint.data[i]];
   const sigma = (TEXTURE_BLUR * paint.width) / 2048;
-  return { width: paint.width, height: paint.height, data: gaussian(data, paint.width, paint.height, 3, sigma) };
+  let mip: Rgb | undefined;
+  return {
+    width: paint.width,
+    height: paint.height,
+    data: gaussian(data, paint.width, paint.height, 3, sigma),
+    get underlay() {
+      return (mip ??= underlayMip(paint));
+    },
+  };
 }
 
 /** Bilinear sample at pixel coordinates (centers at .5), repeating the edges. */
@@ -141,15 +151,29 @@ function relighter({ spec, geometry, normals }: Gloss, camera: Camera, { surface
   };
 }
 
+/** Which optional stamps to show. Permanent trim always shows. */
+export interface Toggles {
+  numbers?: boolean;
+  names?: boolean;
+}
+
+/** Whether each stamp kind shows: none, permanent trim, race number, driver name. */
+const shownKinds = ({ numbers, names }: Toggles = {}) => [false, true, !!numbers, !!names];
+
 /** Apply the paint to a captured view. */
 function goldenImage(
-  { uv, white, black }: GoldenLayers,
+  { uv, white, black, stamps }: GoldenLayers,
   view: ViewEntry,
   paint: Texture,
+  shown: boolean[],
   relight?: Relight,
 ): Uint8Array {
   const { x: left, y: top, width, height } = view.crop;
   const data = white.data.slice();
+  // Where there is no paint, a stamp is its white endpoint. Painted pixels are redone below.
+  if (stamps)
+    for (let i = 0; i < white.width * white.height; i++)
+      if (shown[stamps[i * 7]]) for (let c = 0; c < 3; c++) data[i * 3 + c] = stamps[i * 7 + 4 + c];
   const color = new Float32Array(3);
   const light = new Float32Array(3);
   const shade = new Float32Array(3);
@@ -159,13 +183,31 @@ function goldenImage(
       if (uv[i * 2] === NO_PAINT) continue;
       const u = (uv[i * 2] + 0.5) / UV_STEPS,
         v = (uv[i * 2 + 1] + 0.5) / UV_STEPS;
-      bilinear(paint.data, paint.width, paint.height, u * paint.width, v * paint.height, color);
       const pixel = (row + top) * white.width + column + left;
-      for (let c = 0; c < 3; c++) {
-        light[c] = LINEAR[white.data[pixel * 3 + c]];
-        shade[c] = LINEAR[black.data[i * 3 + c]];
+      const mip = stamps?.[pixel * 7] === 2 ? paint.underlay : undefined;
+      if (mip) {
+        bilinear(mip.data, mip.width, mip.height, u * mip.width, v * mip.height, color);
+        for (let c = 0; c < 3; c++) color[c] = (color[c] / 255) ** GAMMA;
+      } else bilinear(paint.data, paint.width, paint.height, u * paint.width, v * paint.height, color);
+      const stamped = stamps !== undefined && shown[stamps[pixel * 7]];
+      // Paint Shop composites driver lettering over the shaded paint in display space.
+      if (stamped && stamps[pixel * 7] === 3) {
+        for (let c = 0; c < 3; c++) {
+          const dark = black.data[i * 3 + c],
+            lit = white.data[pixel * 3 + c];
+          const base = encodeLevel(LINEAR[dark] + Math.max(0, LINEAR[lit] - LINEAR[dark]) * color[c]);
+          const share = lit - dark > 10 ? Math.max(0, Math.min(1, (base - dark) / (lit - dark))) : 1;
+          const low = stamps[pixel * 7 + 1 + c],
+            high = stamps[pixel * 7 + 4 + c];
+          data[pixel * 3 + c] = Math.round(low + (high - low) * share);
+        }
+        continue;
       }
-      relight?.(light, shade, pixel, u, v);
+      for (let c = 0; c < 3; c++) {
+        light[c] = LINEAR[stamped ? stamps[pixel * 7 + 4 + c] : white.data[pixel * 3 + c]];
+        shade[c] = LINEAR[stamped ? stamps[pixel * 7 + 1 + c] : black.data[i * 3 + c]];
+      }
+      if (!stamped) relight?.(light, shade, pixel, u, v);
       for (let c = 0; c < 3; c++)
         data[pixel * 3 + c] = encodeLevel(shade[c] + Math.max(light[c] - shade[c], 0) * color[c]);
     }
@@ -223,16 +265,18 @@ export async function renderGolden(
   paint: Texture,
   scene?: Scene,
   spec?: SpecMap,
+  toggles?: Toggles,
 ): Promise<Rgb> {
   const layers = await car.golden(view.name);
-  const { white, outline } = layers;
+  const { white, outline, stamps } = layers;
+  const shown = shownKinds(toggles);
   let relight: Relight | undefined;
   if (spec) {
     const geometry = await car.geometry();
     const camera = viewCamera(car.info, view);
     relight = relighter(gloss(spec, geometry), camera, surfaces(geometry, camera));
   }
-  const data = goldenImage(layers, view, paint, relight);
+  const data = goldenImage(layers, view, paint, shown, relight);
   if (scene) {
     const placed = placeBackground(scene.background, car.info, (await car.geometry()).shell.position);
     const plate = await car.backdrop(view.name.split("_")[0]);
@@ -240,7 +284,7 @@ export async function renderGolden(
     const [a, b, c] = camera.rotation;
     const color = new Float32Array(3);
     for (let i = 0; i < white.width * white.height; i++) {
-      if (outline.data[i * 3]) continue;
+      if (outline.data[i * 3] || (stamps && shown[stamps[i * 7]])) continue;
       const u = ((i % white.width) + 0.5 - camera.principal[0]) / camera.focal;
       const v = (((i / white.width) | 0) + 0.5 - camera.principal[1]) / camera.focal;
       const dz = a[2] * u + b[2] * v + c[2];
@@ -439,7 +483,9 @@ export async function renderCamera(
   supersample = 2,
   scene?: Scene,
   spec?: SpecMap,
+  toggles?: Toggles,
 ): Promise<Rgb> {
+  const shown = shownKinds(toggles);
   const geometry = await car.geometry();
   const { mesh } = geometry;
   const shiny = spec && gloss(spec, geometry);
@@ -474,6 +520,8 @@ export async function renderCamera(
   const painted = new Float32Array(pixels);
   const seen = new Float32Array(pixels);
   const unpainted = new Float32Array(pixels);
+  // Stamps on the mesh, kept apart so that they take this pixel's paint and no spec.
+  let stamped: { cover: Float32Array; light: Float32Array; shade: Float32Array } | undefined;
   const weights = nearestViews(car.info, camera.center);
   const strongest = Math.max(...weights.map((w) => w.weight));
   const color = new Float32Array(3);
@@ -482,9 +530,21 @@ export async function renderCamera(
     const source = viewCamera(car.info, view);
     const sourceSurface = sourceDepth(car, geometry, view);
     const layers = await car.golden(view.name);
-    const { uv, white, black, outline } = layers;
-    const appearance = goldenImage(layers, view, paint, shiny && relighter(shiny, source, surfaces(geometry, source)));
+    const { uv, white, black, outline, stamps } = layers;
+    const appearance = goldenImage(
+      layers,
+      view,
+      paint,
+      shown,
+      shiny && relighter(shiny, source, surfaces(geometry, source)),
+    );
     const { x: left, y: top, width: cropWidth, height: cropHeight } = view.crop;
+    if (stamps)
+      stamped ??= {
+        cover: new Float32Array(pixels),
+        light: new Float32Array(pixels * 3),
+        shade: new Float32Array(pixels * 3),
+      };
     // Details off the paint are only roughly placed, so blending views would ghost.
     const sharp = (weight / strongest) ** 4;
     const [a, b, c] = source.rotation;
@@ -505,6 +565,34 @@ export async function renderCamera(
       unpainted[i] += sharp;
       bilinear(appearance, source.width, source.height, sx, sy, color, LINEAR);
       for (let k = 0; k < 3; k++) other[i * 3 + k] += color[k] * sharp;
+      if (stamps && onMesh[i]) {
+        // Bilinear over the stamped neighbors only; the rest of the footprint stays clean.
+        const x0 = Math.floor(sx - 0.5),
+          y0 = Math.floor(sy - 0.5);
+        for (let n = 0; n < 4; n++) {
+          const px = Math.max(0, Math.min(source.width - 1, x0 + (n & 1)));
+          const py = Math.max(0, Math.min(source.height - 1, y0 + (n >> 1)));
+          const pixel = py * source.width + px;
+          if (!shown[stamps[pixel * 7]]) continue;
+          const share = sharp * (n & 1 ? sx - 0.5 - x0 : x0 + 1.5 - sx) * (n >> 1 ? sy - 0.5 - y0 : y0 + 1.5 - sy);
+          const inside = px >= left && px < left + cropWidth && py >= top && py < top + cropHeight;
+          // Without paint, both endpoints are the white one.
+          const dark = inside && uv[((py - top) * cropWidth + px - left) * 2] !== NO_PAINT ? 1 : 4;
+          stamped!.cover[i] += share;
+          if (stamps[pixel * 7] === 3) {
+            for (let k = 0; k < 3; k++) {
+              const value = LINEAR[appearance[pixel * 3 + k]] * share;
+              stamped!.light[i * 3 + k] += value;
+              stamped!.shade[i * 3 + k] += value;
+            }
+            continue;
+          }
+          for (let k = 0; k < 3; k++) {
+            stamped!.light[i * 3 + k] += LINEAR[stamps[pixel * 7 + 4 + k]] * share;
+            stamped!.shade[i * 3 + k] += LINEAR[stamps[pixel * 7 + dark + k]] * share;
+          }
+        }
+      }
       const column = (sx | 0) - left;
       const row = (sy | 0) - top;
       if (
@@ -558,7 +646,17 @@ export async function renderCamera(
             high[k] = filledLight[i * 3 + k];
           }
           relight?.(high, low, i, u / 65535, v / 65535);
-          for (let k = 0; k < 3; k++) out[target + k] += low[k] + Math.max(high[k] - low[k], 0) * color[k];
+          const cover = stamped?.cover[i] ?? 0;
+          const share = cover && cover / unpainted[i];
+          for (let k = 0; k < 3; k++) {
+            let value = low[k] + Math.max(high[k] - low[k], 0) * color[k];
+            if (cover) {
+              const dark = stamped!.shade[i * 3 + k] / cover;
+              const stamp = dark + Math.max(stamped!.light[i * 3 + k] / cover - dark, 0) * color[k];
+              value += (stamp - value) * share;
+            }
+            out[target + k] += value;
+          }
         } else for (let k = 0; k < 3; k++) out[target + k] += filledOther[i * 3 + k];
         continue;
       }

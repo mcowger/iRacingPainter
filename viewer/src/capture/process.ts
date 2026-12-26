@@ -37,6 +37,11 @@ export async function processCapture(
       const stage = join(work, name);
       const car = { name: paintDir, captures: output, directory };
       await bakeCar(pool, car, join(stage, paintDir), screenshots);
+      if (!screenshots)
+        for (const artifact of ["stamps.json", "stamps.png"]) {
+          const file = Bun.file(join(stage, paintDir, artifact));
+          if (await file.exists()) files[`${paintDir}/${artifact}`] = await file.bytes();
+        }
       const pack = join(work, `${name}.irpack`);
       await writePack(stage, pack);
       files[`${paintDir}/${name}.irpack`] = await Bun.file(pack).bytes();

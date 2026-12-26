@@ -32,6 +32,14 @@ const CHANGED = 1.0; // mean RGB levels; captures of an unchanged view differ by
 const CHANGED_PIXELS = 50; // a tiny car can repaint too few pixels to move the mean above CHANGED
 const SETTLED = 0.8;
 const RELOAD_TIMEOUT = 30;
+const SWITCH_SETTLE = 4; // seconds to wait for a stamp switch that this view may not show
+const OVERLAY_SWITCHES = [
+  ["Show Stamps", 472],
+  ["Show Name", 494],
+] as const;
+
+/** Which stamped lettering Paint Shop draws; "name" is the stamps and the driver name. */
+export type Overlays = "none" | "stamps" | "name";
 
 /** Paint Shop's search does not list the car. */
 export class CarNotFound extends Error {}
@@ -221,27 +229,56 @@ export function customDecalsOn(pc: Pc): boolean {
   return isToggleOn(pc.capture(DECALS_TOGGLE_REGION));
 }
 
-export async function withoutOverlays(pc: Pc, use: () => Promise<void>): Promise<void> {
-  const enabled = (y: number) => isToggleOn(pc.capture({ ...DECALS_TOGGLE_REGION, y: y - 8 }));
-  const restore: number[] = [];
-  try {
-    for (const [label, y] of [
-      ["Show Stamps", 472],
-      ["Show Name", 494],
-    ] as const) {
-      if (!enabled(y)) continue;
-      restore.push(y);
-      await click(pc, [1828, y]);
-      if (enabled(y)) throw new Error(`could not disable ${label}`);
-    }
-    await use();
-  } finally {
-    if (restore.length && customPaintOn(pc) && (await paintShopIsOpen(pc))) {
-      for (const y of restore) {
-        if (!enabled(y)) await click(pc, [1828, y]);
-      }
+function overlayOn(pc: Pc, y: number): boolean {
+  return isToggleOn(pc.capture({ ...DECALS_TOGGLE_REGION, y: y - 8 }));
+}
+
+export async function showOverlays(pc: Pc, overlays: Overlays): Promise<void> {
+  const wanted = [overlays !== "none", overlays === "name"];
+  for (const [index, [label, y]] of OVERLAY_SWITCHES.entries()) {
+    if (overlayOn(pc, y) === wanted[index]) continue;
+    await click(pc, [1828, y]);
+    if (overlayOn(pc, y) !== wanted[index]) {
+      throw new Error(`could not ${wanted[index] ? "enable" : "disable"} ${label}`);
     }
   }
+}
+
+/**
+ * The view once it has stopped changing after the stamp switches. Not every view shows the
+ * lettering, so one that stays like previous is accepted after SWITCH_SETTLE.
+ */
+export async function captureSwitched(pc: Pc, previous: Picture): Promise<Picture> {
+  const start = performance.now();
+  let last = captureView(pc);
+  while (performance.now() - start < RELOAD_TIMEOUT * 1000) {
+    await sleep(0.7);
+    const picture = captureView(pc);
+    const elapsed = (performance.now() - start) / 1000;
+    if (
+      difference(picture, last) < SETTLED &&
+      (elapsed >= SWITCH_SETTLE || (elapsed >= 1.4 && changedPixels(picture, previous) >= CHANGED_PIXELS))
+    ) {
+      return picture;
+    }
+    last = picture;
+  }
+  throw new Error("the car view did not settle after switching stamps");
+}
+
+/** Run use with stamps and name hidden; it may show them. The owner's switches come back. */
+export async function withoutOverlays(pc: Pc, use: () => Promise<void>): Promise<void> {
+  const original = OVERLAY_SWITCHES.map(([, y]) => [y, overlayOn(pc, y)] as const);
+  const changed = () => original.filter(([y, on]) => overlayOn(pc, y) !== on);
+  try {
+    await showOverlays(pc, "none");
+    await use();
+  } finally {
+    if (changed().length && (await paintShopIsOpen(pc))) {
+      for (const [y] of changed()) await click(pc, [1828, y]);
+    }
+  }
+  if (changed().length) throw new Error("Could not restore Show Stamps and Show Name. Check Paint Shop.");
 }
 
 export async function ensureCustomPaint(pc: Pc): Promise<void> {

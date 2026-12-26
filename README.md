@@ -98,6 +98,8 @@ Both read `dist/cars.irpack`. With the captures, `bun run cars` rebuilds it and 
 
 The web page shows **Update car data** when the file differs from the latest release's (going by its `SHA256SUMS`), and the server can write both the file and its folder. A newer file in a format the program cannot read is refused, and the old one kept.
 
+In the web viewer, **Show numbers and plates** and **Show driver names** are independent. Both start off. A disabled switch means the selected car data has no separate layer for that marking. Older captures can have permanent numbers.
+
 ### Command line
 
 ```sh
@@ -320,20 +322,34 @@ The default is 50 views in five rings:
 
 - `--car` takes the car's display name in Paint Shop or its paint folder name, or a unique part of either; `capture_tools/car_paths.json` lists them. `--customer` is the iRacing customer ID in the paint's file name. Without either, the program asks.
 - If the output directory (`--output`, by default `Documents\irpaint-captures\<paint folder>`) already has captures, the views in it are kept and only the missing ones are added. It must hold the same car, captured with the same settings and rings.
-- `--reference <livery.tga>` also captures a real livery for comparison.
+- `--reference <livery.tga>` also captures a real livery in all three stamp states for comparison. These pictures aren't used to build the model.
 - `--check` only selects the car and checks the layout.
-- Capture uses a uniform spec map and turns off Show Stamps and Show Name to keep race numbers and driver names off the paint. It restores those switches and your paint and spec files (`.tga` and `.mip`) afterward, including after errors.
-- To restart an unfinished capture made before neutral spec maps, use `--output` with a new folder.
+- Capture uses a uniform spec map. It captures the base paint without stamps, then repeats white and black with stamps alone and with stamps and driver names together. It restores the switches and your paint and spec files (`.tga` and `.mip`) afterward, including after errors.
+- To restart an unfinished capture made before separate stamp layers, use `--output` with a new folder.
 
 The output directory holds:
 
-- `orbit<ring>_<view>/`: one folder per view, with `white.png`, `black.png`, `code0.png` … `code5.png`, and `reference.png` if requested.
+- `orbit<ring>_<view>/`: one folder per view, with `white.png`, `black.png`, `code0.png` … `code5.png`, and `reference.png` if requested. White, black and reference also have `-stamps.png` and `-name.png` versions.
 - `white.tga`, `black.tga`, `code0.tga` … `code5.tga`: the paints that were shown
 - `neutral.mip`: the uniform spec map used for every view
 - `metadata.json`: the car, capture settings, and the finished views in order, each with its total drag from the default view
 
+The processed zip includes `stamps.json` with the number match score and regions to review, and `stamps.png` with numbers in magenta and driver names in cyan. Check these before publishing.
+
 To add angles for every car, append rings to `ORBITS` in `viewer/src/capture/orbits.ts`. Changing or reordering the existing ones would stop older captures from being extended.
 
+## Check number reconstruction offline
+
+From `viewer/`, run `bun src/capture/reconstruct.ts <new-output-folder> <trial-folder>...` to check paired Paint Shop screenshots. This experiment uses a different folder layout from production captures.
+
+Each trial needs `orbit0_00/` and `orbit0_06/` at the usual side angles. Each view needs `black-00.png`, `black-10.png`, `white-00.png` and `white-10.png`. `00` means stamps off and `10` means stamps on. Leave names off and keep the camera fixed. Include either:
+
+- `busy-00.png` and `busy-10.png` for a different paint to check the reconstruction, or
+- `black-repeat.png` and `white-repeat.png` with stamps off again to check camera stability only.
+
+For cars with roof numbers, put three overhead views with the same files in `roof/orbit0_00/`, `roof/orbit0_02/` and `roof/orbit0_04/`.
+
+The command writes one numbered folder per successful input, in argument order starting at 0. Compare `on.png`, `off.png` and `mask.png` in each view. `report.json` lists the matches and any uncertain regions left in place. Exit 0 means no flags, 2 means review uncertain regions, and 1 means at least one input failed. A failure leaves no output for that input and the batch continues. The command never updates a car pack.
 ## Build a car mesh
 
 ```sh

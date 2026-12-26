@@ -20,6 +20,7 @@ export interface GoldenLayers {
   white: Rgb; // full frame
   black: Rgb; // cropped
   outline: Rgb; // full frame; non-zero inside the car
+  stamps?: Uint8Array; // full frame, seven per pixel: kind, black RGB, white RGB
 }
 
 export class Car {
@@ -80,6 +81,7 @@ export class Car {
       white: await decodeImage(this.array(`golden/${view}/white`) as Uint8Array),
       black: await decodeImage(this.array(`golden/${view}/black`) as Uint8Array),
       outline: await decodeImage(this.array(`golden/${view}/outline`) as Uint8Array),
+      stamps: this.info.blobs[`golden/${view}/stamps`] && (this.array(`golden/${view}/stamps`) as Uint8Array),
     }));
   }
 }

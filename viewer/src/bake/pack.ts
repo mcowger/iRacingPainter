@@ -87,6 +87,8 @@ export async function writePack(stage: string, output: string, add: string[] = [
       light: info.light,
       shadow: info.shadow,
       screenshots: info.screenshots,
+      numbers: info.numbers,
+      names: info.names,
       source: info.source,
       views: [],
       blobs: {},
@@ -109,6 +111,7 @@ export async function writePack(stage: string, output: string, add: string[] = [
         crop,
       } satisfies ViewEntry);
       car.blobs[`golden/${name}/uv`] = await addBlob(`${golden}.uv`, "u16", [2]);
+      if (info.numbers || info.names) car.blobs[`golden/${name}/stamps`] = await addBlob(`${golden}.stamps`, "u8", [0]);
       for (const layer of ["white.webp", "black.webp", "outline.png"])
         car.blobs[`golden/${name}/${layer.split(".")[0]}`] = await addBlob(`${golden}.${layer}`, "u8", "stored");
     }

@@ -37,7 +37,7 @@ const USAGE = `irpaint-capture [options]
   --car <name>       car display name or paint folder; repeat to queue several; default: ask
   --customer <id>    your iRacing customer ID; default: found on this PC, or ask
   --output <folder>  default: Documents\\irpaint-captures\\<car>
-  --reference <tga>  also capture this livery, to compare previews with
+  --reference <tga>  also capture this livery clean, with stamps, and with stamps and driver name
   --check            only check that capturing would work
   --yes              do not wait for Enter before starting
   --spec             capture under test spec maps instead, to calibrate the viewer; use a car
@@ -252,8 +252,8 @@ async function run(args: Options): Promise<void> {
   }
   if (args.check) return;
 
-  const hours = cars.length * (args.spec ? 1 : 0.5);
-  const duration = hours === 0.5 ? "half an hour" : hours === 1 ? "an hour" : `${hours} hours`;
+  const hours = cars.length;
+  const duration = hours === 1 ? "an hour" : `${hours} hours`;
   const subject = cars.length === 1 ? `the ${cars[0]!.name}` : `${cars.map((car) => car.name).join(", ")}`;
   console.log(
     `\nCapturing ${subject} takes up to ${duration}. ` +

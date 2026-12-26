@@ -1,5 +1,35 @@
 /** Camera math and view selection shared by the software and WebGL renderers. */
 import type { CarEntry, ViewEntry } from "./format.ts";
+import type { Rgb } from "./rgb.ts";
+
+// A painted panel occupies roughly 512 pixels in the native Paint Shop frame.
+// Filter the source colors before lighting, including high-contrast paint edges.
+export function underlayMip(paint: Rgb): Rgb {
+  const step = Math.max(1, Math.floor(Math.max(paint.width, paint.height) / 512));
+  if (step === 1 || paint.width % step || paint.height % step) return paint;
+  const width = paint.width / step,
+    height = paint.height / step;
+  const data = new Uint8Array(width * height * 3);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      let r = 0,
+        g = 0,
+        b = 0;
+      for (let dy = 0; dy < step; dy++) {
+        const start = ((y * step + dy) * paint.width + x * step) * 3;
+        for (let i = start; i < start + step * 3; i += 3) {
+          r += paint.data[i];
+          g += paint.data[i + 1];
+          b += paint.data[i + 2];
+        }
+      }
+      const j = (y * width + x) * 3;
+      data[j] = Math.round(r / (step * step));
+      data[j + 1] = Math.round(g / (step * step));
+      data[j + 2] = Math.round(b / (step * step));
+    }
+  return { width, height, data };
+}
 
 export const GAMMA = 2.4; // closest match to Paint Shop's own render of a known livery
 export const TEXTURE_BLUR = 0.6; // texels at 2048

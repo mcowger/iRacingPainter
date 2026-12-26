@@ -25,6 +25,7 @@ import {
 import { cameraFor, type ModelInfo } from "./model";
 import { roundEven } from "./numeric";
 import { WorkerPool } from "./pool";
+import { bakeStamps } from "./stamps";
 import type { WheelData } from "./wheels";
 
 export const WORKERS = Math.min(10, cpus().length || 1);
@@ -43,7 +44,18 @@ export function modelDigest(directory: string): string {
   return digest.digest("hex");
 }
 
-async function writeGeometry(captures: string, directory: string, output: string, screenshots: boolean): Promise<void> {
+interface CaptureInfo {
+  paint_dir: string;
+  car: string;
+  stamps?: boolean;
+}
+async function writeGeometry(
+  metadata: CaptureInfo,
+  directory: string,
+  output: string,
+  screenshots: boolean,
+  overlays?: { numbers: boolean; names: boolean },
+): Promise<void> {
   const mesh = await loadObj(join(directory, "mesh.obj"));
   const shell = await loadObj(join(directory, "shell.obj"));
   for (const [part, obj] of [
@@ -66,14 +78,11 @@ async function writeGeometry(captures: string, directory: string, output: string
     const picture = await loadRgb(join(directory, `backdrop_${orbit}.png`));
     await saveWebp(picture, join(output, `backdrop_${orbit}.webp`));
   }
-  const metadata = JSON.parse(readFileSync(join(captures, "metadata.json"), "utf8")) as {
-    paint_dir: string;
-    car: string;
-  };
   await Bun.write(
     join(output, "car.json"),
     JSON.stringify({
       ...info,
+      ...overlays,
       id: metadata.paint_dir,
       name: metadata.car,
       screenshots,
@@ -96,12 +105,15 @@ export async function bakeCar(pool: WorkerPool, car: Car, output: string, screen
   mkdirSync(golden, { recursive: true });
   const info = JSON.parse(readFileSync(join(car.directory, "cameras.json"), "utf8")) as ModelInfo;
   const views = Object.keys(info.views);
+  const metadata: CaptureInfo = await Bun.file(join(car.captures, "metadata.json")).json();
+  const overlays = metadata.stamps ? await bakeStamps(car.captures, output, info) : undefined;
 
   if (screenshots) {
     await Promise.all(
       views.map((name, index) =>
         pool.run(index % pool.size, {
           type: "draw",
+          stamps: !!overlays,
           name,
           captures: car.captures,
           goldenDir: golden,
@@ -110,7 +122,7 @@ export async function bakeCar(pool: WorkerPool, car: Car, output: string, screen
         }),
       ),
     );
-    await writeGeometry(car.captures, car.directory, output, screenshots);
+    await writeGeometry(metadata, car.directory, output, screenshots, overlays);
     return;
   }
 
@@ -299,6 +311,7 @@ export async function bakeCar(pool: WorkerPool, car: Car, output: string, screen
     views.map((name, index) =>
       pool.run(index % pool.size, {
         type: "draw",
+        stamps: !!overlays,
         name,
         captures: car.captures,
         goldenDir: golden,
@@ -307,5 +320,5 @@ export async function bakeCar(pool: WorkerPool, car: Car, output: string, screen
       }),
     ),
   );
-  await writeGeometry(car.captures, car.directory, output, screenshots);
+  await writeGeometry(metadata, car.directory, output, screenshots, overlays);
 }
