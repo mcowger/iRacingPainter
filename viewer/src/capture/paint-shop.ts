@@ -221,6 +221,29 @@ export function customDecalsOn(pc: Pc): boolean {
   return isToggleOn(pc.capture(DECALS_TOGGLE_REGION));
 }
 
+export async function withoutOverlays(pc: Pc, use: () => Promise<void>): Promise<void> {
+  const enabled = (y: number) => isToggleOn(pc.capture({ ...DECALS_TOGGLE_REGION, y: y - 8 }));
+  const restore: number[] = [];
+  try {
+    for (const [label, y] of [
+      ["Show Stamps", 472],
+      ["Show Name", 494],
+    ] as const) {
+      if (!enabled(y)) continue;
+      restore.push(y);
+      await click(pc, [1828, y]);
+      if (enabled(y)) throw new Error(`could not disable ${label}`);
+    }
+    await use();
+  } finally {
+    if (restore.length && customPaintOn(pc) && (await paintShopIsOpen(pc))) {
+      for (const y of restore) {
+        if (!enabled(y)) await click(pc, [1828, y]);
+      }
+    }
+  }
+}
+
 export async function ensureCustomPaint(pc: Pc): Promise<void> {
   for (let i = 0; i < 10; i++) {
     if (customPaintOn(pc)) return;

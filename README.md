@@ -236,7 +236,7 @@ The liveries differ, so compare the cars only roughly. Glass, tires and trim are
 ### Known limits
 
 - Some cars were captured with their owner's spec map in place, which tints their previews, with or without a spec map.
-- The car number, its panel, glass and tires come from the captures, so they are the same on every paint.
+- Older captures can include a fixed car number and number panel. Glass and tires are the same on every paint.
 - Edges can be slightly jagged, and wheel arches and windows are rough.
 - Thin parts can be ragged or missing, such as the 911's wing supports and antennas and the P217's front splitter.
 - The P217 is weakest from low behind, with ragged edges around the rear wing and deck.
@@ -289,7 +289,7 @@ bun run import "/path/to/irpaint-<car>-processed.zip"
 - **"the camera did not move":** a window is probably covering Paint Shop. Close it and run the same command again; the view before it is captured again too.
 - **"did not show the new paint":** Paint Shop did not reload the paint within 30 seconds. Check that it is open and unobstructed, then run the same command again.
 - **A window covers a finished view:** the script only notices windows that block a camera move. In the capture's `metadata.json`, delete that view's entry and every entry after it from `views`, then run the same command again.
-- **"refusing: … .bak already exists":** an earlier run was cut off before it could restore your paint. In `Documents/iRacing/paint/<paint folder>` on the iRacing PC, `car_<customer>.tga.bak` is your original. Rename it back to `car_<customer>.tga`, replacing the stripe paint, and run the command again.
+- **"refusing: … .bak already exists":** an earlier run was cut off before it could restore your files. In `Documents/iRacing/paint/<paint folder>` on the iRacing PC, the `.bak` files hold your original paint or spec maps. Remove the `.bak` suffix from each, replacing the temporary files, then run the command again.
 
 ## Requirements
 
@@ -322,12 +322,14 @@ The default is 50 views in five rings:
 - If the output directory (`--output`, by default `Documents\irpaint-captures\<paint folder>`) already has captures, the views in it are kept and only the missing ones are added. It must hold the same car, captured with the same settings and rings.
 - `--reference <livery.tga>` also captures a real livery for comparison.
 - `--check` only selects the car and checks the layout.
-- An existing personal paint is set aside and restored, also after errors.
+- Capture uses a uniform spec map and turns off Show Stamps and Show Name to keep race numbers and driver names off the paint. It restores those switches and your paint and spec files (`.tga` and `.mip`) afterward, including after errors.
+- To restart an unfinished capture made before neutral spec maps, use `--output` with a new folder.
 
 The output directory holds:
 
 - `orbit<ring>_<view>/`: one folder per view, with `white.png`, `black.png`, `code0.png` … `code5.png`, and `reference.png` if requested.
 - `white.tga`, `black.tga`, `code0.tga` … `code5.tga`: the paints that were shown
+- `neutral.mip`: the uniform spec map used for every view
 - `metadata.json`: the car, capture settings, and the finished views in order, each with its total drag from the default view
 
 To add angles for every car, append rings to `ORBITS` in `viewer/src/capture/orbits.ts`. Changing or reordering the existing ones would stop older captures from being extended.

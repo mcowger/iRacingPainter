@@ -11,7 +11,7 @@ import { Interrupted, sleep, watchForStop } from "../src/capture/interrupt";
 import { readLine } from "../src/capture/ocr";
 import { loadMetadata, planViews } from "../src/capture/orbits";
 import { encodeTga, makePaint, PAINT_NAMES } from "../src/capture/paints";
-import { withTemporaryPaint } from "../src/capture/temporary-paint";
+import { withCapturePaint, withTemporaryPaint } from "../src/capture/temporary-paint";
 
 let folder: string;
 beforeEach(async () => {
@@ -115,6 +115,28 @@ test("the owner's paint comes back after the capture fails", async () => {
   await expect(run).rejects.toThrow("lost the window");
   expect(await Bun.file(target).text()).toBe("mine");
   expect(await readdir(directory)).toEqual(["car_7.tga"]);
+});
+
+test("a failed capture restores both spec files without letting iRacing regenerate the temporary MIP", async () => {
+  const directory = join(folder, "car");
+  await mkdir(directory);
+  const tga = Bun.file(join(directory, "car_spec_7.tga"));
+  const mip = Bun.file(join(directory, "car_spec_7.mip"));
+  await Bun.write(tga, "source");
+  await Bun.write(mip, "finish");
+  const paint = join(folder, "white.tga");
+  const spec = join(folder, "neutral.mip");
+  await Bun.write(paint, "white");
+  await Bun.write(spec, "neutral");
+  const run = withCapturePaint({ root: folder, paintDir: "car", customer: "7" }, paint, spec, async () => {
+    expect(await tga.exists()).toBe(false);
+    expect(await mip.text()).toBe("neutral");
+    throw new Error("lost the window");
+  });
+  await expect(run).rejects.toThrow("lost the window");
+  expect(await tga.text()).toBe("source");
+  expect(await mip.text()).toBe("finish");
+  expect((await readdir(directory)).sort()).toEqual(["car_spec_7.mip", "car_spec_7.tga"]);
 });
 
 test("a paint folder made for the capture is removed", async () => {

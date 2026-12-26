@@ -6,7 +6,7 @@ import { zipSync } from "fflate";
 
 import type { Car } from "./cars";
 import { decodePng, encodePng, type Picture } from "./image";
-import { encodeTga, makePaint, PAINT_NAMES, PAINT_SIZE } from "./paints";
+import { encodeTga, makePaint, PAINT_NAMES, PAINT_SIZE, specMip } from "./paints";
 import {
   CAR_VIEW,
   cameraMoved,
@@ -17,11 +17,12 @@ import {
   ensureCustomPaint,
   reopenPaintShop,
   selectCar,
+  withoutOverlays,
   ZOOM_OUT_TICKS,
   zoomOut,
 } from "./paint-shop";
 import type { Pc } from "./pc";
-import { withTemporaryPaint } from "./temporary-paint";
+import { withCapturePaint } from "./temporary-paint";
 
 // (downward drag before the orbit, views, leftward drag between views)
 // A full turn is about 861 px and 1 px down is about 0.37 degrees, so these circle the car
@@ -59,6 +60,7 @@ interface Metadata {
   region: number[];
   zoom_out: number;
   paint_size: number;
+  neutral_spec?: boolean;
   views: View[];
 }
 
@@ -70,6 +72,7 @@ export async function loadMetadata(output: string, car: Car): Promise<Metadata> 
     region: [CAR_VIEW.x, CAR_VIEW.y, CAR_VIEW.width, CAR_VIEW.height],
     zoom_out: ZOOM_OUT_TICKS,
     paint_size: PAINT_SIZE,
+    neutral_spec: true,
     views: [],
   };
   const file = Bun.file(join(output, "metadata.json"));
@@ -80,7 +83,7 @@ export async function loadMetadata(output: string, car: Car): Promise<Metadata> 
     return metadata;
   }
   const existing = (await file.json()) as Metadata;
-  if (!isDeepStrictEqual({ ...existing, views: [] }, metadata)) {
+  if (!isDeepStrictEqual({ neutral_spec: true, ...existing, views: [] }, metadata)) {
     throw new Error(`${output} holds captures of another car or with other settings`);
   }
   const planned = planViews().map(({ record }) => record);
@@ -107,8 +110,10 @@ export async function withPaintShop(
     await reopenPaintShop(pc);
     await selectCar(pc, car.name);
     await ensureCustomPaint(pc);
-    await zoomOut(pc);
-    await use(pc);
+    await withoutOverlays(pc, async () => {
+      await zoomOut(pc);
+      await use(pc);
+    });
   } finally {
     await closePaintShop(pc, true);
   }
@@ -134,6 +139,10 @@ export async function captureOrbits(options: {
     return;
   }
 
+  if (!metadata.neutral_spec) {
+    throw new Error(`${output} predates neutral spec maps. Use --output with a new folder to capture all views.`);
+  }
+
   const names = [...PAINT_NAMES];
   const paints = new Map(names.map((name) => [name, join(output, `${name}.tga`)]));
   for (const [name, path] of paints) await Bun.write(path, encodeTga(makePaint(name)));
@@ -146,7 +155,9 @@ export async function captureOrbits(options: {
   const save = (view: string, paint: string, picture: Picture) => Bun.write(viewFile(view, paint), encodePng(picture));
 
   const paintCar = { root: paintRoot, paintDir: car.paintDir, customer };
-  await withTemporaryPaint(paintCar, paints.get(names[0]!)!, async (install) => {
+  const spec = join(output, "neutral.mip");
+  await Bun.write(spec, specMip([0, 128, 0, 255]));
+  await withCapturePaint(paintCar, paints.get(names[0]!)!, spec, async (install) => {
     await withPaintShop(connect, car, async (pc) => {
       for (const [number, { record, dx, dy }] of plan.entries()) {
         await drag(pc, dx, dy);

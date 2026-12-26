@@ -1,19 +1,17 @@
 // Paint Shop under uniform spec maps, to calibrate the viewer's spec map shading with
 // src/spec-fit. Each shot is <view>/<metallic>_<roughness>_<clearcoat>_<mask>-<paint>.png.
-// The views are orbit views, so a normal capture of the car gives the same pixels without a spec
-// map of yours.
+// The views match the camera positions of a normal orbit capture.
 import { mkdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 
-import { encodeMip } from "../core/mip";
 import type { Car } from "./cars";
 import { encodePng, type Picture } from "./image";
 import { sleep } from "./interrupt";
 import { planViews, withPaintShop } from "./orbits";
-import { encodeTga, PAINT_SIZE, solidPaint } from "./paints";
+import { encodeTga, PAINT_SIZE, solidPaint, type Spec, specMip } from "./paints";
 import { captureReloaded, captureView, drag } from "./paint-shop";
 import type { Pc } from "./pc";
-import { withTemporaryPaint } from "./temporary-paint";
+import { withCapturePaint } from "./temporary-paint";
 
 const PAINTS = {
   white: [255, 255, 255],
@@ -21,10 +19,7 @@ const PAINTS = {
   red: [200, 30, 30],
 } as const;
 const VIEWS = ["orbit0_00", "orbit0_04", "orbit0_08", "orbit1_02"];
-const SPEC_SIZE = 1024;
 const SPEC_RELOAD = 5; // seconds for Paint Shop to show a new spec map
-
-type Spec = [metallic: number, roughness: number, clearcoat: number, mask: number];
 
 // (255, 64, 16, 0) is left out: metal without a specular mask is black under every paint,
 // so Paint Shop shows no change to wait for.
@@ -42,12 +37,6 @@ export const SPECS: Spec[] = [
   [0, 64, 16, 128],
   [255, 64, 16, 128],
 ];
-
-function specMip(spec: Spec): Uint8Array {
-  const data = new Uint8Array(SPEC_SIZE * SPEC_SIZE * 4);
-  for (let i = 0; i < data.length; i += 4) data.set(spec, i);
-  return encodeMip({ width: SPEC_SIZE, height: SPEC_SIZE, data });
-}
 
 /** Capture the shots output does not have yet. */
 export async function captureSpecs(options: {
@@ -79,9 +68,11 @@ export async function captureSpecs(options: {
   };
 
   const target = { root: paintRoot, paintDir: car.paintDir, customer };
-  await withTemporaryPaint(target, paints.get("red")!, async (installPaint) => {
-    const specTarget = { ...target, file: `car_spec_${customer}.mip` };
-    await withTemporaryPaint(specTarget, specs.values().next().value!, async (installSpec) => {
+  await withCapturePaint(
+    target,
+    paints.get("red")!,
+    specs.values().next().value!,
+    async (installPaint, installSpec) => {
       await withPaintShop(connect, car, async (pc) => {
         for (const { record, dx, dy } of planViews()) {
           await drag(pc, dx, dy);
@@ -110,6 +101,6 @@ export async function captureSpecs(options: {
           if (record.view === VIEWS.at(-1)) break;
         }
       });
-    });
-  });
+    },
+  );
 }

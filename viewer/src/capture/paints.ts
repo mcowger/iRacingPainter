@@ -1,7 +1,17 @@
 // Gray-code stripe paints, decoded by the bake stages in viewer/src/bake/uv.ts; change them together.
 // Each paint carries three stripe patterns, one per color channel. All-white and all-black paints
 // give the per-pixel reference levels used to read the stripes.
+import { encodeMip } from "../core/mip";
 import type { Picture } from "./image";
+
+export type Spec = [metallic: number, roughness: number, clearcoat: number, mask: number];
+
+export function specMip(spec: Spec): Uint8Array {
+  const size = 1024;
+  const data = new Uint8Array(size * size * 4);
+  for (let i = 0; i < data.length; i += 4) data.set(spec, i);
+  return encodeMip({ width: size, height: size, data });
+}
 
 export const PAINT_SIZE = 2048;
 const BITS = 8;

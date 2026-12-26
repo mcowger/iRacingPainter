@@ -19,19 +19,29 @@ async function digest(path: string): Promise<string> {
     .digest("hex");
 }
 
-/**
- * Run use with paint installed as the customer's paint (or other file) for a car, any existing paint set aside as
- * .bak meanwhile. use gets a function that replaces the installed paint with another file.
- */
-export async function withTemporaryPaint(
-  {
-    root,
-    paintDir,
-    customer,
-    file = `car_${customer}.tga`,
-  }: { root: string; paintDir: string; customer: string; file?: string },
+type Target = { root: string; paintDir: string; customer: string };
+type Install = (source: string) => Promise<void>;
+
+export async function withCapturePaint(
+  target: Target,
   paint: string,
-  use: (install: (source: string) => Promise<void>) => Promise<void>,
+  spec: string,
+  use: (installPaint: Install, installSpec: Install) => Promise<void>,
+): Promise<void> {
+  const base = `car_spec_${target.customer}`;
+  // iRacing can regenerate the MIP while the owner's spec TGA is present.
+  await withTemporaryPaint({ ...target, file: `${base}.tga` }, undefined, async () => {
+    await withTemporaryPaint({ ...target, file: `${base}.mip` }, spec, async (installSpec) => {
+      await withTemporaryPaint(target, paint, (installPaint) => use(installPaint, installSpec));
+    });
+  });
+}
+
+/** Set the original aside as .bak, optionally installing a replacement. */
+export async function withTemporaryPaint(
+  { root, paintDir, customer, file = `car_${customer}.tga` }: Target & { file?: string },
+  paint: string | undefined,
+  use: (install: Install) => Promise<void>,
 ): Promise<void> {
   if (!(await exists(root))) {
     throw new Error(`${root} does not exist; is iRacing installed for this Windows user?`);
@@ -88,7 +98,7 @@ export async function withTemporaryPaint(
       await rename(target, backup);
       console.log(`existing paint renamed to ${backup}`);
     }
-    await install(paint);
+    if (paint !== undefined) await install(paint);
     await use(install);
   } finally {
     await restore();
