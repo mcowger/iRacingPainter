@@ -72,6 +72,24 @@ export function viewCamera(car: CarEntry, view: ViewEntry, scale = 1): Camera {
   };
 }
 
+export const MAX_ZOOM = 4;
+
+/** A point of the picture, as fractions of its size from the top left. */
+export interface Focus {
+  x: number;
+  y: number;
+}
+
+export const CENTRE: Focus = { x: 0.5, y: 0.5 };
+
+/** The same camera position through a longer lens, with the magnified picture centred on `focus`. */
+export function zoomed(camera: Camera, zoom: number, focus = CENTRE): Camera {
+  const principal = [focus.x * camera.width, focus.y * camera.height].map(
+    (at, i) => [camera.width, camera.height][i] / 2 - zoom * (at - camera.principal[i]),
+  );
+  return { ...camera, focal: camera.focal * zoom, principal };
+}
+
 const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /**

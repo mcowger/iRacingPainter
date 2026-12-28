@@ -6,8 +6,9 @@ import { decodeImage, encodeImage } from "../core/image.ts";
 import { decodeSpec } from "../core/mip.ts";
 import { Pack } from "../core/pack.ts";
 import { findView } from "../core/presets.ts";
-import { makeTexture, renderGolden } from "../core/render.ts";
+import { makeTexture, renderGolden, renderView } from "../core/render.ts";
 import type { Rgb } from "../core/rgb.ts";
+import type { Focus } from "../core/scene.ts";
 import type { PositionMap } from "./posmap.ts";
 import { type EngineEnv, SHEET } from "./types.ts";
 
@@ -22,8 +23,12 @@ export async function render(input: {
   env: EngineEnv;
   views?: string[];
   width?: number;
+  zoom?: number;
+  focus?: Focus;
 }): Promise<string[]> {
-  const { env, out, views, width } = input;
+  const { env, out, views, width, zoom = 1, focus } = input;
+  if (zoom !== 1 && !views?.length) throw new Error("zoom needs views: name the ones to magnify");
+  if (focus && zoom === 1) throw new Error("x and y need zoom above 1");
   const packs = [Pack.openWith(env.pack, env.detailed)];
   try {
     let car = packs[0].car(input.carId);
@@ -51,7 +56,17 @@ export async function render(input: {
     }
     const written: string[] = [];
     for (const name of views) {
-      const image = await shoot(name); // rejects unknown names before they reach a path
+      const view = findView(car.info, name); // rejects unknown names before they reach a path
+      const image = await renderView(
+        car,
+        view,
+        paint,
+        zoom,
+        (width ?? car.info.width) / car.info.width,
+        undefined,
+        spec,
+        focus,
+      );
       const path = views.length === 1 ? out : `${out.slice(0, out.length - extname(out).length)}-${name}${extension}`;
       await Bun.write(path, await encodeImage(image, extension, width));
       written.push(path);

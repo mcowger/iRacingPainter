@@ -149,6 +149,29 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     expect(red).toBeGreaterThan(1000);
   }, 30_000);
 
+  test("zooms into a golden view and a free angle", async () => {
+    const reds = async (...args: string[]) => {
+      const out = join(scratch, "zoom.png");
+      expect((await run("render", paint, ...args, "-w", "380", "-o", out)).code).toBe(0);
+      const image = await decodeImage(await Bun.file(out).bytes());
+      expect(image.width).toBe(380);
+      let red = 0;
+      for (let i = 0; i < image.data.length; i += 3) if (image.data[i] > 100 && image.data[i + 1] < 60) red++;
+      return red;
+    };
+    for (const angle of [
+      ["-v", "right"],
+      ["-a", "90"],
+    ])
+      expect(await reds(...angle, "-z", "2")).toBeGreaterThan(2 * (await reds(...angle)));
+    // The top left corner of the frame is empty backdrop, so there is no paint to see there.
+    expect(await reds("-v", "right", "-z", "4", "-f", "0,0")).toBe(0);
+    expect((await run("render", paint, "-f", "0.2,0.2")).code).toBe(2);
+    expect((await run("render", paint, "-z", "2", "-f", "0.2")).code).toBe(2);
+    expect((await run("render", paint, "--sheet", "-z", "2")).code).toBe(2);
+    expect((await run("render", paint, "-z", "9")).code).toBe(2);
+  }, 60_000);
+
   test("renders a contact sheet", async () => {
     const out = join(scratch, "sheet.png");
     const { stdout, code } = await run("render", paint, "--sheet", "-w", "600", "-o", out, "--json");

@@ -18,6 +18,8 @@ import {
   nearestViews,
   shadowSlope,
   viewCamera,
+  zoomed,
+  type Focus,
 } from "./scene.ts";
 import { type SpecMap, sampleSpec, shadeSpec, vertexNormals } from "./spec.ts";
 
@@ -473,6 +475,24 @@ function fillGaps(sum: Float32Array, weight: Float32Array, width: number, height
       out.set(color, i * 3);
     }
   return out;
+}
+
+/**
+ * A captured view, magnified around `focus`. Zoomed pictures are rendered anew at `scale` times the car's size,
+ * so they keep the paint's detail; the others come at the car's size.
+ */
+export function renderView(
+  car: Car,
+  view: ViewEntry,
+  paint: Texture,
+  zoom: number,
+  scale: number,
+  scene?: Scene,
+  spec?: SpecMap,
+  focus?: Focus,
+): Promise<Rgb> {
+  if (zoom === 1) return renderGolden(car, view, paint, scene, spec);
+  return renderCamera(car, paint, zoomed(viewCamera(car.info, view, scale), zoom, focus), undefined, scene, spec);
 }
 
 /** The preview from any camera. `supersample` renders larger and averages down. */

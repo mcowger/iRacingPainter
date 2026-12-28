@@ -109,12 +109,14 @@ dist/irpaint views --car 963
 dist/irpaint render car_123456.tga --car 963 --sheet --output sheet.png
 dist/irpaint render livery.png --car p217 --view front-right --view rear-left-mid --output shot.png
 dist/irpaint render livery.png --car 911 --azimuth 30 --elevation 20 --output angle.jpg
+dist/irpaint render livery.png --car 911 --view right --zoom 2.5 --focus 0.68,0.5 --output fender.png
 dist/irpaint render livery.png --car 911 --background hangar --output hangar.jpg
 ```
 
 - Paints can be TGA, PNG, JPEG, WebP, BMP, TIFF or GIF. `--car` can be left out if the paint sits in a folder named after the car, as in iRacing's `paint` directory.
 - **Golden angles** (`--view`) are the captured camera positions. Presets are `front`, `front-right`, `right` and so on around the car, each also with `-mid` and `-high`, plus `top` and `default`. A preset is the nearest captured view, so `front` can be some degrees off dead ahead; `irpaint views` lists the real angles.
 - **Free angles** (`--azimuth`, `--elevation`) are interpolated between the captured ones.
+- `--zoom` (1 to 4) magnifies a golden or free angle, to check details. `--focus x,y` picks the point of the unzoomed picture to centre on, as fractions of its width and height from the top left.
 - `--sheet` puts several views in one image. `--json` gives machine-readable results and errors. Usage errors exit with 2, other errors with 1.
 - `--background garage`, `hangar` or `warehouse` puts the car in a [location](#backgrounds).
 

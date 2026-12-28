@@ -137,6 +137,8 @@ export interface Engine {
     env: EngineEnv;
     views?: string[];
     width?: number;
+    zoom?: number; // magnifies each view; needs `views`
+    focus?: { x: number; y: number }; // where to zoom in, as fractions of the view; default its centre
   }): Promise<string[]>;
   /** Flat unlit side views with rulers in car units, right over left. */
   orthoView(input: {

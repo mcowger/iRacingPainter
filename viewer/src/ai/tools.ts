@@ -9,6 +9,7 @@ import type { AssistantImages, ImagesContext, ImagesOptions } from "@earendil-wo
 import { createReadToolDefinition, type ToolDefinition, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { decodeImage, encodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
 import type { Rgb } from "../core/rgb.ts";
+import { CENTRE, MAX_ZOOM } from "../core/scene.ts";
 import type { Engine, EngineEnv } from "../livery/types.ts";
 import type { ProjectEvent } from "./api.ts";
 import { collage, differences, trace } from "./artwork.ts";
@@ -504,14 +505,27 @@ export function liveryTools(deps: ToolDeps): ToolDefinition[] {
       name: "render_paint",
       label: "Render paint",
       exposure: "model-only",
-      description: "Render the last build on the 3D car. Without views, one contact sheet.",
+      description:
+        "Render the last build on the 3D car. Without views, one contact sheet. " +
+        "With views, `zoom` magnifies each to check details, around the point `x`, `y` of the unzoomed view. " +
+        "Zoomed pictures can lose thin parts, such as wing supports: use them to judge the paint, not the car's " +
+        "shape, and check an unzoomed render before treating something as missing.",
       parameters: object({
         views: { type: "array", items: { type: "string" }, description: "View names, such as front, right, top" },
         width: { type: "integer", minimum: 64, maximum: 2000 },
+        zoom: { type: "number", minimum: 1, maximum: MAX_ZOOM, description: "Magnification; needs views" },
+        x: { ...fraction, description: "Zoom target across the unzoomed view, from its left (default 0.5)" },
+        y: { ...fraction, description: "Zoom target down the unzoomed view, from its top (default 0.5)" },
       }),
       execute: async (_id, params) => {
         // The SDK has checked them against the parameters.
-        const { views, width } = params as { views?: string[]; width?: number };
+        const { views, width, zoom, x, y } = params as {
+          views?: string[];
+          width?: number;
+          zoom?: number;
+          x?: number;
+          y?: number;
+        };
         const build = await lastBuild();
         const written = await engine.renderPaint({
           carId: meta.car,
@@ -521,6 +535,8 @@ export function liveryTools(deps: ToolDeps): ToolDefinition[] {
           env: env(),
           views,
           width,
+          zoom,
+          focus: x === undefined && y === undefined ? undefined : { x: x ?? CENTRE.x, y: y ?? CENTRE.y },
         });
         return shown(written.map(local).join("\n"), written.map(local));
       },

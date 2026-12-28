@@ -17,9 +17,9 @@ import { decodeImage, encodeImage, OUTPUT_EXTENSIONS } from "../core/image.ts";
 import { decodeSpec, specToMip } from "../core/mip.ts";
 import { type Car, Pack } from "../core/pack.ts";
 import { findView, presets } from "../core/presets.ts";
-import { makeTexture, renderCamera, renderGolden, type Scene, type Texture } from "../core/render.ts";
+import { makeTexture, renderCamera, renderView, type Scene, type Texture } from "../core/render.ts";
 import type { Rgb } from "../core/rgb.ts";
-import { MAX_ELEVATION, orbitCamera } from "../core/scene.ts";
+import { type Focus, MAX_ELEVATION, MAX_ZOOM, orbitCamera, zoomed } from "../core/scene.ts";
 import type { SpecMap } from "../core/spec.ts";
 import { bounds, contactSheet } from "./sheet.ts";
 
@@ -40,6 +40,9 @@ Render options:
   -v, --view <name>      golden angle: a preset or captured view; repeat for several
   -a, --azimuth <deg>    free angle around the car: 0 front, 90 its right side, 180 rear
   -e, --elevation <deg>  free angle above the horizon, 0 to ${MAX_ELEVATION} (default: 15)
+  -z, --zoom <factor>    magnify the picture, 1 to ${MAX_ZOOM}, for details (not with --sheet)
+  -f, --focus <x,y>      point of the unzoomed picture to zoom in on, as fractions from its top left
+                         (default: 0.5,0.5; needs --zoom above 1)
   -s, --sheet            one contact sheet of several angles (default set, or your --view list)
   -b, --background <id>  put the car in a location: ${BACKGROUNDS.map((b) => b.id).join(", ")}
                          (default: Paint Shop's backdrop)
@@ -79,6 +82,8 @@ const parse = () => {
         view: { type: "string", short: "v", multiple: true },
         azimuth: { type: "string", short: "a" },
         elevation: { type: "string", short: "e" },
+        zoom: { type: "string", short: "z" },
+        focus: { type: "string", short: "f" },
         sheet: { type: "boolean", short: "s" },
         background: { type: "string", short: "b" },
         spec: { type: "string" },
@@ -171,14 +176,23 @@ async function loadScene(id: string): Promise<Scene> {
   return { background, image: await decodeImage(await Bun.file(BACKGROUND_FILES[background.id]).bytes()) };
 }
 
-function goldenShot(car: Car, paint: Texture, name: string, scene?: Scene, spec?: SpecMap): Shot {
+function goldenShot(
+  car: Car,
+  paint: Texture,
+  name: string,
+  zoom: number,
+  focus?: Focus,
+  scene?: Scene,
+  spec?: SpecMap,
+): Shot {
   const view = findView(car.info, name);
   return {
     label: name.toLowerCase(),
     view: view.name,
     azimuth: rounded(view.azimuth),
     elevation: rounded(view.elevation),
-    render: () => renderGolden(car, view, paint, scene, spec),
+    render: (target) =>
+      renderView(car, view, paint, zoom, (target ?? car.info.width) / car.info.width, scene, spec, focus),
   };
 }
 
@@ -186,6 +200,16 @@ async function render(pack: Pack, paintPath: string, options: Options) {
   const free = options.azimuth !== undefined || options.elevation !== undefined;
   if (free && (options.view || options.sheet))
     throw new UsageError("--azimuth/--elevation cannot be combined with --view or --sheet");
+  if (options.zoom !== undefined && options.sheet) throw new UsageError("--zoom cannot be combined with --sheet");
+  const zoom = options.zoom === undefined ? 1 : number(options.zoom, "zoom", 1, MAX_ZOOM);
+  let focus: Focus | undefined;
+  if (options.focus !== undefined) {
+    if (zoom === 1) throw new UsageError("--focus needs --zoom above 1");
+    const parts = options.focus.split(",");
+    if (parts.length !== 2) throw new UsageError("--focus must be x,y");
+    const [x, y] = parts.map((part) => number(part, "focus", 0, 1));
+    focus = { x, y };
+  }
   const output = options.output ?? "preview.png";
   const extension = extname(output).toLowerCase();
   if (!OUTPUT_EXTENSIONS.includes(extension))
@@ -221,14 +245,14 @@ async function render(pack: Pack, paintPath: string, options: Options) {
         render: async (target) => {
           const { shell } = await car.geometry();
           const scale = (target ?? car.info.width) / car.info.width;
-          const camera = orbitCamera(car.info, azimuth, elevation, shell.position, scale);
+          const camera = zoomed(orbitCamera(car.info, azimuth, elevation, shell.position, scale), zoom, focus);
           return renderCamera(car, paint, camera, undefined, scene, spec);
         },
       },
     ];
   } else {
     const names = options.view ?? (options.sheet ? SHEET_VIEWS : ["default"]);
-    shots = names.map((name) => goldenShot(car, paint, name, scene, spec));
+    shots = names.map((name) => goldenShot(car, paint, name, zoom, focus, scene, spec));
   }
 
   mkdirSync(dirname(resolve(output)), { recursive: true });
@@ -251,7 +275,7 @@ async function render(pack: Pack, paintPath: string, options: Options) {
   } else {
     for (const shot of shots) {
       const path = shots.length === 1 ? output : `${output.slice(0, -extension.length)}-${shot.label}${extension}`;
-      // Free angles are rendered at the requested size; golden angles are resized.
+      // Free and zoomed pictures are rendered at the requested size; the other golden angles are resized.
       await Bun.write(path, await encodeImage(await shot.render(width), extension, width));
       written.push({ output: resolve(path), ...describe(shot) });
     }
