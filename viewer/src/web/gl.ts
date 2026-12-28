@@ -209,7 +209,7 @@ void main() {
     shadeSpec(high, low, texelFetch(normals, p, 0).xyz, ray, forward.xy, at);
   }
   vec3 tone = stamped>0.5 && int(texelFetch(stampBlack,p,0).a*255.0+0.5)==2
-    ? toLinear(textureLod(underlay,at,0.0).rgb) : textureLod(paint, at, 0.0).rgb;
+    ? toLinear(textureLod(underlay,at,0.0).rgb) : texture(paint, at).rgb;
   if (stamp && int(texelFetch(stampBlack,p,0).a*255.0+0.5)==3) {
     vec3 dark=texelFetch(black,q,0).rgb, bright=texelFetch(white,p,0).rgb;
     vec3 base=toEncoded(toLinear(dark)+max(toLinear(bright)-toLinear(dark),0.0)*tone);
@@ -264,15 +264,15 @@ void main() {
   light = vec4(0.0);
   share = vec4(0.0);
   shade = vec4(0.0, 0.0, 0.0, weight);
-  other = vec4(toLinear(textureLod(appearance, s / size, 0.0).rgb) * sharp, sharp);
+  other = vec4(toLinear(texture(appearance, s / size).rgb) * sharp, sharp);
   ivec2 q = at - crop.xy;
   if (texelFetch(attributes, p, 0).z < 0.5 || any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, crop.zw))) return;
   if (texelFetch(coordinates, q, 0).r == ${NO_PAINT}u) return;
   // The texture is larger than the crop, so keep the filter inside it.
   vec2 b = clamp(s - vec2(crop.xy), vec2(0.5), vec2(crop.zw) - 0.5);
   if (stamped < 0.5) {
-    light = vec4(toLinear(textureLod(white, s / size, 0.0).rgb) * weight, weight);
-    shade.rgb = toLinear(textureLod(black, b / vec2(textureSize(black, 0)), 0.0).rgb) * weight;
+    light = vec4(toLinear(texture(white, s / size).rgb) * weight, weight);
+    shade.rgb = toLinear(texture(black, b / vec2(textureSize(black, 0))).rgb) * weight;
     return;
   }
   vec4 high = sampleStamped(white, stampWhite, s, ivec2(0));
@@ -387,7 +387,7 @@ void main() {
         lit = mix(glossLit, lit, kept);
         low = mix(glossLow, low, kept);
       }
-      vec3 tone = textureLod(paint, surface.xy, 0.0).rgb;
+      vec3 tone = texture(paint, surface.xy).rgb;
       color = vec4(toEncoded(low + max(lit - low, 0.0) * tone), 1.0);
     } else {
       vec4 found = vec4(0.0);
@@ -450,6 +450,36 @@ void main() {
   color = texture(image, vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) / size);
 }`;
 
+const FXAA_FS = `${COMMON}
+uniform sampler2D image;
+uniform vec2 size;
+out vec4 color;
+float luma(vec3 value) { return dot(value, vec3(0.299, 0.587, 0.114)); }
+void main() {
+  vec2 at = gl_FragCoord.xy / size;
+  vec2 step = 1.0 / size;
+  vec3 center = texture(image, at).rgb;
+  float m = luma(center);
+  float n = luma(texture(image, at + vec2(0.0, step.y)).rgb);
+  float s = luma(texture(image, at - vec2(0.0, step.y)).rgb);
+  float e = luma(texture(image, at + vec2(step.x, 0.0)).rgb);
+  float w = luma(texture(image, at - vec2(step.x, 0.0)).rgb);
+  float low = min(m, min(min(n, s), min(e, w)));
+  float high = max(m, max(max(n, s), max(e, w)));
+  float range = high - low;
+  if (range < max(0.0312, high * 0.125)) {
+    color = vec4(center, 1.0);
+    return;
+  }
+  float horizontal = abs(n + s - 2.0 * m) * 2.0 + abs(n - s);
+  float vertical = abs(e + w - 2.0 * m) * 2.0 + abs(e - w);
+  vec3 pair = horizontal >= vertical
+    ? (texture(image, at + vec2(0.0, step.y)).rgb + texture(image, at - vec2(0.0, step.y)).rgb) * 0.5
+    : (texture(image, at + vec2(step.x, 0.0)).rgb + texture(image, at - vec2(step.x, 0.0)).rgb) * 0.5;
+  float blend = clamp(range * 0.75, 0.0, 0.35);
+  color = vec4(mix(center, pair, blend), 1.0);
+}`;
+
 interface Target {
   framebuffer: WebGLFramebuffer;
   textures: WebGLTexture[];
@@ -498,7 +528,8 @@ export class Renderer {
     | "shadow"
     | "blur"
     | "composite"
-    | "blit",
+    | "blit"
+    | "fxaa",
     Program
   >;
   private car?: CarEntry;
@@ -520,6 +551,7 @@ export class Renderer {
   private spec?: WebGLTexture;
   private weights: WebGLTexture[];
   private frame?: { mesh: Target; shell: Target; surfaces: Target; sum: Target; shadow: Target[] };
+  private output?: Target;
   private native?: { mesh: Target; shell: Target; surfaces: Target };
 
   constructor(readonly canvas: HTMLCanvasElement) {
@@ -539,6 +571,7 @@ export class Renderer {
       blur: this.link(FULL_VS, BLUR_FS),
       composite: this.link(FULL_VS, COMPOSITE_FS),
       blit: this.link(FULL_VS, BLIT_FS),
+      fxaa: this.link(FULL_VS, FXAA_FS),
     };
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     this.weights = LAYERS.map((l) => this.texture(l.outputs / 4, l.inputs + 1, "rgba32f", l.weights, "nearest"));
@@ -667,6 +700,21 @@ export class Renderer {
     return texture;
   }
 
+  private mipmap(texture: WebGLTexture) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    const anisotropy = gl.getExtension("EXT_texture_filter_anisotropic") as {
+      TEXTURE_MAX_ANISOTROPY_EXT: number;
+      MAX_TEXTURE_MAX_ANISOTROPY_EXT: number;
+    } | null;
+    if (anisotropy) {
+      const maximum = gl.getParameter(anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number;
+      gl.texParameterf(gl.TEXTURE_2D, anisotropy.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(maximum, 8));
+    }
+  }
   private target(
     width: number,
     height: number,
@@ -699,6 +747,20 @@ export class Renderer {
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
       throw new Error("cannot create a render target");
     return { framebuffer, textures, depth, width, height };
+  }
+
+  private outputTarget() {
+    if (this.output?.width !== this.canvas.width || this.output.height !== this.canvas.height) {
+      if (this.output) this.free(this.output);
+      this.output = this.target(this.canvas.width, this.canvas.height, ["rgba8"]);
+    }
+    return this.output;
+  }
+
+  private present(target: Target) {
+    this.bind(null);
+    this.use(this.programs.fxaa, { image: target.textures[0], size: [target.width, target.height] });
+    this.fullscreen();
   }
 
   private free(target: Target) {
@@ -840,6 +902,7 @@ export class Renderer {
     this.gl.deleteFramebuffer(blurred.framebuffer);
     if (this.paint) this.gl.deleteTexture(this.paint);
     this.paint = blurred.textures[0];
+    this.mipmap(this.paint);
     this.paintVersion++;
   }
 
@@ -868,6 +931,8 @@ export class Renderer {
     this.overwrite(source.black, "rgba8", layers.black);
     this.overwrite(source.outline, "r8", layers.outline);
     this.overwrite(source.coordinates, "rg16ui", layers.uv, view.crop.width, view.crop.height);
+    this.mipmap(source.white);
+    this.mipmap(source.black);
     source.stamped = !!layers.stamps;
     if (layers.stamps) this.addStamps(source, layers.stamps, width, height);
     source.paintVersion = -1;
@@ -1026,6 +1091,7 @@ export class Renderer {
         ...this.stampUniforms(source),
       });
       this.fullscreen();
+      this.mipmap(source.appearance.textures[0]);
       source.paintVersion = this.paintVersion;
     }
     return source;
@@ -1035,7 +1101,8 @@ export class Renderer {
   drawGolden(view: ViewEntry) {
     const source = this.appearance(view);
     this.resize(this.car!.width, this.car!.height);
-    this.bind(null);
+    const output = this.outputTarget();
+    this.bind(output);
     const image = source.appearance.textures[0];
     const size = [this.canvas.width, this.canvas.height];
     if (this.placed)
@@ -1049,6 +1116,7 @@ export class Renderer {
       });
     else this.use(this.programs.blit, { image, size });
     this.fullscreen();
+    this.present(output);
   }
 
   private resize(width: number, height: number) {
@@ -1146,7 +1214,8 @@ export class Renderer {
     const backdrops = backdropSources(car, camera.center);
     const [first, second = first] = backdrops;
     const dim = car.shadow.map((v) => 1 - v ** GAMMA);
-    this.bind(null);
+    const output = this.outputTarget();
+    this.bind(output);
     this.use(this.programs.composite, {
       points: frame.surfaces.textures[0],
       attributes: frame.surfaces.textures[1],
@@ -1175,5 +1244,6 @@ export class Renderer {
       ...(this.placed && this.sceneryUniforms(((dim[0] + dim[1] + dim[2]) / 3) * this.placed.shadow)),
     });
     this.fullscreen();
+    this.present(output);
   }
 }
