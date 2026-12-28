@@ -60,6 +60,8 @@ remaining lint warning or type error. `bun install` adds it, except when `CI` is
 
 Pushing a `v*` tag publishes a release and a Docker image. Pushing a `capture-v*` tag publishes only
 `irpaint-capture.exe`, to the release named `capture`; keep that release from being "latest".
+Match the latest application release when tagging capture (`v0.16.0` → `capture-v0.16.0`). If that capture
+version is already taken, bump the patch within the same major and minor. Never reuse a published tag.
 
 ## Product rules
 
