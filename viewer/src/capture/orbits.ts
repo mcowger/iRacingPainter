@@ -5,6 +5,9 @@ import { isDeepStrictEqual } from "node:util";
 import { zipSync } from "fflate";
 
 import type { Car } from "./cars";
+import type { CaptureDiagnostics } from "./diagnostics";
+import { sleep } from "./interrupt";
+import { capturePaints } from "./quality";
 import { decodePng, encodePng, type Picture } from "./image";
 import { encodeTga, makePaint, PAINT_NAMES, PAINT_SIZE, specMip } from "./paints";
 import {
@@ -140,8 +143,9 @@ export async function captureOrbits(options: {
   output: string;
   /** A livery TGA to capture as well, to compare previews with. */
   reference?: string;
+  debug: CaptureDiagnostics;
 }): Promise<void> {
-  const { connect, car, customer, paintRoot, output, reference } = options;
+  const { connect, car, customer, paintRoot, output, reference, debug } = options;
   await mkdir(output, { recursive: true });
   const metadata = await loadMetadata(output, car);
   const plan = planViews();
@@ -173,6 +177,7 @@ export async function captureOrbits(options: {
     })),
   );
 
+  if (!done) await writeMetadata(output, metadata);
   const viewFile = (view: string, paint: string) => join(output, view, `${paint}.png`);
   const save = (view: string, paint: string, picture: Picture) => Bun.write(viewFile(view, paint), encodePng(picture));
 
@@ -182,21 +187,22 @@ export async function captureOrbits(options: {
   await withCapturePaint(paintCar, paints.get(shots[0]!.paint)!, spec, async (install) => {
     await withPaintShop(connect, car, async (pc) => {
       // The owner's stamps may only just have been switched off.
-      await captureSwitched(pc, captureView(pc));
+      await captureSwitched(pc, await captureView(pc, debug), debug);
       let overlays: Overlays = "none";
       for (const [number, { record, dx, dy }] of plan.entries()) {
+        const { view } = record;
+        debug.context = view;
         await drag(pc, dx, dy);
         if (number < done) continue;
-        const { view } = record;
         await mkdir(join(output, view), { recursive: true });
         // The first shot is already showing from the previous view.
         const first = shots[0]!.file;
-        let shown = captureView(pc);
-        await save(view, first, shown);
+        let shown = await captureView(pc, debug);
         if (number) {
           const before = viewFile(plan[number - 1]!.record.view, first);
           if (!cameraMoved(shown, decodePng(await Bun.file(before).bytes()))) {
             // Whatever blocked the drag may also cover the previous view, so redo both.
+            debug.image("unmoved", shown);
             metadata.views.pop();
             await writeMetadata(output, metadata);
             throw new Error(
@@ -204,17 +210,33 @@ export async function captureOrbits(options: {
             );
           }
         }
-        for (const shot of shots.slice(1)) {
-          // Settle the switches before the paint, whose reload is recognized by any change.
-          if (shot.overlays !== overlays) {
-            overlays = shot.overlays;
+        const shoot = async (paint: string, file: string, state: Overlays, attempt = 1) => {
+          if (file === first && attempt === 1) return shown;
+          debug.log(`loading ${file}`);
+          if (state !== overlays) {
+            overlays = state;
             await showOverlays(pc, overlays);
-            shown = await captureSwitched(pc, shown);
+            shown = await captureSwitched(pc, shown, debug);
           }
-          await install(paints.get(shot.paint)!);
-          shown = await captureReloaded(pc, shown, shot.file);
-          await save(view, shot.file, shown);
+          await install(paints.get(paint)!);
+          if (attempt > 1) await sleep(attempt - 1);
+          shown = await captureReloaded(pc, shown, file, debug);
+          return shown;
+        };
+        // The eight decoder shots are contiguous at either end of the sequence.
+        const reverse = first !== "white";
+        const base = async () => {
+          const selected = await capturePaints(view, reverse, debug, (paint, attempt) =>
+            shoot(paint, paint, "none", attempt),
+          );
+          for (const [name, picture] of selected) await save(view, name, picture);
+        };
+        if (!reverse) await base();
+        debug.context = `${view}/extras`;
+        for (const shot of reverse ? shots.slice(0, -PAINT_NAMES.length) : shots.slice(PAINT_NAMES.length)) {
+          await save(view, shot.file, await shoot(shot.paint, shot.file, shot.overlays));
         }
+        if (reverse) await base();
         shots.reverse();
         metadata.views.push(record);
         await writeMetadata(output, metadata);

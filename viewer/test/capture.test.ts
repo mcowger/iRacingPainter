@@ -11,7 +11,9 @@ import { findCustomer } from "../src/capture/customer";
 import { changedPixels, decodePng, difference, encodePng } from "../src/capture/image";
 import { Interrupted, sleep, watchForStop } from "../src/capture/interrupt";
 import { readLine } from "../src/capture/ocr";
-import { captureReloaded } from "../src/capture/paint-shop";
+import { CaptureDiagnostics } from "../src/capture/diagnostics";
+import { capturePaints } from "../src/capture/quality";
+import { captureReloaded, captureView } from "../src/capture/paint-shop";
 import type { Pc } from "../src/capture/pc";
 import { loadMetadata, packageCapture, planViews, STAMP_NAMES } from "../src/capture/orbits";
 import { encodeTga, makePaint, PAINT_NAMES } from "../src/capture/paints";
@@ -84,6 +86,63 @@ test("waits for the repaint while reflections are still settling", async () => {
   expect(await captureReloaded(pc, view(0, 0), "black")).toBe(repainted);
 });
 
+async function debugFiles() {
+  const zip = (await readdir(folder)).find((name) => name.endsWith(".zip"))!;
+  return unzipSync(await Bun.file(join(folder, zip)).bytes());
+}
+
+test("a blank frame recovers and preserves the rejected crop and window", async () => {
+  const debug = new CaptureDiagnostics(folder, "test", "source");
+  const blank = makePaint("white", 64);
+  const good = makePaint("code0", 64);
+  const frames = [blank, good, good];
+  const pc = { capture: () => frames.shift() } as unknown as Pc;
+  expect(await captureView(pc, debug)).toBe(good);
+  debug.finish();
+  const files = await debugFiles();
+  expect(decodePng(files["setup/1-blank.png"]!)).toEqual(blank);
+  expect(decodePng(files["setup/2-window.png"]!)).toEqual(good);
+  expect(new TextDecoder().decode(files["capture.log"])).toContain("recovered after 1 retries");
+});
+
+test("a persistent blank aborts with the last rejected frame", async () => {
+  const debug = new CaptureDiagnostics(folder, "test", "source");
+  const blank = makePaint("black", 64);
+  const pc = { capture: () => blank } as unknown as Pc;
+  await expect(captureView(pc, debug)).rejects.toThrow("blank after 10 retries");
+  debug.finish(true);
+  expect(decodePng((await debugFiles())["setup/3-still-blank.png"]!)).toEqual(blank);
+}, 8000);
+
+test("a stale black paint triggers a complete retry without mixing attempts", async () => {
+  const debug = new CaptureDiagnostics(folder, "test", "source");
+  const selected = await capturePaints("orbit0_02", true, debug, async (name, attempt) =>
+    makePaint(attempt === 1 && name === "black" ? "white" : name, 512),
+  );
+  debug.finish();
+  expect(selected.get("black")!.data[0]).toBe(0);
+  const files = await debugFiles();
+  const rejected = Object.keys(files).find((name) => name.endsWith("-black.png"))!;
+  expect(decodePng(files[rejected]!).data[0]).toBe(255);
+  const log = new TextDecoder().decode(files["capture.log"]);
+  expect(log).toContain("orbit0_02/attempt-2");
+  expect(log).toContain("accepted");
+  expect(log).not.toContain("attempt-3");
+});
+
+test("three poor decodes keep the complete set with the most fitted cells", async () => {
+  const debug = new CaptureDiagnostics(folder, "test", "source");
+  const selected = await capturePaints("orbit0_03", false, debug, async (name, attempt) => {
+    const picture = makePaint(name, 512);
+    if (name === "black") picture.data.fill(255, attempt === 2 ? 512 * 12 * 3 : 0);
+    return picture;
+  });
+  debug.finish();
+  expect(selected.get("black")!.data[0]).toBe(0);
+  const log = new TextDecoder().decode((await debugFiles())["capture.log"]);
+  expect(log).toContain("keeping attempt 2");
+  expect(log).toContain("orbit0_03/attempt-3");
+});
 test("OCR reads the Paint Shop title", async () => {
   const picture = decodePng(await Bun.file(join(import.meta.dir, "../src/capture/self-test.png")).bytes());
   expect(await readLine(picture)).toBe("Paint Shop");

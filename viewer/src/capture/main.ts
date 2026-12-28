@@ -12,6 +12,7 @@ import { findCustomer } from "./customer";
 import { decodePng } from "./image";
 import { Interrupted, sleep, stopRaised, watchForStop } from "./interrupt";
 import { readLine } from "./ocr";
+import { CaptureDiagnostics } from "./diagnostics";
 import { captureOrbits, packageCapture } from "./orbits";
 import {
   CarNotFound,
@@ -275,7 +276,15 @@ async function run(args: Options): Promise<void> {
       await captureSpecs(capture);
       return { output, archive: undefined };
     }
-    await captureOrbits({ ...capture, reference: args.reference });
+    const debug = new CaptureDiagnostics(system.desktop(), car.paintDir, VERSION);
+    try {
+      await captureOrbits({ ...capture, reference: args.reference, debug });
+    } catch (error) {
+      debug.log(`capture failed: ${(error as Error).message}`);
+      debug.finish(true);
+      throw error;
+    }
+    debug.finish();
     return { output, archive: await packageCapture(output, car.paintDir, system.desktop(), VERSION) };
   });
 

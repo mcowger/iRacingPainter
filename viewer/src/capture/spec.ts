@@ -89,7 +89,7 @@ export async function captureSpecs(options: {
             if (taken.every(Boolean)) continue;
             await installSpec(mip);
             await sleep(SPEC_RELOAD);
-            let shown = captureView(pc);
+            let shown = await captureView(pc);
             // Red is on screen after the previous spec map, so white comes first.
             for (const { path, shot, paint } of shots) {
               await installPaint(path);

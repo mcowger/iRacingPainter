@@ -326,6 +326,8 @@ The default is 50 views in five rings:
 - If the output directory (`--output`, by default `Documents\irpaint-captures\<paint folder>`) already has captures, the views in it are kept and only the missing ones are added. It must hold the same car, captured with the same settings and rings.
 - `--reference <livery.tga>` also captures a real livery in all three stamp states for comparison. These pictures aren't used to build the model.
 - `--check` only selects the car and checks the layout.
+- Capture checks each view before moving the camera. If it can't read the stripes reliably, it tries twice more and keeps the best set. Blank frames get up to 10 retries.
+- If a frame goes blank or a view needs another attempt, look for `irpaint-<car>-debug-<timestamp>.zip` on your desktop. It contains the capture log and rejected pictures, which can include the whole Paint Shop window. Check the pictures before sharing the ZIP.
 - Capture uses a uniform spec map. It captures the base paint without stamps, then repeats white and black with stamps alone and with stamps and driver names together. It restores the switches and your paint and spec files (`.tga` and `.mip`) afterward, including after errors.
 - To restart an unfinished capture made before separate stamp layers, use `--output` with a new folder.
 

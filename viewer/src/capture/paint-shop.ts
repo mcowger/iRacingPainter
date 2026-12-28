@@ -1,5 +1,6 @@
 // Operating iRacing's Paint Shop by screen position and by reading its text.
 import { nameKey, sameCar } from "./cars";
+import type { CaptureDiagnostics } from "./diagnostics";
 import { changedPixels, difference, encodePng, isBlank, isToggleOn, luminance, type Picture } from "./image";
 import { sleep } from "./interrupt";
 import { readLine } from "./ocr";
@@ -86,24 +87,45 @@ export async function drag(pc: Pc, dx: number, dy: number): Promise<void> {
   await sleep(1.2);
 }
 
-export function captureView(pc: Pc): Picture {
-  const picture = pc.capture(CAR_VIEW);
-  if (isBlank(picture)) throw new Error("the captured car view is blank");
-  return picture;
+export async function captureView(pc: Pc, debug?: CaptureDiagnostics): Promise<Picture> {
+  const start = performance.now();
+  let picture = pc.capture(CAR_VIEW);
+  if (!isBlank(picture)) return picture;
+  debug?.log("blank car view; retrying");
+  debug?.image("blank", picture);
+  debug?.image("window", pc.capture(REFERENCE_WINDOW));
+  for (let retry = 1; retry <= 10; retry++) {
+    await sleep(0.5);
+    picture = pc.capture(CAR_VIEW);
+    if (!isBlank(picture)) {
+      debug?.log(`recovered after ${retry} retries in ${Math.round(performance.now() - start)} ms`);
+      return picture;
+    }
+  }
+  debug?.image("still-blank", picture);
+  throw new Error("the captured car view is blank after 10 retries");
 }
 
 /** The view once it differs from previous and has stopped changing. */
-export async function captureReloaded(pc: Pc, previous: Picture, name: string): Promise<Picture> {
+export async function captureReloaded(
+  pc: Pc,
+  previous: Picture,
+  name: string,
+  debug?: CaptureDiagnostics,
+): Promise<Picture> {
   const start = performance.now();
-  let last = captureView(pc);
+  let last = await captureView(pc, debug);
   while (performance.now() - start < RELOAD_TIMEOUT * 1000) {
     await sleep(0.7);
-    const picture = captureView(pc);
-    if (changedPixels(picture, previous, REPAINT_LEVEL) >= REPAINTED_PIXELS && difference(picture, last) < SETTLED) {
+    const picture = await captureView(pc, debug);
+    const changed = changedPixels(picture, previous, REPAINT_LEVEL);
+    if (changed >= REPAINTED_PIXELS && difference(picture, last) < SETTLED) {
+      debug?.log(`${name}: ${changed} changed pixels in ${Math.round(performance.now() - start)} ms`);
       return picture;
     }
     last = picture;
   }
+  debug?.image(`${name}-timeout`, last);
   throw new Error(`Paint Shop did not show the new paint for ${name}`);
 }
 
@@ -252,12 +274,12 @@ export async function showOverlays(pc: Pc, overlays: Overlays): Promise<void> {
  * The view once it has stopped changing after the stamp switches. Not every view shows the
  * lettering, so one that stays like previous is accepted after SWITCH_SETTLE.
  */
-export async function captureSwitched(pc: Pc, previous: Picture): Promise<Picture> {
+export async function captureSwitched(pc: Pc, previous: Picture, debug?: CaptureDiagnostics): Promise<Picture> {
   const start = performance.now();
-  let last = captureView(pc);
+  let last = await captureView(pc, debug);
   while (performance.now() - start < RELOAD_TIMEOUT * 1000) {
     await sleep(0.7);
-    const picture = captureView(pc);
+    const picture = await captureView(pc, debug);
     const elapsed = (performance.now() - start) / 1000;
     if (
       difference(picture, last) < SETTLED &&
@@ -267,6 +289,7 @@ export async function captureSwitched(pc: Pc, previous: Picture): Promise<Pictur
     }
     last = picture;
   }
+  debug?.image("switch-timeout", last);
   throw new Error("the car view did not settle after switching stamps");
 }
 
