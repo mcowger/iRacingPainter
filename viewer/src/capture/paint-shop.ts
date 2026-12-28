@@ -29,7 +29,11 @@ const MODEL_LOAD = 10; // seconds for the 3D view to show a newly selected car
 const SEARCH_ATTEMPTS = 20;
 export const ZOOM_OUT_TICKS = 3;
 const CHANGED = 1.0; // mean RGB levels; captures of an unchanged view differ by about 0.4
-const CHANGED_PIXELS = 50; // a tiny car can repaint too few pixels to move the mean above CHANGED
+// A tiny car can repaint too few pixels to move the mean above CHANGED, so reloads count strongly changed
+// pixels. Reflections settling after a drag reach about 1600; the smallest car's repaint is about 3500.
+const REPAINT_LEVEL = 48;
+const REPAINTED_PIXELS = 2500;
+const SWITCHED_PIXELS = 50; // lettering covers far less than a repaint
 const SETTLED = 0.8;
 const RELOAD_TIMEOUT = 30;
 const SWITCH_SETTLE = 4; // seconds to wait for a stamp switch that this view may not show
@@ -95,7 +99,7 @@ export async function captureReloaded(pc: Pc, previous: Picture, name: string): 
   while (performance.now() - start < RELOAD_TIMEOUT * 1000) {
     await sleep(0.7);
     const picture = captureView(pc);
-    if (changedPixels(picture, previous) >= CHANGED_PIXELS && difference(picture, last) < SETTLED) {
+    if (changedPixels(picture, previous, REPAINT_LEVEL) >= REPAINTED_PIXELS && difference(picture, last) < SETTLED) {
       return picture;
     }
     last = picture;
@@ -257,7 +261,7 @@ export async function captureSwitched(pc: Pc, previous: Picture): Promise<Pictur
     const elapsed = (performance.now() - start) / 1000;
     if (
       difference(picture, last) < SETTLED &&
-      (elapsed >= SWITCH_SETTLE || (elapsed >= 1.4 && changedPixels(picture, previous) >= CHANGED_PIXELS))
+      (elapsed >= SWITCH_SETTLE || (elapsed >= 1.4 && changedPixels(picture, previous) >= SWITCHED_PIXELS))
     ) {
       return picture;
     }

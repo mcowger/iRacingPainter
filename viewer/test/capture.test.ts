@@ -11,6 +11,8 @@ import { findCustomer } from "../src/capture/customer";
 import { changedPixels, decodePng, difference, encodePng } from "../src/capture/image";
 import { Interrupted, sleep, watchForStop } from "../src/capture/interrupt";
 import { readLine } from "../src/capture/ocr";
+import { captureReloaded } from "../src/capture/paint-shop";
+import type { Pc } from "../src/capture/pc";
 import { loadMetadata, packageCapture, planViews, STAMP_NAMES } from "../src/capture/orbits";
 import { encodeTga, makePaint, PAINT_NAMES } from "../src/capture/paints";
 import { withCapturePaint, withTemporaryPaint } from "../src/capture/temporary-paint";
@@ -66,6 +68,20 @@ test("a small repainted patch counts as a change even when the whole-view mean i
   for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) after.data[(y * 100 + x) * 3] = 50;
   expect(difference(after, before)).toBeLessThan(1);
   expect(changedPixels(after, before)).toBe(25);
+});
+
+test("waits for the repaint while reflections are still settling", async () => {
+  const view = (changed: number, level: number) => {
+    const picture = { width: 200, height: 100, data: new Uint8Array(200 * 100 * 3) };
+    picture.data.fill(level, 0, changed * 3);
+    return picture;
+  };
+  // As much as a stale Cadillac view changed, then as little as the smallest car repaints.
+  const stale = view(1600, 100);
+  const repainted = view(3500, 200);
+  const frames = [stale, stale, repainted, repainted];
+  const pc = { capture: () => frames.shift() ?? repainted } as unknown as Pc;
+  expect(await captureReloaded(pc, view(0, 0), "black")).toBe(repainted);
 });
 
 test("OCR reads the Paint Shop title", async () => {
