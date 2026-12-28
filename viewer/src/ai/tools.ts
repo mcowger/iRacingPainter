@@ -8,13 +8,12 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import type { AssistantImages, ImagesContext, ImagesOptions } from "@earendil-works/pi-ai";
 import { createReadToolDefinition, type ToolDefinition, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { decodeImage, encodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
-import type { Rgb } from "../core/rgb.ts";
 import { CENTRE, MAX_ZOOM } from "../core/scene.ts";
 import type { Engine, EngineEnv } from "../livery/types.ts";
 import type { ProjectEvent } from "./api.ts";
-import { collage, differences, trace } from "./artwork.ts";
+import { collage, type Crop, differences, imageColours, trace, traceFile, cropped } from "./artwork.ts";
 import { forModel, imageContent, imageType, MAX_PIXELS } from "./images.ts";
-import { editImage, MAX_EDIT_SIDE, type Operation, OPERATIONS } from "./imaging.ts";
+import { editImage, type Operation, OPERATIONS, OPERATIONS_HELP } from "./imaging.ts";
 import { CATEGORIES, type FontQuery, type Lettering, lettering, searchFonts } from "./lettering.ts";
 import { type Meta, type Projects, readJson, writeJson } from "./projects.ts";
 import { download, pageText, search } from "./web.ts";
@@ -28,14 +27,6 @@ export interface ToolDeps {
   /** Set when the user picked an image model; without it there is no generate_image tool. */
   generateImages?: (context: ImagesContext, options: ImagesOptions) => Promise<AssistantImages>;
   emit: (event: ProjectEvent) => void;
-}
-
-/** Fractions of the image, from its top left. */
-interface Crop {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
 }
 
 const VIEW_WIDTH = 1600;
@@ -79,49 +70,6 @@ const data = (value: object) => ({
   structuredContent: value as never,
   details: { images: [] as string[] },
 });
-
-function cropped({ width, height, data }: Rgb, crop?: Crop): Rgb {
-  if (!crop) return { width, height, data };
-  const x = Math.min(width - 1, Math.floor(crop.left * width));
-  const y = Math.min(height - 1, Math.floor(crop.top * height));
-  const w = Math.max(1, Math.min(width - x, Math.round(crop.width * width)));
-  const h = Math.max(1, Math.min(height - y, Math.round(crop.height * height)));
-  const out = new Uint8Array(w * h * 3);
-  for (let row = 0; row < h; row++) {
-    const at = ((y + row) * width + x) * 3;
-    out.set(data.subarray(at, at + w * 3), row * w * 3);
-  }
-  return { width: w, height: h, data: out };
-}
-
-/** The most common colours, counted in coarse bins and reported as each bin's mean. */
-function dominantColours({ width, height, data }: Rgb, count: number) {
-  const bins = new Map<number, [number, number, number, number]>(); // texels, r, g, b
-  for (let i = 0; i < width * height * 3; i += 3) {
-    const key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
-    let bin = bins.get(key);
-    if (!bin) bins.set(key, (bin = [0, 0, 0, 0]));
-    bin[0]++;
-    bin[1] += data[i];
-    bin[2] += data[i + 1];
-    bin[3] += data[i + 2];
-  }
-  return [...bins.values()]
-    .sort((a, b) => b[0] - a[0])
-    .slice(0, count)
-    .map(([n, ...sum]) => ({
-      hex:
-        "#" +
-        sum
-          .map((s) =>
-            Math.round(s / n)
-              .toString(16)
-              .padStart(2, "0"),
-          )
-          .join(""),
-      share: Math.round((n / (width * height)) * 1000) / 1000,
-    }));
-}
 
 export function liveryTools(deps: ToolDeps): ToolDefinition[] {
   const { meta, projects, engine, env, searchKey, generateImages, emit } = deps;
@@ -379,11 +327,7 @@ export function liveryTools(deps: ToolDeps): ToolDefinition[] {
       execute: async (_id, params) => {
         const { path, crop, count = 8 } = params as { path: string; crop?: Crop; count?: number };
         const image = await load(path);
-        return data({
-          width: image.width,
-          height: image.height,
-          colours: dominantColours(cropped(image, crop), count),
-        });
+        return data(imageColours(image, count, crop));
       },
     },
     {
@@ -598,12 +542,7 @@ export function liveryTools(deps: ToolDeps): ToolDefinition[] {
       ),
       execute: async (_id, params) => {
         const { path, name, crop, colors = 8 } = params as { path: string; name: string; crop?: Crop; colors?: number };
-        // Cropping and TGA decoding drop transparency, so a whole image of another kind is traced as it is.
-        const bytes =
-          crop || /\.tga$/i.test(path)
-            ? await encodeImage(cropped(await load(path), crop), ".png")
-            : await Bun.file(resolve(dir, path)).bytes();
-        return saveOutlines(name, await trace(bytes, colors));
+        return saveOutlines(name, await traceFile(resolve(dir, path), colors, crop));
       },
     },
     {
@@ -666,13 +605,7 @@ export function liveryTools(deps: ToolDeps): ToolDefinition[] {
       exposure: "model-only",
       description:
         "ImageMagick-style edits, applied in order to a copy and saved as exports/<name>.png, which design.ts " +
-        "can load and the user can save. Operations and their fields: crop (left, top, width, height as fractions); " +
-        `resize (width and/or height in pixels up to ${MAX_EDIT_SIDE}, keeping shape unless stretch); rotate (degrees); ` +
-        "flip_horizontal; flip_vertical; trim; blur and sharpen (sigma, radius); brightness_contrast (brightness, " +
-        "contrast, -100 to 100); modulate (brightness, saturation, hue in percent, 100 unchanged); grayscale; negate; " +
-        "posterize (levels); remove_background (fuzz percent: clears what connects to the corners); make_transparent " +
-        "(color, fuzz); replace_color (color, to, fuzz); flatten (color behind transparency); opacity (0 to 1); " +
-        "composite (path of an image laid on top; left, top, width as fractions).",
+        `can load and the user can save. ${OPERATIONS_HELP}`,
       parameters: object(
         {
           path: string(`Image file (${PAINT_EXTENSIONS.join(" ")})`),

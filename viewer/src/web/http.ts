@@ -11,6 +11,15 @@ export class HttpError extends Error {
   }
 }
 
+/** Refuse other sites' pages. */
+export function guard(request: Request, url: URL) {
+  const origin = request.headers.get("origin");
+  if (origin === null) return;
+  const from = URL.parse(origin);
+  if (!from || from.host !== URL.parse(`${from.protocol}//${request.headers.get("host") ?? url.host}`)?.host)
+    throw new HttpError(403, "cross-origin request");
+}
+
 export function compressed(bytes: Uint8Array, headers: Record<string, string> = {}): Response {
   return new Response(Bun.gzipSync(bytes as Uint8Array<ArrayBuffer>, { level: 1 }), {
     headers: { "content-type": "application/octet-stream", "content-encoding": "gzip", ...headers },

@@ -83,7 +83,7 @@ Cars are captured on the iRacing PC by `irpaint-capture.exe` ([`viewer/src/captu
 | `bun run bake`, `bake:full` | Package the cars for the [compiled CLI and web viewer](#packaged-viewer-cli-and-web) ([`viewer/src/bake`](viewer/src/bake)) | no |
 | `bun run spec-fit` | Fit the viewer's spec map shading to `--spec` captures ([`viewer/src/spec-fit`](viewer/src/spec-fit)) | no |
 
-## Packaged viewer: CLI and web
+## Packaged viewer: CLI, web and MCP
 
 `cd viewer && bun install && bun run compile` makes `dist/irpaint`, which does not need iRacing:
 
@@ -91,8 +91,10 @@ Cars are captured on the iRacing PC by `irpaint-capture.exe` ([`viewer/src/captu
 |---|---|
 | `irpaint render` and friends | command-line renderer (no GPU needed) |
 | `irpaint --web` | web server with a live 3D preview (needs WebGL2 in the browser) |
+| `irpaint --mcp` | MCP server for external agents, without the web viewer |
+| `irpaint --web --mcp` | web viewer and MCP on the same port |
 
-Both read `dist/cars.irpack`. With the captures, `bun run cars` rebuilds it and `captures/cars-full.irpack`.
+All modes read `dist/cars.irpack`. With the captures, `bun run cars` rebuilds it and `captures/cars-full.irpack`.
 
 `irpaint download` puts `cars.irpack` in `%LOCALAPPDATA%\irpaint` on Windows, and in `$XDG_DATA_HOME/irpaint` (default `~/.local/share/irpaint`) on macOS and Linux. The program looks there first, then beside itself; `--data` or `IRPAINT_DATA` points elsewhere. A released program gets the file from its own release, and one built from source gets the latest. `IRPAINT_DATA_URL` downloads from somewhere else.
 
@@ -171,6 +173,22 @@ In a desktop-width browser, the web page can have an AI agent design a paint: de
 - The agent can fetch web pages and pictures from URLs, such as inspiration you link to. It can reach anything the machine running irpaint can, including your local network.
 - The agent can set lettering in [Google Fonts](https://fonts.google.com) (downloaded when first used), edit images, trace artwork to SVG, compare images and put together a design collage; the chat offers these files to save.
 - Projects, keys and settings are kept in the folder of the data file (`--ai-dir` or `IRPAINT_AI_DIR` changes it). Your own [pi skills](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) go in `skills/` there.
+
+### MCP for external agents
+
+Run `irpaint --mcp` and connect a Streamable HTTP client to the printed URL (default `http://127.0.0.1:3000/api/ai/mcp`). Add `--web` to serve the viewer on the same port. `--web` alone leaves MCP off. No model, API key or irpaint project is needed.
+
+**Only allow trusted clients.** The server has no login. `build_paint` runs TypeScript with the server user's permissions. The workspace root limits tool paths, but it doesn't sandbox a design.
+
+Start irpaint in the folder the agent works in, or set `IRPAINT_MCP_ROOT` to that folder. This is independent of the web viewer's `--root`. In Docker, mount the shared folder and set `IRPAINT_MCP_ROOT` to its path inside the container. Pass relative paths without symlinks. Output files replace existing files of the same name.
+
+1. Read `irpaint://skills/livery-design`. Call `list_cars` for IDs and `describe_car` for measurements and template layers. The same data is available at `irpaint://cars` and `irpaint://cars/{car}`.
+2. Write `design.ts` with your own file tools. Call `build_paint` with `{"car":"<car ID>","design":"design.ts","output":"build"}`. It returns previews and writes `car.tga`, `car_spec.tga`, `report.json` and `previews/` under `build/`. Use another output folder to keep the previous build.
+3. Inspect any paint with `render_paint` or `ortho_view`. For example, call `render_paint` with `{"car":"<car ID>","paint":"build/car.tga","spec":"build/car_spec.tga","views":["front"],"output":"front.png"}`.
+
+Artwork tools: `image_colors`, `diff_images`, `trace_image`, `edit_image`, `search_fonts`, `text_to_shapes` and `export_collage`. The agent manages its own files and history.
+
+The server also offers `design_livery`, `refine_livery` and `review_livery` prompts and references under `irpaint://reference/` (`design-api`, `coordinates`, `spec-maps`, `cameras`).
 
 ### Backgrounds
 

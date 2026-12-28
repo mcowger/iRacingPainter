@@ -273,6 +273,7 @@ describe.skipIf(!existsSync(data))("with the data file", () => {
     try {
       const { value } = await child.stdout.getReader().read();
       const origin = new TextDecoder().decode(value).match(/http:\/\/[\d.]+:\d+/)![0];
+      expect((await fetch(`${origin}/api/ai/mcp`, { method: "POST" })).status).toBe(404);
       const listing = async () => (await fetch(`${origin}/api/cars`)).json();
       expect((await listing()).missing.url).toBe(`${host.url}cars.irpack`);
       expect((await fetch(`${origin}/api/download`, { method: "POST" })).status).toBe(403);

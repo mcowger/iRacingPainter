@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/** irpaint --web: live 3D previews of paint files in the browser. */
+/** HTTP server for the web viewer and MCP. */
 import { accessSync, constants, type Dirent, existsSync, type Stats, unwatchFile, watchFile } from "node:fs";
 import { mkdir, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
@@ -26,12 +26,17 @@ import { type Car, Pack } from "../core/pack.ts";
 import { presets } from "../core/presets.ts";
 import { builtAt } from "./built.ts" with { type: "macro" };
 import type { Ai } from "../ai/routes.ts";
-import { compressed, HttpError, pixels, specPixels } from "./http.ts";
+import { compressed, guard, HttpError, pixels, specPixels } from "./http.ts";
 import index from "./index.html";
 
-const HELP = `irpaint --web - live 3D previews of iRacing paints in the browser
+const HELP = `irpaint HTTP server
 
-Usage: irpaint --web [options]
+Usage: irpaint --web [--mcp] [options]
+       irpaint --mcp [options]
+
+      --web           live 3D previews in the browser
+      --mcp           Streamable HTTP at /api/ai/mcp (workspace: IRPAINT_MCP_ROOT or current folder)
+                      Only allow trusted clients. Designs run with your permissions.
 
   -r, --root <dir>    folder whose paint files may be opened; repeat for several (default: .)
       --data <file>   data file (default: IRPAINT_DATA, or cars.irpack in your data folder);
@@ -60,7 +65,8 @@ const CAR_FOLDERS = new Set(Object.values(carPaths.cars));
 
 const { values } = parseArgs({
   options: {
-    web: { type: "boolean" }, // how irpaint chose this server
+    web: { type: "boolean" },
+    mcp: { type: "boolean" },
     root: { type: "string", short: "r", multiple: true },
     data: { type: "string" },
     "detailed-data": { type: "string" },
@@ -84,7 +90,7 @@ const port = Number(values.port);
 if (!Number.isInteger(port) || port < 0 || port > 65535) fail("--port must be a number from 0 to 65535");
 const host = values.host!;
 const roots = await Promise.all(
-  (values.root ?? ["."]).map((r) => realpath(r).catch(() => fail(`no such folder: ${r}`))),
+  ((values.web && values.root) || ["."]).map((r) => realpath(r).catch(() => fail(`no such folder: ${r}`))),
 );
 /** A data file that the page may download or replace while the server runs. */
 interface Slot {
@@ -457,6 +463,26 @@ async function api(request: Request, url: URL): Promise<Response> {
 const aiDir = resolve(values["ai-dir"] || process.env.IRPAINT_AI_DIR || dirname(downloadTarget(values.data)));
 let ai: Promise<Ai> | undefined;
 
+function engineEnv(cache: string) {
+  if (!data.pack) throw new HttpError(503, "the car data has not been downloaded yet");
+  return { pack: data.path, detailed: detailed.pack && detailed.path, cache };
+}
+
+async function mcp(request: Request, url: URL) {
+  guard(request, url);
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
+  const [{ handleMcp }, engine] = await Promise.all([import("../ai/mcp/server.ts"), import("../livery/index.ts")]);
+  return handleMcp(request, {
+    engine,
+    env: () => engineEnv(join(aiDir, "cache")),
+    cars() {
+      const cars = new Map<string, string>();
+      for (const { pack } of [data, detailed]) for (const { info } of pack?.cars ?? []) cars.set(info.id, info.name);
+      return Array.from(cars, ([id, name]) => ({ id, name }));
+    },
+  });
+}
+
 /** AI mode, loaded and its folders made when the page first asks for it. */
 function aiRoutes() {
   return (ai ??= (async () => {
@@ -464,10 +490,7 @@ function aiRoutes() {
     const created = await createAi({
       dir: aiDir,
       engine,
-      env: (cache) => {
-        if (!data.pack) throw new HttpError(503, "the car data has not been downloaded yet");
-        return { pack: data.path, detailed: detailed.pack && detailed.path, cache };
-      },
+      env: engineEnv,
       hasCar: (id) => !!holding(id)?.cars.some((c) => c.info.id === id),
     });
     // Commands the agent started run in their own process groups, so they have to be stopped by hand.
@@ -482,16 +505,19 @@ function aiRoutes() {
   }));
 }
 
+const MCP_PATH = "/api/ai/mcp";
+const notFound = () => new Response("not found", { status: 404 });
+
 const server = Bun.serve({
   hostname: host,
   port,
   idleTimeout: 60,
   maxRequestBodySize: MAX_UPLOAD,
   // Under --watch, also rebuild and reload the page when its files change. Host names are limited as for the API below.
-  development: WATCHING && { console: true, allowedHosts: LOOPBACK.includes(host) ? [] : true },
+  development: !!values.web && WATCHING && { console: true, allowedHosts: LOOPBACK.includes(host) ? [] : true },
   routes: {
-    "/": index,
-    "/api/*": async (request) => {
+    "/": values.web ? index : notFound,
+    "/api/*": async (request, server) => {
       const url = new URL(request.url);
       try {
         // A web page elsewhere must not reach a local server through a DNS name it controls.
@@ -499,6 +525,12 @@ const server = Bun.serve({
         const name = url.hostname.replace(/^\[|\]$/g, "");
         if (LOOPBACK.includes(host) && !LOOPBACK.includes(name) && !name.endsWith(".localhost"))
           throw new HttpError(403, "unexpected Host header");
+        if (url.pathname === MCP_PATH) {
+          if (!values.mcp) return notFound();
+          server.timeout(request, 0);
+          return await mcp(request, url);
+        }
+        if (!values.web && url.pathname !== "/api/health") return notFound();
         if (url.pathname.startsWith("/api/ai/")) return await (await aiRoutes()).handle(request, url);
         return await api(request, url);
       } catch (error) {
@@ -508,18 +540,26 @@ const server = Bun.serve({
       }
     },
   },
-  fetch: () => new Response("not found", { status: 404 }),
+  fetch: notFound,
 });
 
-console.log(`irpaint web on http://${host.includes(":") ? `[${host}]` : host}:${server.port}/`);
-console.log(`paint files are read from: ${roots.join(", ")}`);
-console.log(`uploaded paints can be saved to: ${uploads}`);
-if (!data.pack) console.log('no car data yet: open the page to download it, or run "irpaint download"');
-if (!LOOPBACK.includes(host))
+const origin = `http://${host.includes(":") ? `[${host}]` : host}:${server.port}`;
+if (values.web) {
+  console.log(`irpaint web on ${origin}/`);
+  console.log(`paint files are read from: ${roots.join(", ")}`);
+  console.log(`uploaded paints can be saved to: ${uploads}`);
+}
+if (values.mcp) console.log(`irpaint MCP on ${origin}${MCP_PATH}`);
+if (!data.pack)
   console.log(
-    "warning: anyone who can reach this port can view the images under those folders, and save and delete uploads",
+    values.web
+      ? 'no car data yet: open the page to download it, or run "irpaint download"'
+      : 'no car data yet: run "irpaint download" and restart the server',
   );
-if (!LOOPBACK.includes(host))
-  console.log(
-    "warning: anyone who can reach this port can also run commands as this user and spend your model credit (AI mode)",
-  );
+if (!LOOPBACK.includes(host)) {
+  if (values.web)
+    console.log(
+      "warning: anyone who can reach this port can view the images under those folders, save and delete uploads and spend your model credit (AI mode)",
+    );
+  console.log("warning: anyone who can reach this port can run designs with your permissions");
+}

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --watch src/web/server.ts --data ../dist/cars.irpack --root ..",
+    "dev": "bun --watch src/web/server.ts --web --data ../dist/cars.irpack --root ..",
     "bake": "bun src/bake/main.ts .stage --data ../dist/cars.irpack",
     "pack": "bun pack.ts .stage ../dist/cars.irpack",
     "bake:full": "bun src/bake/main.ts .stage-full --data ../captures/cars-full.irpack --screenshots",
@@ -26,6 +26,7 @@
     "@earendil-works/pi-coding-agent": "1.11.0",
     "@imagemagick/magick-wasm": "^0.0.47",
     "@lunapaint/tga-codec": "^0.2.0",
+    "@modelcontextprotocol/sdk": "^1.26.0",
     "ag-psd": "^34.2.8",
     "clipper-lib": "^6.4.2",
     "fast-png": "^8.0.0",
@@ -34,7 +35,8 @@
     "node-html-markdown": "2.0.0",
     "opentype.js": "^2.0.2",
     "pixelmatch": "^8.0.0",
-    "quickjs-wasi": "3.6.2"
+    "quickjs-wasi": "3.6.2",
+    "zod": "^4"
   },
   "devDependencies": {
     "@nut-tree-fork/libnut-win32": "2.7.5",

@@ -2,7 +2,7 @@
 import { mkdir } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import type { Engine, EngineEnv } from "../livery/types.ts";
-import { HttpError, pixels, specPixels } from "../web/http.ts";
+import { guard, HttpError, pixels, specPixels } from "../web/http.ts";
 import { Agents } from "./agent.ts";
 import type { Project, ProjectSummary } from "./api.ts";
 import { Models } from "./models.ts";
@@ -25,15 +25,6 @@ export interface AiOptions {
   hasCar: (id: string) => boolean;
   stallMs?: number; // abort a reply that goes silent for this long
   imageTimeoutMs?: number; // give up on an image request after this long
-}
-
-/** Refuse other sites' pages. */
-function guard(request: Request, url: URL) {
-  const origin = request.headers.get("origin");
-  if (origin === null) return;
-  const from = URL.parse(origin);
-  if (!from || from.host !== URL.parse(`${from.protocol}//${request.headers.get("host") ?? url.host}`)?.host)
-    throw new HttpError(403, "cross-origin request");
 }
 
 function events(request: Request, watch: (send: (data: unknown) => void) => () => void): Response {

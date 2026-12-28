@@ -27,6 +27,7 @@ const HELP = `irpaint - preview iRacing paints on captured cars, without iRacing
 
 Usage:
   irpaint --web [options]                 live 3D previews in the browser; "irpaint --web --help" for options
+  irpaint --mcp [options]                 Streamable HTTP for external agents; add --web to serve both
   irpaint download                        get the car data file (cars.irpack) from GitHub
   irpaint download --detailed             get cars-full.irpack, with GitHub access to the captures
   irpaint cars                            list the cars in the data file
@@ -354,10 +355,10 @@ async function main() {
 }
 
 try {
-  // A child process running a design for the web page; not a command.
+  // A child process running a design; not a command.
   if (process.env.IRPAINT_DESIGN_WORKER) await (await import("../livery/worker.ts")).runWorker();
-  // The web server reads its own options.
-  else if (process.argv.includes("--web")) await import("../web/server.ts");
+  // Importing the server parses its flags and starts listening, so CLI commands must not load it.
+  else if (process.argv.includes("--web") || process.argv.includes("--mcp")) await import("../web/server.ts");
   else await main();
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);

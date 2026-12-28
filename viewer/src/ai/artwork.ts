@@ -14,6 +14,14 @@ const DIFF_COLOUR: [number, number, number] = [255, 0, 255];
 
 type Point = [number, number];
 
+/** Fractions of the image, from its top left. */
+export interface Crop {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 interface Segment {
   type: "L" | "Q";
   x1: number;
@@ -44,6 +52,14 @@ export interface Outline {
   holes: Point[][];
 }
 
+export interface VectorArtwork {
+  svg: string;
+  width: number;
+  height: number;
+  shapes: Outline[];
+  preview: Rgb;
+}
+
 const tracer = ImageTracer as unknown as {
   imagedataToTracedata(image: object, options: object): TraceData;
   getsvgstring(traced: TraceData, options: object): string;
@@ -72,7 +88,7 @@ const area = (points: Point[]) =>
   ) / 2;
 
 /** Trace a bitmap into an SVG, its outlines as polygons (largest first) and a picture of them. */
-export async function trace(bytes: Uint8Array, colors: number) {
+export async function trace(bytes: Uint8Array, colors: number): Promise<VectorArtwork> {
   const source = new Bun.Image(bytes as Uint8Array<ArrayBuffer>).resize(TRACE_SIDE, TRACE_SIDE, {
     fit: "inside",
     withoutEnlargement: true,
@@ -184,4 +200,60 @@ export async function collage(images: Rgb[], columns = Math.ceil(Math.sqrt(image
       data.set(fitted.data.subarray(y * fitted.width * 3, (y + 1) * fitted.width * 3), ((top + y) * width + left) * 3);
   }
   return { width, height, data };
+}
+
+export function cropped({ width, height, data }: Rgb, crop?: Crop): Rgb {
+  if (!crop) return { width, height, data };
+  const x = Math.min(width - 1, Math.floor(crop.left * width));
+  const y = Math.min(height - 1, Math.floor(crop.top * height));
+  const w = Math.max(1, Math.min(width - x, Math.round(crop.width * width)));
+  const h = Math.max(1, Math.min(height - y, Math.round(crop.height * height)));
+  const out = new Uint8Array(w * h * 3);
+  for (let row = 0; row < h; row++) {
+    const at = ((y + row) * width + x) * 3;
+    out.set(data.subarray(at, at + w * 3), row * w * 3);
+  }
+  return { width: w, height: h, data: out };
+}
+
+/** The most common colours, counted in coarse bins and reported as each bin's mean. */
+function dominantColours({ width, height, data }: Rgb, count: number) {
+  const bins = new Map<number, [number, number, number, number]>(); // texels, r, g, b
+  for (let i = 0; i < width * height * 3; i += 3) {
+    const key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
+    let bin = bins.get(key);
+    if (!bin) bins.set(key, (bin = [0, 0, 0, 0]));
+    bin[0]++;
+    bin[1] += data[i];
+    bin[2] += data[i + 1];
+    bin[3] += data[i + 2];
+  }
+  return [...bins.values()]
+    .sort((a, b) => b[0] - a[0])
+    .slice(0, count)
+    .map(([n, ...sum]) => ({
+      hex:
+        "#" +
+        sum
+          .map((s) =>
+            Math.round(s / n)
+              .toString(16)
+              .padStart(2, "0"),
+          )
+          .join(""),
+      share: Math.round((n / (width * height)) * 1000) / 1000,
+    }));
+}
+
+/** An image's size, with the dominant colours of it or of a part of it. */
+export function imageColours(image: Rgb, count: number, crop?: Crop) {
+  return { width: image.width, height: image.height, colours: dominantColours(cropped(image, crop), count) };
+}
+
+/** Trace an image file, or a part of it. */
+export async function traceFile(path: string, colors: number, crop?: Crop) {
+  const bytes = await Bun.file(path).bytes();
+  // Cropping and TGA decoding drop transparency, so a whole image of another kind is traced as it is.
+  const whole = !crop && !/\.tga$/i.test(path);
+  return trace(whole ? bytes : await encodeImage(cropped(await decodeImage(bytes), crop), ".png"), colors);
 }

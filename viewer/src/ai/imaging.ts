@@ -142,6 +142,16 @@ export const OPERATIONS = {
   },
 } satisfies Record<string, Apply>;
 
+/** The operations and their fields, for tool descriptions. */
+export const OPERATIONS_HELP =
+  "Operations and their fields: crop (left, top, width, height as fractions); " +
+  `resize (width and/or height in pixels up to ${MAX_EDIT_SIDE}, keeping shape unless stretch); rotate (degrees); ` +
+  "flip_horizontal; flip_vertical; trim; blur and sharpen (sigma, radius); brightness_contrast (brightness, " +
+  "contrast, -100 to 100); modulate (brightness, saturation, hue in percent, 100 unchanged); grayscale; negate; " +
+  "posterize (levels); remove_background (fuzz percent: clears what connects to the corners); make_transparent " +
+  "(color, fuzz); replace_color (color, to, fuzz); flatten (color behind transparency); opacity (0 to 1); " +
+  "composite (path of an image laid on top; left, top, width as fractions).";
+
 let ready: Promise<void> | undefined;
 
 async function withImage<T>(path: string, use: (image: IMagickImage) => T): Promise<T> {
