@@ -51,6 +51,10 @@ let doing: (Activity & { since: number }) | undefined;
 let offline = false;
 const divider = element("divider");
 const narrow = matchMedia("(max-width: 800px)");
+const panels = element("ai-panels");
+const versionsPanel = element("ai-versions");
+const back = element("ai-back");
+const mobileModel = element("ai-models");
 
 let viewer: Viewer;
 let projects: ProjectSummary[] = [];
@@ -71,6 +75,11 @@ const fileUrl = (id: string) => (path: string) => `/api/ai/${route(id)}/file?pat
 const carName = (id: string) => viewer.cars.find((c) => c.id === id)?.name ?? id;
 const fail = (error: unknown) => {
   console.error(error);
+  if (narrow.matches && active() && document.body.dataset.panel === "projects") {
+    alert((error as Error).message);
+    return;
+  }
+  if (narrow.matches) panel("chat");
   showError((error as Error).message);
 };
 
@@ -119,6 +128,7 @@ function close() {
   events = doing = undefined;
   offline = false;
   openId = project = shown = pending = undefined;
+  panel("projects");
   syncSerial++;
   pixelSerial++;
   input.value = "";
@@ -129,9 +139,13 @@ function close() {
 }
 
 async function open(id: string) {
-  if (id === openId) return;
+  if (id === openId) {
+    panel("chat");
+    return;
+  }
   close();
   openId = id;
+  panel("chat");
   localStorage.setItem("ai-project", id);
   input.value = draft(id).text;
   renderAttachments();
@@ -272,7 +286,8 @@ function describe({ n, created, report }: Version) {
 
 function renderVersions() {
   const versions = project?.versions ?? [];
-  element("ai-versions").hidden = !project;
+  versionsPanel.hidden = !project;
+  element("ai-count").textContent = versions.length ? `(${versions.length})` : "";
   element("ai-no-versions").hidden = versions.length > 0;
   versionList.replaceChildren(
     ...versions.toReversed().map((version) => {
@@ -342,7 +357,8 @@ function activityLine(): string {
 }
 
 function renderActivity() {
-  activity.hidden = !project;
+  activity.hidden = !project && !offline;
+  activity.classList.toggle("idle", !offline && !project?.running);
   activityDot.hidden = !project?.running || offline;
   activityText.textContent = activityLine();
 }
@@ -354,10 +370,12 @@ setInterval(() => {
 function renderStatus() {
   const running = project?.running ?? false;
   usageLine.textContent = project ? spent(project.usage) : "";
+  element("ai-cost").textContent = project ? `$${project.usage.cost.toFixed(2)}` : "";
   if (!running) doing = undefined;
   renderActivity();
   stopButton.hidden = !running;
   sendButton.textContent = running ? "Steer" : "Send";
+  sendButton.setAttribute("aria-label", sendButton.textContent);
   sendButton.title = running ? "Reaches the agent after its current step" : "";
   sendButton.disabled = input.disabled = fileInput.disabled = !openId;
 }
@@ -408,6 +426,7 @@ async function send() {
   const files = [...own.files];
   if (!text && !files.length) return;
   sending.add(id);
+  if (narrow.matches) input.blur();
   input.value = own.text = "";
   try {
     const uploads: string[] = [];
@@ -437,8 +456,10 @@ async function send() {
 // Mode
 
 function enter() {
-  if (active() || narrow.matches) return;
+  if (active()) return;
   document.body.classList.add("ai");
+  panel("projects");
+  fitViewport();
   toggle.setAttribute("aria-pressed", "true");
   localStorage.setItem("ai-mode", "1");
   viewer.takeOver(true);
@@ -457,38 +478,93 @@ function enter() {
     .catch(fail);
 }
 
-function leave(remember = true) {
+function leave() {
   if (!active()) return;
   close();
   clearInterval(poll);
   document.body.classList.remove("ai");
   toggle.setAttribute("aria-pressed", "false");
-  if (remember) localStorage.removeItem("ai-mode");
+  localStorage.removeItem("ai-mode");
   carSelect.disabled = false;
   viewer.takeOver(false);
 }
 
-// Divider
+// Mobile navigation. Keep the project stream and draft alive behind the project list.
+function panel(name: "chat" | "versions" | "view" | "projects") {
+  document.body.dataset.panel = name;
+  const listing = name === "projects";
+  const selected = projects.find((p) => p.id === openId);
+  element("ai-title").textContent = listing ? "AI Assisted Creation" : (selected?.name ?? "");
+  element("ai-car").textContent = !listing && selected ? carName(selected.car) : "";
+  back.hidden = listing && !openId;
+  back.setAttribute("aria-label", listing ? "Back to project" : "Projects");
+  for (const button of panels.querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.panel === name));
+  }
+}
+
+function fitViewport() {
+  const viewport = window.visualViewport;
+  if (!active() || !narrow.matches || !viewport || viewport.scale !== 1) return;
+  // iOS shrinks the visual viewport, not the layout viewport, when the keyboard opens.
+  document.body.classList.toggle("keyboard-open", document.documentElement.clientHeight - viewport.height > 120);
+  document.body.style.setProperty("--visible-height", `${viewport.height}px`);
+  document.body.style.setProperty("--visible-top", `${viewport.offsetTop}px`);
+}
+
+function layout() {
+  if (narrow.matches) {
+    panels.after(versionsPanel);
+    fileInput.parentElement!.after(modelButton);
+  } else {
+    element("angles").after(versionsPanel);
+    activity.before(modelButton);
+  }
+  toggle.textContent = narrow.matches && active() ? "Back to viewer" : "✦ AI Assisted Creation";
+  if (active()) panel(openId ? "chat" : "projects");
+  fitViewport();
+  splitKey = narrow.matches ? "ai-mobile-split" : "ai-split";
+  split(Number(localStorage.getItem(splitKey)) || (narrow.matches ? 40 : 55));
+}
+
+let splitKey: string;
 
 function split(percent: number) {
   const kept = Math.max(MIN_SPLIT, Math.min(MAX_SPLIT, percent));
   document.body.style.setProperty("--split", `${kept}%`);
   divider.setAttribute("aria-valuenow", String(Math.round(kept)));
-  localStorage.setItem("ai-split", String(kept));
+  localStorage.setItem(splitKey, String(kept));
 }
 
 function listen() {
-  toggle.addEventListener("click", () => (active() ? leave() : enter()));
-  narrow.addEventListener("change", () => {
-    if (narrow.matches) leave(false);
-    else if (localStorage.getItem("ai-mode")) enter();
+  toggle.addEventListener("click", () => {
+    if (active()) leave();
+    else enter();
+    layout();
   });
+  narrow.addEventListener("change", layout);
+  window.visualViewport?.addEventListener("resize", fitViewport);
+  window.visualViewport?.addEventListener("scroll", fitViewport);
+  mobileModel.addEventListener("click", openSetup);
+  back.addEventListener("click", () => panel(document.body.dataset.panel === "projects" ? "chat" : "projects"));
+  for (const button of panels.querySelectorAll("button")) {
+    button.addEventListener("click", () => {
+      const name = button.dataset.panel;
+      if (name === "view" || name === "versions") panel(name);
+      else {
+        if (document.body.dataset.panel === "chat") split(40);
+        panel("chat");
+      }
+    });
+  }
   divider.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     divider.setPointerCapture(event.pointerId);
   });
   divider.addEventListener("pointermove", (event) => {
-    if (divider.hasPointerCapture(event.pointerId)) split((100 * event.clientY) / innerHeight);
+    if (!divider.hasPointerCapture(event.pointerId)) return;
+    const top = narrow.matches ? element("ai-mobile").getBoundingClientRect().bottom : 0;
+    split((100 * (event.clientY - top)) / document.body.clientHeight);
   });
   divider.addEventListener("keydown", (event) => {
     const step = { ArrowUp: -2, ArrowDown: 2 }[event.key];
@@ -528,6 +604,7 @@ function showModel({ settings, models }: AiState) {
   const model = models.find((m) => m.provider === settings.provider && m.id === settings.model);
   modelButton.textContent = model ? model.name : "Set up a model";
   modelButton.classList.toggle("needed", !model);
+  mobileModel.textContent = model ? "Models" : "Set up model";
 }
 
 /** Offer AI mode, if the server has it. */
@@ -547,8 +624,8 @@ export async function startAi(from: Viewer) {
   newCar.replaceChildren(...viewer.cars.map((car) => new Option(car.name, car.id)));
   newCar.value = carSelect.value;
   startSetup(state, showModel);
-  split(Number(localStorage.getItem("ai-split")) || 55);
   listen();
   toggle.hidden = false;
   if (localStorage.getItem("ai-mode")) enter();
+  layout();
 }

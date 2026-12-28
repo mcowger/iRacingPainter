@@ -679,10 +679,19 @@ function writeLocation() {
 
 let dragging: { x: number; y: number; azimuth: number; elevation: number } | undefined;
 
+const pointers = new Map<number, PointerEvent>();
+let pinchDistance = 0;
+function startGesture() {
+  const [first, second] = pointers.values();
+  dragging = first
+    ? { x: first.clientX, y: first.clientY, azimuth: current().azimuth, elevation: current().elevation }
+    : undefined;
+  pinchDistance = second ? Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY) : 0;
+}
 canvas.addEventListener("pointerdown", (event) => {
   canvas.setPointerCapture(event.pointerId);
-  const { azimuth, elevation } = current();
-  dragging = { x: event.clientX, y: event.clientY, azimuth, elevation };
+  pointers.set(event.pointerId, event);
+  startGesture();
 });
 /** Move to the neighbouring captured view. */
 function step(turn: number, climb: number) {
@@ -693,6 +702,7 @@ function step(turn: number, climb: number) {
 
 /** While locked, only captured views can be shown, so start from the one closest to the camera. */
 function lock() {
+  canvas.style.scale = "";
   azimuthInput.disabled = elevationInput.disabled = lockInput.checked;
   if (lockInput.checked && !state.golden && state.car)
     showView(closestView(state.car as unknown as CarEntry, state.azimuth, state.elevation));
@@ -700,7 +710,23 @@ function lock() {
 }
 
 canvas.addEventListener("pointermove", (event) => {
-  if (!dragging) return;
+  if (!dragging || !pointers.has(event.pointerId)) return;
+  pointers.set(event.pointerId, event);
+  if (pointers.size > 1) {
+    const previous = pinchDistance;
+    startGesture();
+    if (!previous || !pinchDistance) return;
+    const factor = pinchDistance / previous;
+    if (lockInput.checked) {
+      // Captured angles are fixed images. Magnify the canvas without leaving the capture.
+      canvas.style.scale = String(Math.max(1, Math.min(4, Number(canvas.style.scale || 1) * factor)));
+    } else {
+      state.zoom = Math.max(0.5, Math.min(4, state.zoom * factor));
+      const { azimuth, elevation } = current();
+      orbit(azimuth, elevation);
+    }
+    return;
+  }
   if (lockInput.checked) {
     const size = canvas.getBoundingClientRect().width / DRAG_STEPS;
     const turn = Math.trunc((event.clientX - dragging.x) / size);
@@ -716,7 +742,10 @@ canvas.addEventListener("pointermove", (event) => {
   if (state.golden && Math.hypot(dx, dy) < 3) return;
   orbit(dragging.azimuth + dx * degrees, dragging.elevation + dy * degrees);
 });
-for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, () => (dragging = undefined));
+canvas.addEventListener("lostpointercapture", (event) => {
+  pointers.delete(event.pointerId);
+  startGesture();
+});
 canvas.addEventListener(
   "wheel",
   (event) => {

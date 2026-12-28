@@ -4,17 +4,40 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>irpaint</title>
+    <script>
+      // Brave on iOS injects a script that can fail before the app loads. Keep it in the console, not Bun's overlay.
+      window.addEventListener(
+        "error",
+        (event) => {
+          if (
+            event.target === window &&
+            event.lineno === 1 &&
+            /^(?:ReferenceError: )?Can't find variable: __firefox__$/.test(event.message) &&
+            event.filename.split(/[?#]/, 1)[0] === location.origin + location.pathname &&
+            document.querySelector("script[data-bun-dev-server-script]")
+          ) {
+            event.stopImmediatePropagation();
+          }
+        },
+        true,
+      );
+    </script>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
+    <header id="ai-mobile" class="ai-only">
+      <button id="ai-back" type="button" aria-label="Projects">‹</button>
+      <div><strong id="ai-title"></strong><small id="ai-car"></small></div>
+      <button id="ai-models" type="button">Models</button>
+    </header>
     <aside>
       <button id="ai-toggle" type="button" aria-pressed="false" hidden>✦ AI Assisted Creation</button>
       <div id="car-data">
         <button id="get-detailed" class="fetch" type="button" hidden></button>
         <button id="update" class="fetch" type="button" hidden>Update car data</button>
       </div>
-      <div class="row">
+      <div class="row" id="car-row">
         <select id="car" aria-label="Car"></select>
         <label class="button icon viewer-only" title="Upload paint"
           ><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16" /></svg
@@ -161,6 +184,12 @@
       aria-valuemax="80"
       tabindex="0"
     ></div>
+    <nav id="ai-panels" class="ai-only" aria-label="Preview controls">
+      <button type="button" data-panel="chat" aria-pressed="true">Chat</button>
+      <button type="button" data-panel="versions" aria-pressed="false">Versions <span id="ai-count"></span></button>
+      <button type="button" data-panel="view" aria-pressed="false">View</button>
+      <span id="ai-cost"></span>
+    </nav>
     <section id="ai-chat" class="ai-only" aria-label="Chat">
       <header>
         <button id="ai-settings" type="button" title="Model setup"></button>
@@ -177,7 +206,7 @@
           aria-label="Message"
         ></textarea>
         <div class="row">
-          <label class="button" title="Attach concept art"
+          <label class="button" title="Attach concept art" aria-label="Attach images"
             >Attach images<input
               id="ai-files"
               type="file"
