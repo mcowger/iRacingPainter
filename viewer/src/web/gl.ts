@@ -414,26 +414,54 @@ void main() {
   color = vec4(toEncoded(backdrop * (1.0 - shaded * dim)), 1.0);
 }`;
 
-// render.ts renderGolden with a scene: replace what is outside the car.
-const GOLDEN_SCENE_FS = `${COMMON}${SCENERY}
-uniform sampler2D appearance, white, plate, outline;
+// Reconstruct the paint coordinates before sampling the livery, not the already painted pixels.
+const GOLDEN_SCENE_FS = `${COMMON}${SCENERY}${SPEC}
+uniform sampler2D appearance, white, black, plate, outline, paint, normals, stampBlack;
+uniform usampler2D coordinates;
+uniform ivec4 crop;
 uniform mat3 rotation;
 uniform vec3 center;
-uniform float focal;
+uniform float focal, scene, stamped;
 uniform vec2 principal, size;
 out vec4 color;
 void main() {
-  vec2 pixel = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
+  vec2 screen = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) / size;
+  vec2 nativeSize = vec2(textureSize(white, 0));
+  vec2 pixel = screen * nativeSize;
   ivec2 p = ivec2(pixel);
-  if (texelFetch(outline, p, 0).r > 0.5) {
-    color = texelFetch(appearance, p, 0);
+  vec3 ray = transpose(rotation) * vec3((pixel - principal) / focal, 1.0);
+  if (scene > 0.5 && texelFetch(outline, p, 0).r < 0.5) {
+    float lit = dot(toLinear(texelFetch(white, p, 0).rgb), vec3(1.0));
+    float empty = dot(toLinear(texelFetch(plate, p, 0).rgb), vec3(1.0));
+    float darken = ray.z < 0.0 ? 1.0 - min(1.0, lit / max(empty, 1e-3)) : 0.0;
+    color = vec4(toEncoded(scenery(center, ray) * (1.0 - darken * strength)), 1.0);
     return;
   }
-  vec3 ray = transpose(rotation) * vec3((pixel - principal) / focal, 1.0);
-  float lit = dot(toLinear(texelFetch(white, p, 0).rgb), vec3(1.0));
-  float empty = dot(toLinear(texelFetch(plate, p, 0).rgb), vec3(1.0));
-  float darken = ray.z < 0.0 ? 1.0 - min(1.0, lit / max(empty, 1e-3)) : 0.0;
-  color = vec4(toEncoded(scenery(center, ray) * (1.0 - darken * strength)), 1.0);
+  color = textureLod(appearance, screen, 0.0);
+  vec2 corner = pixel - 0.5;
+  ivec2 q = ivec2(floor(corner)) - crop.xy;
+  if (size.x <= nativeSize.x || any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q + 1, crop.zw))) return;
+  // Never interpolate across an unpainted area, a stamp or a jump between UV islands.
+  vec2 uv[4];
+  for (int i = 0; i < 4; i++) {
+    ivec2 pos = q + ivec2(i & 1, i >> 1);
+    uvec2 code = texelFetch(coordinates, pos, 0).rg;
+    if (code.x == ${NO_PAINT}u || (stamped > 0.5 && texelFetch(stampBlack, pos + crop.xy, 0).a > 0.0)) return;
+    uv[i] = (vec2(code) + 0.5) / ${UV_STEPS}.0;
+    if (distance(uv[i], uv[0]) > 0.015625) return;
+  }
+  vec2 f = fract(corner);
+  vec2 at = mix(mix(uv[0], uv[1], f.x), mix(uv[2], uv[3], f.x), f.y);
+  vec2 dx = mix(uv[1] - uv[0], uv[3] - uv[2], f.y) * nativeSize.x / size.x;
+  vec2 dy = mix(uv[2] - uv[0], uv[3] - uv[1], f.x) * nativeSize.y / size.y;
+  vec3 tone = textureGrad(paint, at, dx, dy).rgb;
+  vec3 high = toLinear(textureLod(white, screen, 0.0).rgb);
+  vec3 low = toLinear(textureLod(black, (pixel - vec2(crop.xy)) / vec2(textureSize(black, 0)), 0.0).rgb);
+  if (glossy > 0.5) {
+    vec3 forward = transpose(rotation) * vec3(0.0, 0.0, 1.0);
+    shadeSpec(high, low, texelFetch(normals, p, 0).xyz, ray, forward.xy, at);
+  }
+  color = vec4(toEncoded(low + max(high - low, 0.0) * tone), 1.0);
 }`;
 
 // Keep only the depth, which is in the alpha channel.
@@ -441,14 +469,6 @@ const DEPTH_FS = `${COMMON}
 uniform sampler2D points;
 out vec4 color;
 void main() { color = vec4(texelFetch(points, ivec2(gl_FragCoord.xy), 0).a); }`;
-
-const BLIT_FS = `${COMMON}
-uniform sampler2D image;
-uniform vec2 size;
-out vec4 color;
-void main() {
-  color = texture(image, vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) / size);
-}`;
 
 const FXAA_FS = `${COMMON}
 uniform sampler2D image;
@@ -528,7 +548,6 @@ export class Renderer {
     | "shadow"
     | "blur"
     | "composite"
-    | "blit"
     | "fxaa",
     Program
   >;
@@ -570,7 +589,6 @@ export class Renderer {
       shadow: this.link(SHADOW_VS, SHADOW_FS),
       blur: this.link(FULL_VS, BLUR_FS),
       composite: this.link(FULL_VS, COMPOSITE_FS),
-      blit: this.link(FULL_VS, BLIT_FS),
       fxaa: this.link(FULL_VS, FXAA_FS),
     };
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -1064,16 +1082,16 @@ export class Renderer {
     this.fullscreen();
   }
 
-  private appearance(view: ViewEntry): Source {
+  private appearance(view: ViewEntry, relightOutput = false): Source {
     const source = this.sources.get(view.name)!;
     // Keep the most recently used views.
     this.sources.delete(view.name);
     this.sources.set(view.name, source);
-    if (source.paintVersion !== this.paintVersion) {
+    const repaint = source.paintVersion !== this.paintVersion;
+    if (this.spec && (repaint || relightOutput)) this.surfaces(viewCamera(this.car!, view), this.native!);
+    if (repaint) {
       const { x, y, width, height } = view.crop;
       const camera = viewCamera(this.car!, view);
-      // Relighting needs to know which way each pixel's surface faces.
-      if (this.spec) this.surfaces(camera, this.native!);
       if (source.stamped && !this.underlay) {
         const mip = underlayMip(this.original!);
         this.underlay = this.texture(mip.width, mip.height, "rgb8", mip.data);
@@ -1097,24 +1115,32 @@ export class Renderer {
     return source;
   }
 
-  /** A captured angle, exact to the pixel. The view must have been added. */
-  drawGolden(view: ViewEntry) {
-    const source = this.appearance(view);
-    this.resize(this.car!.width, this.car!.height);
+  /** Keep the captured camera and lighting at any display density. */
+  drawGolden(view: ViewEntry, width: number) {
+    const car = this.car!;
+    const camera = viewCamera(car, view);
+    const source = this.appearance(view, width > car.width);
+    this.resize(width, Math.round((width * car.height) / car.width));
     const output = this.outputTarget();
+    const crop = view.crop;
     this.bind(output);
-    const image = source.appearance.textures[0];
-    const size = [this.canvas.width, this.canvas.height];
-    if (this.placed)
-      this.use(this.programs.goldenScene, {
-        appearance: image,
-        white: source.white,
-        outline: source.outline,
-        plate: this.plates.get(view.name.split("_")[0])!,
-        ...this.cameraUniforms(viewCamera(this.car!, view)),
-        ...this.sceneryUniforms(this.placed.shadow),
-      });
-    else this.use(this.programs.blit, { image, size });
+    this.use(this.programs.goldenScene, {
+      appearance: source.appearance.textures[0],
+      white: source.white,
+      black: source.black,
+      paint: this.paint!,
+      coordinates: source.coordinates,
+      crop: new Int32Array([crop.x, crop.y, crop.width, crop.height]),
+      outline: source.outline,
+      plate: this.plates.get(view.name.split("_")[0])!,
+      ...this.cameraUniforms(camera),
+      size: [output.width, output.height],
+      ...this.stampUniforms(source),
+      ...(this.spec && { normals: this.native!.surfaces.textures[2] }),
+      ...this.specUniforms(),
+      scene: this.placed ? 1 : 0,
+      ...(this.placed && this.sceneryUniforms(this.placed.shadow)),
+    });
     this.fullscreen();
     this.present(output);
   }

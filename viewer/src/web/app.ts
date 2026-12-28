@@ -256,18 +256,19 @@ async function draw() {
       if (!car || !geometry) continue;
       await new Promise(requestAnimationFrame);
       if (state.car !== car || !geometry) continue;
+      const shown = canvas.getBoundingClientRect().width * devicePixelRatio;
+      const sharpening = Math.min(2, MAX_DENSITY / devicePixelRatio);
+      const width = Math.round(
+        Math.min(MAX_WIDTH, Math.max(640, shown * (state.moving && !state.golden ? 1 : sharpening))),
+      );
       if (state.golden) {
         const view = state.golden;
         if (!renderer.has(view)) await addView(car, view);
         if (state.golden === view && state.car === car) {
-          renderer.drawGolden(view);
+          renderer.drawGolden(view, Math.max(car.width, width));
           loadNearby(view.center);
         } else dirty = true;
       } else {
-        const shown = canvas.getBoundingClientRect().width * devicePixelRatio;
-        // Sharpen with supersampling once the camera rests.
-        const sharpening = Math.min(2, MAX_DENSITY / devicePixelRatio);
-        const width = Math.round(Math.min(MAX_WIDTH, Math.max(640, shown * (state.moving ? 1 : sharpening))));
         const camera = orbitCamera(
           car as unknown as CarEntry,
           state.azimuth,
