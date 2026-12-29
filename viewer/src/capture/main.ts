@@ -130,10 +130,10 @@ async function preflight(pc: Pc, car: Car, check: string): Promise<void> {
     await saveScreen(pc, check);
     throw new Error(`${(error as Error).message}; see ${check}`, { cause: error });
   }
-  if (customDecalsOn(pc)) {
+  await saveScreen(pc, check);
+  if (await customDecalsOn(pc)) {
     throw new Error("turn off Show Custom Decals in Paint Shop, then run again");
   }
-  await saveScreen(pc, check);
   console.log(`checks passed; ${check} shows what will be captured`);
 }
 
@@ -246,7 +246,7 @@ async function run(args: Options): Promise<void> {
         }
       }
     } finally {
-      await closePaintShop(pc, false);
+      await closePaintShop(pc);
     }
     if (stopRaised()) throw new Interrupted();
     if (!cars.length) console.log("Starting over; click this window.");

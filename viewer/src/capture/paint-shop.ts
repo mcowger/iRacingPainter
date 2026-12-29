@@ -10,9 +10,9 @@ type Point = readonly [x: number, y: number];
 
 const PAINT_SHOP_CLOSE: Point = [1862, 69];
 const PAINT_ICON: Point = [40, 268];
-const CUSTOM_PAINT_TOGGLE: Point = [1828, 409];
-const CUSTOM_PAINT_REGION: Region = { x: 1800, y: 395, width: 56, height: 28 };
-const DECALS_TOGGLE_REGION: Region = { x: 1800, y: 441, width: 56, height: 16 };
+const MODEL_OPTIONS: Region = { x: 1504, y: 349, width: 126, height: 28 };
+const BODY_SELECTOR_HEIGHT = 52;
+const SWITCH_X = 1828;
 const TITLE_REGION: Region = { x: 68, y: 52, width: 100, height: 28 };
 export const CAR_VIEW: Region = { x: 42, y: 186, width: 1416, height: 508 };
 const SIDE_PANEL_POINTER: Point = [1663, 500];
@@ -38,10 +38,30 @@ const SWITCHED_PIXELS = 50; // lettering covers far less than a repaint
 const SETTLED = 0.8;
 const RELOAD_TIMEOUT = 30;
 const SWITCH_SETTLE = 4; // seconds to wait for a stamp switch that this view may not show
-const OVERLAY_SWITCHES = [
-  ["Show Stamps", 472],
-  ["Show Name", 494],
-] as const;
+
+export interface Switches {
+  paint: number;
+  decals: number;
+  overlays: readonly (readonly [label: string, y: number])[];
+}
+
+/** The optional body selector moves the entire Model Options panel down. */
+export async function locateSwitches(pc: Pc): Promise<Switches> {
+  for (const offset of [0, BODY_SELECTOR_HEIGHT]) {
+    const header = pc.capture({ ...MODEL_OPTIONS, y: MODEL_OPTIONS.y + offset });
+    if (nameKey(await readLine(header)) === "modeloptions") {
+      return {
+        paint: 409 + offset,
+        decals: 449 + offset,
+        overlays: [
+          ["Show Stamps", 472 + offset],
+          ["Show Name", 494 + offset],
+        ],
+      };
+    }
+  }
+  throw new Error("could not locate Model Options in Paint Shop");
+}
 
 /** Which stamped lettering Paint Shop draws; "name" is the stamps and the driver name. */
 export type Overlays = "none" | "stamps" | "name";
@@ -247,24 +267,20 @@ export async function selectCar(pc: Pc, name: string): Promise<void> {
   console.log(`selected car: ${current}`);
 }
 
-function customPaintOn(pc: Pc): boolean {
-  return isToggleOn(pc.capture(CUSTOM_PAINT_REGION));
+function switchOn(pc: Pc, y: number): boolean {
+  return isToggleOn(pc.capture({ x: SWITCH_X - 28, y: y - 8, width: 56, height: 16 }));
 }
 
-export function customDecalsOn(pc: Pc): boolean {
-  return isToggleOn(pc.capture(DECALS_TOGGLE_REGION));
+export async function customDecalsOn(pc: Pc): Promise<boolean> {
+  return switchOn(pc, (await locateSwitches(pc)).decals);
 }
 
-function overlayOn(pc: Pc, y: number): boolean {
-  return isToggleOn(pc.capture({ ...DECALS_TOGGLE_REGION, y: y - 8 }));
-}
-
-export async function showOverlays(pc: Pc, overlays: Overlays): Promise<void> {
+export async function showOverlays(pc: Pc, switches: Switches, overlays: Overlays): Promise<void> {
   const wanted = [overlays !== "none", overlays === "name"];
-  for (const [index, [label, y]] of OVERLAY_SWITCHES.entries()) {
-    if (overlayOn(pc, y) === wanted[index]) continue;
-    await click(pc, [1828, y]);
-    if (overlayOn(pc, y) !== wanted[index]) {
+  for (const [index, [label, y]] of switches.overlays.entries()) {
+    if (switchOn(pc, y) === wanted[index]) continue;
+    await click(pc, [SWITCH_X, y]);
+    if (switchOn(pc, y) !== wanted[index]) {
       throw new Error(`could not ${wanted[index] ? "enable" : "disable"} ${label}`);
     }
   }
@@ -294,28 +310,28 @@ export async function captureSwitched(pc: Pc, previous: Picture, debug?: Capture
 }
 
 /** Run use with stamps and name hidden; it may show them. The owner's switches come back. */
-export async function withoutOverlays(pc: Pc, use: () => Promise<void>): Promise<void> {
-  const original = OVERLAY_SWITCHES.map(([, y]) => [y, overlayOn(pc, y)] as const);
-  const changed = () => original.filter(([y, on]) => overlayOn(pc, y) !== on);
+export async function withoutOverlays(pc: Pc, switches: Switches, use: () => Promise<void>): Promise<void> {
+  const original = switches.overlays.map(([, y]) => [y, switchOn(pc, y)] as const);
+  const changed = () => original.filter(([y, on]) => switchOn(pc, y) !== on);
   try {
-    await showOverlays(pc, "none");
+    await showOverlays(pc, switches, "none");
     await use();
   } finally {
     if (changed().length && (await paintShopIsOpen(pc))) {
-      for (const [y] of changed()) await click(pc, [1828, y]);
+      for (const [y] of changed()) await click(pc, [SWITCH_X, y]);
     }
   }
   if (changed().length) throw new Error("Could not restore Show Stamps and Show Name. Check Paint Shop.");
 }
 
-export async function ensureCustomPaint(pc: Pc): Promise<void> {
+export async function ensureCustomPaint(pc: Pc, switches: Switches): Promise<void> {
   for (let i = 0; i < 10; i++) {
-    if (customPaintOn(pc)) return;
+    if (switchOn(pc, switches.paint)) return;
     await sleep(0.5);
   }
-  await click(pc, CUSTOM_PAINT_TOGGLE, 1.5);
+  await click(pc, [SWITCH_X, switches.paint], 1.5);
   for (let i = 0; i < 6; i++) {
-    if (customPaintOn(pc)) return;
+    if (switchOn(pc, switches.paint)) return;
     await sleep(0.5);
   }
   throw new Error("could not enable Show Custom Paint");
@@ -346,9 +362,9 @@ export async function paintShopIsOpen(pc: Pc): Promise<boolean> {
 }
 
 /** Turn custom paint off and leave Paint Shop as it opens, ignoring what can no longer be done. */
-export async function closePaintShop(pc: Pc, turnPaintOff: boolean): Promise<void> {
+export async function closePaintShop(pc: Pc, switches?: Switches): Promise<void> {
   try {
-    if (turnPaintOff && customPaintOn(pc)) await click(pc, CUSTOM_PAINT_TOGGLE, 1);
+    if (switches && switchOn(pc, switches.paint)) await click(pc, [SWITCH_X, switches.paint], 1);
     await reopenPaintShop(pc);
   } catch {
     // The window may be gone or covered; the paint file is restored either way.

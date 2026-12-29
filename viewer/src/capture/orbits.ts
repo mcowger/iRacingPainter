@@ -19,6 +19,8 @@ import {
   closePaintShop,
   drag,
   ensureCustomPaint,
+  locateSwitches,
+  type Switches,
   type Overlays,
   reopenPaintShop,
   selectCar,
@@ -118,19 +120,22 @@ async function writeMetadata(output: string, metadata: Metadata): Promise<void> 
 export async function withPaintShop(
   connect: () => Promise<Pc>,
   car: Car,
-  use: (pc: Pc) => Promise<void>,
+  use: (pc: Pc, switches: Switches) => Promise<void>,
 ): Promise<void> {
   const pc = await connect();
+  let switches: Switches | undefined;
   try {
     await reopenPaintShop(pc);
     await selectCar(pc, car.name);
-    await ensureCustomPaint(pc);
-    await withoutOverlays(pc, async () => {
+    const layout = await locateSwitches(pc);
+    switches = layout;
+    await ensureCustomPaint(pc, layout);
+    await withoutOverlays(pc, layout, async () => {
       await zoomOut(pc);
-      await use(pc);
+      await use(pc, layout);
     });
   } finally {
-    await closePaintShop(pc, true);
+    await closePaintShop(pc, switches);
   }
 }
 
@@ -185,7 +190,7 @@ export async function captureOrbits(options: {
   const spec = join(output, "neutral.mip");
   await Bun.write(spec, specMip([0, 128, 0, 255]));
   await withCapturePaint(paintCar, paints.get(shots[0]!.paint)!, spec, async (install) => {
-    await withPaintShop(connect, car, async (pc) => {
+    await withPaintShop(connect, car, async (pc, switches) => {
       // The owner's stamps may only just have been switched off.
       await captureSwitched(pc, await captureView(pc, debug), debug);
       let overlays: Overlays = "none";
@@ -215,7 +220,7 @@ export async function captureOrbits(options: {
           debug.log(`loading ${file}`);
           if (state !== overlays) {
             overlays = state;
-            await showOverlays(pc, overlays);
+            await showOverlays(pc, switches, overlays);
             shown = await captureSwitched(pc, shown, debug);
           }
           await install(paints.get(paint)!);

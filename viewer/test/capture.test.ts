@@ -13,8 +13,8 @@ import { Interrupted, sleep, watchForStop } from "../src/capture/interrupt";
 import { readLine } from "../src/capture/ocr";
 import { CaptureDiagnostics } from "../src/capture/diagnostics";
 import { capturePaints } from "../src/capture/quality";
-import { captureReloaded, captureView } from "../src/capture/paint-shop";
-import type { Pc } from "../src/capture/pc";
+import { captureReloaded, captureView, customDecalsOn, locateSwitches, showOverlays } from "../src/capture/paint-shop";
+import type { Pc, Region } from "../src/capture/pc";
 import { loadMetadata, packageCapture, planViews, STAMP_NAMES } from "../src/capture/orbits";
 import { encodeTga, makePaint, PAINT_NAMES } from "../src/capture/paints";
 import { withCapturePaint, withTemporaryPaint } from "../src/capture/temporary-paint";
@@ -56,6 +56,29 @@ test("a TGA holds BGR rows from the bottom up", () => {
   const tga = encodeTga({ width: 1, height: 2, data: new Uint8Array([1, 2, 3, 4, 5, 6]) });
   expect([...tga.subarray(12, 17)]).toEqual([1, 0, 2, 0, 24]);
   expect([...tga.subarray(18)]).toEqual([6, 5, 4, 3, 2, 1]);
+});
+
+test("the body selector shifts paint, decals, stamps and name together", async () => {
+  const panel = decodePng(await Bun.file(join(import.meta.dir, "model-options.png")).bytes());
+  for (const top of [385, 333]) {
+    const pc = {
+      capture({ x, y, width, height }: Region) {
+        const data = new Uint8Array(width * height * 3);
+        for (let row = 0; row < height; row++) {
+          const start = ((y + row - top) * panel.width + x - 1470) * 3;
+          if (start >= 0) data.set(panel.data.subarray(start, start + width * 3), row * width * 3);
+        }
+        return { width, height, data };
+      },
+    } as unknown as Pc;
+    const switches = await locateSwitches(pc);
+    expect(await customDecalsOn(pc)).toBe(false);
+    const centers = [switches.paint, switches.decals, ...switches.overlays.map(([, y]) => y)];
+    for (const [i, center] of [76, 116, 139, 161].entries()) {
+      expect(Math.abs(centers[i]! - top - center)).toBeLessThan(6);
+    }
+    await showOverlays(pc, switches, "name");
+  }
 });
 
 test("pictures survive PNG and differ by their most changed channel", () => {
