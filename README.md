@@ -218,7 +218,15 @@ irpaint spec2mip car_spec_123456.tga
 
 ### Backgrounds
 
-Use `--background garage`, `hangar` or `warehouse` to change the setting without changing the car's lighting. The [Poly Haven](https://polyhaven.com) panoramas (`autoshop_01`, `small_hangar_01` and `empty_warehouse_01`) are CC0 and bundled from `viewer/backgrounds/` via Git LFS.
+Pick **Background** in the viewer or use `--background <id>` to change the setting without changing the car's lighting.
+
+| Location | Background ID |
+|---|---|
+| Service garage, hangar or warehouse | `garage`, `hangar`, `warehouse` |
+| Zwartkops Raceway | `straight-sunset`, `start-morning`, `curve-morning`, `curve-sunset`, `pit` |
+| Skidpan | `skidpan` |
+
+The [Poly Haven](https://polyhaven.com) panoramas are CC0 and bundled from `viewer/backgrounds/` via Git LFS.
 
 <details>
 <summary>Data locations, downloads and updates</summary>
