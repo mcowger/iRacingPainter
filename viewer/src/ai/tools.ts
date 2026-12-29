@@ -3,10 +3,16 @@
  * session; those that only return data can also be called from codemode scripts.
  */
 import { constants, existsSync } from "node:fs";
-import { access, cp, mkdir, rename, rm, stat } from "node:fs/promises";
+import { access, cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { AssistantImages, ImagesContext, ImagesOptions } from "@earendil-works/pi-ai";
-import { createReadToolDefinition, type ToolDefinition, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
+import {
+  createEditToolDefinition,
+  createReadToolDefinition,
+  createWriteToolDefinition,
+  type ToolDefinition,
+  withFileMutationQueue,
+} from "@earendil-works/pi-coding-agent";
 import { decodeImage, encodeImage, PAINT_EXTENSIONS } from "../core/image.ts";
 import { CENTRE, MAX_ZOOM } from "../core/scene.ts";
 import type { Engine, EngineEnv } from "../livery/types.ts";
@@ -15,6 +21,7 @@ import { collage, type Crop, differences, imageColours, trace, traceFile, croppe
 import { forModel, imageContent, imageType, MAX_PIXELS } from "./images.ts";
 import { editImage, type Operation, OPERATIONS, OPERATIONS_HELP } from "./imaging.ts";
 import { CATEGORIES, type FontQuery, type Lettering, lettering, searchFonts } from "./lettering.ts";
+import { changeLayer, type LayerChange, listLayers, previewLayer, protectDesign } from "./layers.ts";
 import { type Meta, type Projects, readJson, writeJson } from "./projects.ts";
 import { download, pageText, search } from "./web.ts";
 
@@ -63,6 +70,15 @@ const CROP = {
 };
 // Plain JSON schema, which the SDK takes as it does TypeBox's.
 const DATA = { type: "object" };
+const LAYER_NAME = string("Layer name, as list_layers gives it");
+const LAYER_SOURCE = {
+  type: "string",
+  minLength: 1,
+  description:
+    "Async TypeScript function body with car and lib in scope. Return {colour, metallic, rough, alpha}. " +
+    "Colour: RGB triple or car.count*3 values. Finish: scalar or car.count values. All 0..255. " +
+    "Omit channels to preserve them. Alpha: scalar or car.count mask, 0..1, default 1.",
+};
 
 /** A result for tools whose data codemode scripts read as a value. */
 const data = (value: object) => ({
@@ -92,9 +108,22 @@ export function liveryTools(deps: ToolDeps): ToolDefinition[] {
     const full = resolve(dir, path);
     const [top] = local(full).split("/");
     if (!top || top === "..") throw new Error(`${path} is not inside the project folder`);
-    if (change && KEPT.includes(top)) throw new Error(`${top} must not be changed`);
+    if (change && KEPT.includes(top.toLowerCase())) throw new Error(`${top} must not be changed`);
     return full;
   };
+
+  const isDesign = (path: string) => local(path).toLowerCase() === "design.ts";
+  const write = async (path: string, content: string) => {
+    if (isDesign(inProject(path, true))) await protectDesign(dir);
+    await writeFile(path, content);
+  };
+  const mutate = <T>(paths: string[], operation: () => Promise<T>) =>
+    paths.some(isDesign)
+      ? withFileMutationQueue(join(dir, "design.ts"), async () => {
+          await protectDesign(dir);
+          return operation();
+        })
+      : operation();
 
   /** A new path under exports/, so that files offered earlier in the chat stay as they were. */
   const exportPath = async (name: string, extensions: string[], folder = "exports") => {
@@ -201,11 +230,13 @@ export function liveryTools(deps: ToolDeps): ToolDefinition[] {
       const { from, to, overwrite } = params as { from: string; to: string; overwrite?: boolean };
       const source = inProject(from, name === "move_file");
       const target = inProject(to, true);
-      if (!overwrite && existsSync(target)) throw new Error(`${to} exists: set overwrite to replace it`);
-      await mkdir(dirname(target), { recursive: true });
-      if (name === "move_file") await rename(source, target);
-      else await cp(source, target, { recursive: true });
-      return data({ from: local(source), to: local(target) });
+      return mutate(name === "move_file" ? [source, target] : [target], async () => {
+        if (!overwrite && existsSync(target)) throw new Error(`${to} exists: set overwrite to replace it`);
+        await mkdir(dirname(target), { recursive: true });
+        if (name === "move_file") await rename(source, target);
+        else await cp(source, target, { recursive: true });
+        return data({ from: local(source), to: local(target) });
+      });
     },
   });
 
@@ -245,6 +276,22 @@ export function liveryTools(deps: ToolDeps): ToolDefinition[] {
   };
 
   return [
+    createWriteToolDefinition(dir, {
+      operations: {
+        writeFile: write,
+        mkdir: async (path) => {
+          if (local(path)) inProject(path, true);
+          await mkdir(path, { recursive: true });
+        },
+      },
+    }) as unknown as ToolDefinition,
+    createEditToolDefinition(dir, {
+      operations: {
+        writeFile: write,
+        readFile: (path) => readFile(path),
+        access: (path) => access(path, constants.R_OK | constants.W_OK),
+      },
+    }) as unknown as ToolDefinition,
     {
       name: "project_info",
       label: "Project",
@@ -426,6 +473,117 @@ export function liveryTools(deps: ToolDeps): ToolDefinition[] {
       },
     },
     {
+      name: "list_layers",
+      label: "List layers",
+      description:
+        "The design's paint layers from bottom to top, with each layer's name, visibility, lock, opacity and " +
+        "index, as JSON. With `name`, only that layer, including its source code.",
+      parameters: object({ name: LAYER_NAME }),
+      outputSchema: DATA,
+      execute: async (_id, params) => {
+        const { name } = params as { name?: string };
+        return data(await listLayers(dir, name));
+      },
+    },
+    {
+      name: "add_layer",
+      label: "Add layer",
+      description:
+        "Add a paint layer at the top of the design (or at `index`, counted from the bottom, zero based) and " +
+        "save it. Layers are composed bottom to top into the paint.",
+      parameters: object(
+        {
+          name: LAYER_NAME,
+          source: LAYER_SOURCE,
+          visible: { type: "boolean", description: "Default true" },
+          locked: { type: "boolean", description: "Default false" },
+          opacity: { ...fraction, description: "Default 1" },
+          index: { type: "integer", minimum: 0, description: "Position from the bottom, zero based; default top" },
+        },
+        ["name", "source"],
+      ),
+      outputSchema: DATA,
+      executionMode: "sequential",
+      execute: async (_id, params) => {
+        return data(await changeLayer(dir, "add", params as LayerChange));
+      },
+    },
+    {
+      name: "edit_layer",
+      label: "Edit layer",
+      description: "Replace the source code of an existing paint layer, keeping its properties and position.",
+      parameters: object({ name: LAYER_NAME, source: LAYER_SOURCE }, ["name", "source"]),
+      outputSchema: DATA,
+      executionMode: "sequential",
+      execute: async (_id, params) => {
+        const { name, source } = params as { name: string; source: string };
+        return data(await changeLayer(dir, "edit", { name, source }));
+      },
+    },
+    {
+      name: "remove_layer",
+      label: "Remove layer",
+      description: "Delete a paint layer from the design.",
+      parameters: object({ name: LAYER_NAME }, ["name"]),
+      outputSchema: DATA,
+      executionMode: "sequential",
+      execute: async (_id, params) => data(await changeLayer(dir, "remove", params as LayerChange)),
+    },
+    {
+      name: "set_layer_properties",
+      label: "Layer properties",
+      description:
+        "Change a paint layer's visibility, lock, opacity (0 to 1) or position from the bottom (zero based), " +
+        "without touching its source. A locked layer may only be unlocked here.",
+      parameters: object(
+        {
+          name: LAYER_NAME,
+          visible: { type: "boolean" },
+          locked: { type: "boolean" },
+          opacity: fraction,
+          index: { type: "integer", minimum: 0, description: "Position from the bottom, zero based" },
+        },
+        ["name"],
+      ),
+      outputSchema: DATA,
+      executionMode: "sequential",
+      execute: async (_id, params) => {
+        const { name, visible, locked, opacity, index } = params as LayerChange;
+        if ([visible, locked, opacity, index].every((v) => v === undefined))
+          throw new Error("give at least one of visible, locked, opacity or index");
+        return data(await changeLayer(dir, "set", { name, visible, locked, opacity, index }));
+      },
+    },
+    {
+      name: "preview_layer",
+      label: "Preview layer",
+      exposure: "model-only",
+      description:
+        "Build a temporary paint with only one layer, even a hidden one, and show its contact sheet without " +
+        "saving a version or changing the design.",
+      parameters: object({ name: LAYER_NAME }, ["name"]),
+      executionMode: "sequential",
+      execute: async (_id, params, signal) => {
+        const { name } = params as { name: string };
+        const preview = await previewLayer(dir, name, async (design, out) => {
+          const { previews, report, log } = await engine.buildPaint({
+            carId: meta.car,
+            design,
+            out,
+            env: env(),
+            signal,
+          });
+          const path = await scratch();
+          await cp(previews[0], path);
+          return { preview: local(path), report, log };
+        });
+        return shown(
+          `Preview of layer ${name} alone.\n${JSON.stringify(preview.report)}${preview.log ? `\nDesign output:\n${preview.log}` : ""}`,
+          [preview.preview],
+        );
+      },
+    },
+    {
       name: "build_paint",
       label: "Build paint",
       exposure: "model-only",
@@ -520,7 +678,7 @@ export function liveryTools(deps: ToolDeps): ToolDefinition[] {
       executionMode: "sequential",
       execute: async (_id, params) => {
         const full = inProject((params as { path: string }).path, true);
-        await rm(full, { recursive: true });
+        await mutate([full], () => rm(full, { recursive: true }));
         return data({ deleted: local(full) });
       },
     },

@@ -3,8 +3,6 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 
 /** pi's own tools the agent may use, with what the prompt says of each. */
 export const PI_TOOLS = {
-  write: "Create or overwrite a file.",
-  edit: "Change part of a file by replacing exact text.",
   ls: "List the files in a folder.",
   find: "Find files by name pattern.",
   grep: "Search file contents.",
@@ -21,7 +19,7 @@ export function systemPrompt(
     .join("\n");
   return `You are the livery designer built into irpaint, a tool that previews iRacing car paints on a 3D car in the browser without running iRacing. The user chats with you in a web page beside that live view.
 
-Your goal is a finished paint for the user's car that matches what they describe or the concept art they attach: a paint and spec map they can download and use in iRacing. You write ./design.ts; build_paint runs it, checks the result and saves a version, which the page shows on the car. Look at what you built before saying it is done, and refine it when it does not match.
+Your goal is a finished paint for the user's car that matches what they describe or the concept art they attach: a paint and spec map they can download and use in iRacing. Start with list_layers. For new designs use add_layer for the base and each independently editable element. For edits, read and change only the requested layers. Never unlock a layer without the user's permission. Only edit design.ts directly if list_layers reports a legacy design. build_paint checks the result and saves a version, which the page shows on the car. Look at what you built before saying it is done, and refine it when it does not match.
 
 This project is "${project.name}", for the car "${project.car}". The current folder is the project: concept art is in ./uploads, finished files for the user go in ./exports. Never change anything under ./versions or ./session. Read the ${skill} skill before designing.
 

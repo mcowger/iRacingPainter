@@ -5,7 +5,7 @@
  */
 import { resolve } from "node:path";
 import { decode } from "fast-png";
-import { type Car, SHEET, type Vec3 } from "./types.ts";
+import { type Car, type Paint, SHEET, type Vec3 } from "./types.ts";
 
 export const AA = 0.0025; // about one texel, in car units: half-width of a soft edge
 
@@ -552,18 +552,112 @@ const helpers = {
   sampleImage,
 };
 
+/** What one paint layer returns. A channel left out leaves what is below it as it is. */
+export interface LayerPaint {
+  colour?: Vec3 | Float32Array; // one colour, or M * 3, 0..255
+  alpha?: number | Float32Array; // one value or M, 0..1; 1 when left out
+  metallic?: number | Float32Array; // one value or M, 0..255
+  rough?: number | Float32Array;
+}
+
+export interface PaintLayer {
+  name: string;
+  opacity: number; // 0..1
+  paint(car: Car, lib: Lib): LayerPaint | Promise<LayerPaint>;
+}
+
+/** Throws unless `value` is `count` finite numbers or, where `single` allows, one. */
+function checkChannel(value: unknown, name: string, count: number, single: boolean, max = Infinity): void {
+  const one = single && typeof value === "number";
+  if (!one && !Array.isArray(value) && !(ArrayBuffer.isView(value) && "length" in value))
+    throw new Error(`${name} must be ${single ? "a number or " : ""}an array of ${count} numbers, not ${typeof value}`);
+  const array = (one ? [value] : value) as ArrayLike<number>;
+  if (!one && array.length !== count) throw new Error(`${name} has ${array.length} values; it needs ${count}`);
+  const min = max === Infinity ? -Infinity : 0;
+  for (let i = 0; i < array.length; i++) {
+    const x = array[i];
+    if (Number.isFinite(x) && x >= min && x <= max) continue;
+    const at = one ? name : `${name}[${i}]`;
+    if (!Number.isFinite(x)) throw new Error(`${at} is not a finite number`);
+    if (x < min || x > max) throw new Error(`${at} is ${x}; it must be from ${min} to ${max}`);
+  }
+}
+
+/** Blend one channel of a layer into `out` (`size` values per texel) at opacity * alpha. */
+function blend(
+  out: Float32Array,
+  size: number,
+  value: number | ArrayLike<number>,
+  alpha: number | Float32Array,
+  opacity: number,
+): void {
+  const flat = typeof value === "number" || value.length === size;
+  for (let i = 0, j = 0; j < out.length; i++, j += size) {
+    const a = opacity * (typeof alpha === "number" ? alpha : alpha[i]);
+    if (!a) continue;
+    for (let c = 0; c < size; c++) {
+      const v = typeof value === "number" ? value : value[(flat ? 0 : j) + c];
+      out[j + c] += (v - out[j + c]) * a;
+    }
+  }
+}
+
+/** Paint the layers bottom to top over a neutral grey, matt base. */
+async function compose(car: Car, layers: PaintLayer[], lib: Lib): Promise<Paint> {
+  const { count } = car;
+  const colour = new Float32Array(count * 3).fill(128);
+  const metallic = new Float32Array(count);
+  const rough = new Float32Array(count).fill(128);
+  for (const layer of layers) {
+    try {
+      const { opacity } = layer;
+      checkChannel(opacity, "opacity", 1, true, 1);
+      if (!opacity) continue;
+      const paint = await layer.paint(car, lib);
+      if (
+        paint?.colour === undefined &&
+        paint?.metallic === undefined &&
+        paint?.rough === undefined &&
+        paint?.alpha === undefined
+      )
+        throw new Error("return a colour, metallic or rough channel");
+      const alpha = paint.alpha ?? 1;
+      checkChannel(alpha, "alpha", count, true, 1);
+      if (paint.colour !== undefined) {
+        const one = (paint.colour as ArrayLike<number>)?.length === 3;
+        checkChannel(paint.colour, "colour", one ? 3 : count * 3, false);
+      }
+      if (paint.metallic !== undefined) checkChannel(paint.metallic, "metallic", count, true);
+      if (paint.rough !== undefined) checkChannel(paint.rough, "rough", count, true);
+      if (alpha === 0) continue;
+      if (paint.colour !== undefined) blend(colour, 3, paint.colour, alpha, opacity);
+      if (paint.metallic !== undefined) blend(metallic, 1, paint.metallic, alpha, opacity);
+      if (paint.rough !== undefined) blend(rough, 1, paint.rough, alpha, opacity);
+    } catch (cause) {
+      const { name, message, stack } = cause instanceof Error ? cause : new Error(String(cause));
+      // The original stack keeps the places in the design that led here.
+      const error = new Error(`layer "${layer.name}": ${message}`, { cause });
+      throw Object.assign(error, { name, stack });
+    }
+  }
+  return { colour, metallic, rough };
+}
+
 /** The `lib` a design receives. */
 export type Lib = typeof helpers & {
   layers: string[];
   layer: Layers["solid"];
   loadImage(path: string): Promise<Picture>; // an image in the project folder, e.g. "uploads/logo.png"
+  compose(car: Car, layers: PaintLayer[]): Promise<Paint>;
 };
 
 export function createLib(folder: string, layers: Layers): Lib {
-  return {
+  const lib: Lib = {
     ...helpers,
     layers: layers.names,
     layer: layers.solid,
     loadImage: async (path) => decodePicture(await Bun.file(resolve(folder, path)).bytes()),
+    compose: (car, stack) => compose(car, stack, lib),
   };
+  return lib;
 }

@@ -64,6 +64,10 @@ The preview approximates Paint Shop's lighting. Mirror finishes won't show sharp
 
 In a browser, choose **AI Assisted Creation**, name a project and pick a car. Describe the design or attach reference art. You can rotate the preview as the agent works, ask for a change and go back to an earlier version.
 
+The agent uses named layers for new paints. Try "Lock the base and stripes, then move the door sponsor forward" or "Show me the sponsor by itself." Ask in chat to change the order, opacity or visibility. Restoring a version brings back its layers and locks. The paint and spec files stay flat. Older designs still work as a single script.
+
+The agent can inspect layers with `list_layers`, change them with `add_layer`, `edit_layer`, `remove_layer` and `set_layer_properties`, and show one with `preview_layer` without saving a version.
+
 On a phone, drag the bar below the car to resize the preview. Drag the car to rotate it or pinch to zoom. Switch between **Chat**, **Versions** and **View** below the preview. Tap the back arrow by the project name to switch projects.
 
 ![An example Porsche project with a blank car and a draft request for an orange paint with a navy center stripe](docs/images/design.webp)

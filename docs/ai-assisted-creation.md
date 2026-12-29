@@ -80,6 +80,8 @@ projects/<id>/
 
 Each successful build saves a version. Clicking one previews it, and restoring it copies its `design.ts` back as the current design. Write a version to a temporary folder and rename it when complete, so the page never loads half a file.
 
+For new paints, the agent builds `design.ts` from named layers. The file keeps each layer's source, order, visibility, opacity and lock, including hidden layers. Restoring a version restores that stack. A single-layer preview doesn't change the design or add a version. Older `design.ts` files still run as written.
+
 ### Building a paint
 
 1. Get the car's template, downloading it on first use.

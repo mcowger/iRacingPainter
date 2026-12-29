@@ -5,8 +5,8 @@ description: Design an iRacing paint for the project's car by writing design.ts,
 
 # Designing a paint
 
-A project is one paint for one car. You write `design.ts` in the project folder; the engine turns
-it into the paint and its spec map. Concept art the user uploaded is in `uploads/`. Read the images.
+A project is one paint for one car. Use named layers to build `design.ts`. The engine turns it
+into the paint and its spec map. Concept art the user uploaded is in `uploads/`. Read the images.
 
 ## Tools
 
@@ -14,6 +14,11 @@ These and the file tools are all there is. There is no shell, Python, Node or Im
 
 | Tool                                          | What it gives                                                                                                                                                                                                                                                                                                                                                                                                          |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_layers`                                 | paint layers from bottom to top. Give `name` to read just that layer and its source                                                                                                                                                                                                                                                                                                                                    |
+| `add_layer`, `edit_layer`                     | add a named element or replace its function body                                                                                                                                                                                                                                                                                                                                                                       |
+| `set_layer_properties`                        | change `visible`, `opacity`, `locked` or `index` (0 is bottom)                                                                                                                                                                                                                                                                                                                                                         |
+| `remove_layer`                                | remove one named element                                                                                                                                                                                                                                                                                                                                                                                               |
+| `preview_layer`                               | show one layer over grey, even if hidden, without saving a version                                                                                                                                                                                                                                                                                                                                                     |
 | `save_note`, `delete_note`, `read_all_notes`  | named notes on the design: colours, fonts, the user's likes and decisions                                                                                                                                                                                                                                                                                                                                              |
 | `project_info`                                | the car, the notes, the concept art with sizes, and every version with its check results                                                                                                                                                                                                                                                                                                                               |
 | `describe_car`                                | extents, body widths, wheel arches, wings, number panels and the template's layer names; with `layer` (a pattern such as `sponsor`), where those layers sit on the car                                                                                                                                                                                                                                                 |
@@ -51,11 +56,40 @@ something as missing.
    return { project, car, palettes };
    ```
 
-2. Write `design.ts`, call `build_paint`, look at the contact sheet.
+2. Call `list_layers`. Add or edit the relevant layers, call `build_paint`, look at the contact sheet.
 3. Compare the side views of the concept with `ortho_view`. It has no lighting, no spec map and no
    tyres or number plates in the way; grey gaps are surfaces the car's mesh lacks.
-4. Change `design.ts`, rebuild, repeat.
+4. Adjust only the layers that need work, rebuild, repeat.
 5. Look at the missed overlay: it shows surfaces the previews do not.
+
+## Paint layers
+
+Start a new design with `add_layer` for the base. Give each stripe group, logo and other element the user
+might change separately its own name. These are your paint layers, not the car template masks in `lib.layers`.
+Use `list_layers` with `name` before editing. Keep unrelated layers and their assets intact. Never unlock a
+layer unless the user asks. Unlock with `locked: false` in a separate call. Use the layer tools, not file
+edits, for layered designs. Only if `list_layers` reports `legacy`, edit the existing `design.ts` directly.
+
+`source` is the body of an async TypeScript function with `car` and `lib` in scope. No imports or exports.
+Treat the inputs as read-only. Return the channels you want to change. Colour is one RGB triple or a
+`Float32Array` of `car.count * 3` values. `metallic` and `rough` are numbers or `Float32Array`s of `car.count`
+values. All three use 0..255. `alpha` is a number or a mask of `car.count` values, 0..1, default 1.
+Each channel blends over the one below at `alpha * opacity`. Omitted channels stay as they were.
+The stack starts on grey (128), metallic 0, rough 128. For example, in `codemode`:
+
+```js
+await tools.add_layer({ name: "Navy base", source: 'return {colour: lib.rgb("102040"), rough: 95};' });
+await tools.add_layer({
+  name: "Centre stripe",
+  source: `
+  const alpha = Float32Array.from(car.lat, y => lib.span(y, -0.12, 0.12));
+  return {colour: lib.rgb("FF7700"), alpha, metallic: 160};
+`,
+});
+```
+
+Call the data tools from `codemode` or directly. Call `preview_layer` directly to inspect one element.
+Use `build_paint` to check the full design and save a version.
 
 ## design.ts
 

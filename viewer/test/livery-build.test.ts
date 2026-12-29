@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type Layer, writePsdUint8Array } from "ag-psd";
 import { encode } from "fast-png";
 import { zipSync } from "fflate";
+import { changeLayer, listLayers, previewLayer } from "../src/ai/layers.ts";
 import { decodeImage } from "../src/core/image.ts";
 import { check, encodeTga, paintSheet, specSheet } from "../src/livery/build.ts";
 import * as lib from "../src/livery/lib.ts";
@@ -71,6 +72,66 @@ export default function () {
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 300);
     await expect(run(forever, { signal: controller.signal })).rejects.toThrow("abort");
+  });
+});
+
+test("layer edits, hidden previews and order affect only the intended paint", async () => {
+  const design = join(folder, "design.ts");
+  const build = (path: string) => runDesign({ design: path, car: { module: fixture } });
+  const base = { name: "base", source: "return {colour:[20,40,60],rough:20};", locked: true };
+  const stripe = { name: "stripe", source: "return {colour:[100,100,100], alpha: new Float32Array([0.5,0])};" };
+  await Promise.all([changeLayer(folder, "add", base), changeLayer(folder, "add", { ...stripe, visible: false })]);
+  await expect(changeLayer(folder, "add", stripe)).rejects.toThrow("already exists");
+  await expect(changeLayer(folder, "set", { name: "base", locked: false, index: 1 })).rejects.toThrow("locked");
+  await expect(changeLayer(folder, "set", { name: "stripe", index: 2 })).rejects.toThrow("index");
+  await expect(changeLayer(folder, "set", { name: "stripe", opacity: 2 })).rejects.toThrow();
+  const solo = await previewLayer(folder, "stripe", build);
+  expect([...solo.colour]).toEqual([114, 114, 114, 128, 128, 128]);
+  expect([...(await build(design)).colour]).toEqual([20, 40, 60, 20, 40, 60]);
+  await changeLayer(folder, "set", { name: "stripe", visible: true, opacity: 0.5 });
+  expect([...(await build(design)).colour]).toEqual([40, 55, 70, 20, 40, 60]);
+  await changeLayer(folder, "set", { name: "stripe", index: 0 });
+  expect([...(await build(design)).colour]).toEqual([20, 40, 60, 20, 40, 60]);
+  expect(await listLayers(folder, "base")).toMatchObject({ ...base, index: 1 });
+});
+
+describe("lib.compose in a design", () => {
+  const design = (layers: string) =>
+    run(`export const CARBON = [1, 2, 3];
+export default async function (car: any, lib: any) {
+  return lib.compose(car, [${layers}]);
+}`);
+  const layer = (name: string, opacity: number, body: string) =>
+    `{ name: "${name}", opacity: ${opacity}, paint: async (car: any, lib: any) => { ${body} } }`;
+
+  test("blends the channels a layer has, bottom to top, at opacity * alpha", async () => {
+    const out = await design(
+      [
+        layer("base", 1, "return { colour: [200, 100, 0], metallic: 100 };"),
+        layer(
+          "top",
+          0.5,
+          "return { colour: lib.fill(car.count, [0, 0, 200]), alpha: new Float32Array([1, 0]), rough: 0 };",
+        ),
+        layer("off", 0, 'throw new Error("not painted");'),
+      ].join(","),
+    );
+    expect([...out.colour]).toEqual([100, 50, 100, 200, 100, 0]);
+    expect([...out.metallic]).toEqual([100, 100]);
+    expect([...out.rough]).toEqual([64, 128]);
+  });
+
+  test("names the layer and the place of a failure", async () => {
+    await expect(design(layer("stripe", 1, 'throw new Error("boom");'))).rejects.toThrow(
+      /layer "stripe": boom[\s\S]*design\d+\.ts:\d+/,
+    );
+    await expect(design(layer("stripe", 1, "return { alpha: 2 };"))).rejects.toThrow('layer "stripe": alpha is 2');
+    await expect(design(layer("stripe", 1, "return { rough: new Float32Array(3) };"))).rejects.toThrow(
+      'layer "stripe": rough has 3 values',
+    );
+    await expect(design(layer("stripe", 1, "return { colour: [0, NaN, 0] };"))).rejects.toThrow(
+      'layer "stripe": colour[1] is not a finite number',
+    );
   });
 });
 

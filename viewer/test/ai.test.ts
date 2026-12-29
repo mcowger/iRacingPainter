@@ -414,6 +414,42 @@ describe("ai", () => {
     expect(declared).not.toContain("bash");
   });
 
+  test("layer tools protect, preview and restore editable sources", async () => {
+    const id = await create("layers");
+    const run = async (name: string, args: object, error = false) => {
+      await message(id, `tool ${name} ${JSON.stringify(args)}`);
+      const entry = (await idle(id)).transcript.filter((e) => e.role === "tool").at(-1)!;
+      expect(entry.tool!.error, entry.text).toBe(error);
+      return entry;
+    };
+    const name = "logo";
+    const source = "return {colour:[10,20,30]};";
+    await run("add_layer", { name, source, locked: true, visible: false });
+    await run("edit_layer", { name, source: "return {rough:80};" }, true);
+    await run("remove_layer", { name }, true);
+    await run("write", { path: "design.ts", content: "lost" }, true);
+    await run("delete_file", { path: "./design.ts" }, true);
+    expect((await run("preview_layer", { name })).images[0]).toStartWith("renders/");
+    expect((await get(id)).versions).toEqual([]);
+    await run("build_paint", {});
+    await run("set_layer_properties", { name, locked: false });
+    await run("edit_layer", { name, source: "return {rough:80};" });
+    expect((await run("list_layers", { name })).text).toContain("rough:80");
+    await run("remove_layer", { name });
+    expect((await run("list_layers", {})).text).not.toContain(name);
+    expect((await send("POST", `projects/${id}/versions/1/restore`)).status).toBe(204);
+    const restored = await run("list_layers", { name });
+    expect(JSON.parse(restored.text)).toMatchObject({ name, source, locked: true, visible: false });
+  }, 20000);
+
+  test("layer tools never replace an existing plain design", async () => {
+    const id = await create("legacy");
+    const path = join(dir, "projects", id, "design.ts");
+    writeFileSync(path, "// legacy");
+    await message(id, `tool add_layer ${JSON.stringify({ name: "base", source: "return {rough:10};" })}`);
+    expect((await idle(id)).transcript.find((e) => e.tool)!.tool!.error).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe("// legacy");
+  });
   test("files are copied and moved within the project, keeping versions and chat", async () => {
     const id = await create("files");
     const project = join(dir, "projects", id);
