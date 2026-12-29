@@ -792,6 +792,21 @@ dialog::backdrop {
 #ai-setup form {
   margin: 6px 0;
 }
+#ai-login {
+  width: min(440px, 90vw);
+}
+#ai-login > div {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+#ai-login a {
+  color: #79c0ff;
+}
+#ai-login strong {
+  user-select: all;
+}
+#ai-login input,
 #ai-setup input {
   flex: 1;
   width: 100%;

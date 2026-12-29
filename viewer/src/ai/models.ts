@@ -1,7 +1,15 @@
 /** Settings, API keys and endpoints, all kept in <ai dir>/agent. Keys go in and never come out. */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Api, ImageApi, ImageModel, ImagesContext, ImagesOptions, Model } from "@earendil-works/pi-ai";
+import type {
+  Api,
+  AuthInteraction,
+  ImageApi,
+  ImageModel,
+  ImagesContext,
+  ImagesOptions,
+  Model,
+} from "@earendil-works/pi-ai";
 import { bedrockProviderModule } from "@earendil-works/pi-ai/bedrock-provider";
 import { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
 import { setBedrockProviderModule } from "@earendil-works/pi-ai/compat";
@@ -15,6 +23,11 @@ registerBunOAuthFlows();
 setBedrockProviderModule(bedrockProviderModule);
 
 const THINKING = ["off", "low", "medium", "high"];
+const subscriptions: Record<string, string> = {
+  anthropic: "Claude Pro / Max",
+  openai: "ChatGPT",
+  "openai-codex": "Codex via ChatGPT",
+};
 
 export interface Chosen {
   model: Model<Api>;
@@ -102,6 +115,8 @@ export class Models {
         name: p.name,
         configured: !!(await this.runtime.checkAuth(p.id).catch(() => undefined)),
         apiKey: !!p.auth.apiKey?.login,
+        subscription: p.auth.oauth && subscriptions[p.id],
+        signedIn: this.runtime.isUsingOAuth(p.id),
       })),
     );
     const models = (await this.available()).map((m) => ({ provider: m.provider, id: m.id, name: m.name }));
@@ -142,13 +157,33 @@ export class Models {
   /** The model at the endpoint that overrides its provider's, if one does. */
   private async redirected<T extends { provider: string; baseUrl: string }>(model: T): Promise<T> {
     const endpoint = (await this.settings()).endpoints[model.provider];
-    return endpoint?.on ? { ...model, baseUrl: redirect(model.baseUrl, endpoint.url) } : model;
+    return endpoint?.on && !this.runtime.isUsingOAuth(model.provider)
+      ? { ...model, baseUrl: redirect(model.baseUrl, endpoint.url) }
+      : model;
   }
 
   private provider(id: string) {
     const found = this.runtime.getProvider(id);
     if (!found) throw new HttpError(404, `unknown provider ${id}`);
     return found;
+  }
+
+  async signIn(id: string, interaction: AuthInteraction) {
+    if (!this.provider(id).auth.oauth || !Object.hasOwn(subscriptions, id))
+      throw new HttpError(400, "This provider doesn't support subscription sign-in");
+    const path = join(this.dir, "device.json");
+    let device = await readJson<{ id: string }>(path);
+    if (!device) {
+      device = { id: crypto.randomUUID() };
+      await writeJson(path, device);
+    }
+    const deviceId = device.id;
+    await this.runtime.login(id, "oauth", interaction, { agentName: "irpaint", getDeviceId: () => deviceId });
+  }
+
+  async signOut(id: string) {
+    if (!Object.hasOwn(subscriptions, id) || !this.runtime.isUsingOAuth(id)) throw new HttpError(400, "Not signed in");
+    await this.runtime.logout(id);
   }
 
   async setKey(id: string, key: unknown) {

@@ -6,6 +6,11 @@
  *   GET    state                                  -> AiState
  *   PUT    settings            Partial<Settings>  -> AiState
  *   PUT    auth/:provider      {apiKey}           -> AiState
+ *   POST   auth/:provider                         -> {id} starts OAuth
+ *   DELETE auth/:provider                         -> AiState signs out
+ *   GET    login/:id                              -> LoginState events
+ *   PUT    login/:id          {step,answer}       -> 204
+ *   DELETE login/:id                              -> 204 cancels sign-in
  *   PUT    search              {apiKey}           -> AiState (the Tavily key; empty forgets it)
  *
  *   GET    projects                               -> ProjectSummary[]
@@ -33,9 +38,25 @@ export interface Settings {
   endpoints: Record<string, { url: string; on: boolean }>; // by provider id; url is a host or base URL, used while on
 }
 
+export interface LoginState {
+  url?: string;
+  code?: string;
+  message?: string;
+  prompt?: { step: number; message: string; placeholder?: string; options?: readonly { id: string; label: string }[] };
+  done?: boolean;
+  error?: string;
+}
+
 export interface AiState {
   settings: Settings;
-  providers: { id: string; name: string; configured: boolean; apiKey: boolean }[];
+  providers: {
+    id: string;
+    name: string;
+    configured: boolean;
+    apiKey: boolean;
+    subscription?: string;
+    signedIn?: boolean;
+  }[];
   models: { provider: string; id: string; name: string }[]; // image-capable models of configured providers
   imageModels: AiState["models"]; // image generators of configured providers
   searchKey: boolean; // whether web searches use a Tavily key

@@ -72,7 +72,9 @@ On a phone, drag the bar below the car to resize the preview. Drag the car to ro
 
 ![An example Porsche project with a blank car and a draft request for an orange paint with a navy center stripe](docs/images/design.webp)
 
-Set up an image-capable model with your provider's API key. An optional **Image model** can generate or edit artwork. The provider bills you for model and image usage. AI features are web only.
+In **Model setup**, open **Anthropic**, **OpenAI** or **OpenAI Codex** under **Providers** to sign in with Claude Pro / Max, ChatGPT or Codex via ChatGPT. You can also use an API key. Signing in replaces that provider's saved key. Choose a model that accepts images after signing in. An optional **Image model** can generate or edit artwork. Usage limits and charges depend on the provider and plan.
+
+Open the sign-in link in your browser. If irpaint runs in Docker or on another machine, choose copy code for Claude or device code for Codex. For ChatGPT, paste the final redirect URL into irpaint if the browser can't reach localhost. **Sign out** removes the subscription credential from this irpaint server.
 
 **Export** includes the paint TGA, spec TGA and MIP, previews, design source, initial request, uploaded images and notes. The debug export also includes the conversation and tool calls in `conversation.jsonl.gz`. Review it for private information and server paths before sharing.
 

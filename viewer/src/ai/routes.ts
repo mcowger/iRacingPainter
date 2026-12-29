@@ -5,6 +5,7 @@ import type { Engine, EngineEnv } from "../livery/types.ts";
 import { guard, HttpError, pixels, specPixels } from "../web/http.ts";
 import { Agents } from "./agent.ts";
 import type { Project, ProjectSummary } from "./api.ts";
+import { Login } from "./login.ts";
 import { Models } from "./models.ts";
 import { MAX_UPLOAD_IMAGE, type Meta, Projects } from "./projects.ts";
 
@@ -68,6 +69,7 @@ export async function createAi(options: AiOptions): Promise<Ai> {
   process.env.PI_CODING_AGENT_DIR = join(dir, "agent");
   const projects = new Projects(join(dir, "projects"));
   const models = await Models.create(join(dir, "agent"));
+  let login: Login | undefined;
   const agents = new Agents({
     dir,
     projects,
@@ -178,8 +180,23 @@ export async function createAi(options: AiOptions): Promise<Ai> {
       await models.change(await body(request));
       return state();
     }
+    if (area === "login" && id) {
+      if (!login || login.id !== id) throw new HttpError(404, "Sign-in expired");
+      const current = login;
+      if (method === "GET") return events(request, (send) => current.watch(send));
+      if (method === "PUT") current.answer(await body(request));
+      else if (method === "DELETE") current.cancel();
+      else throw new HttpError(405, "method not allowed");
+      return none();
+    }
     if (area === "auth" && id) {
-      if (method === "PUT") await models.setKey(id, (await body(request)).apiKey);
+      if (login?.pending) throw new HttpError(409, "Finish or cancel the current sign-in first");
+      if (method === "POST") {
+        login = new Login(models, id);
+        return Response.json({ id: login.id });
+      }
+      if (method === "DELETE") await models.signOut(id);
+      else if (method === "PUT") await models.setKey(id, (await body(request)).apiKey);
       else throw new HttpError(405, "method not allowed");
       return state();
     }
@@ -212,6 +229,7 @@ export async function createAi(options: AiOptions): Promise<Ai> {
       }
     },
     async close() {
+      login?.cancel();
       await agents.close();
     },
   };

@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
-import type { AiState, ChatEntry, Project, ProjectEvent } from "../src/ai/api.ts";
+import type { AiState, ChatEntry, LoginState, Project, ProjectEvent } from "../src/ai/api.ts";
 import type { Outline } from "../src/ai/artwork.ts";
 import { forModel, prunedImages } from "../src/ai/images.ts";
 import { Models } from "../src/ai/models.ts";
@@ -229,6 +229,82 @@ describe("ai", () => {
     const state = JSON.parse(text);
     expect(state.models.filter((m: Model) => m.provider === "fake").map((m: Model) => m.id)).toEqual(["fake", "wide"]);
     expect(state.providers.find((p: Provider) => p.id === "fake")!.configured).toBe(true);
+  });
+
+  test("subscription sign-in saves credentials, notifies the page and signs out without exposing tokens", async () => {
+    const state = async (): Promise<AiState> => (await call("state")).json();
+    const providers = (await state()).providers.filter((p) => p.subscription);
+    expect(providers.map((p) => p.id).sort()).toEqual(["anthropic", "openai", "openai-codex"]);
+    const real = globalThis.fetch;
+    const access = "test-access-credential";
+    const refresh = "test-refresh-credential";
+    const network = spyOn(globalThis, "fetch").mockImplementation((async (url: string, init?: RequestInit) => {
+      if (url.startsWith(base())) return real(url, init);
+      if (url.includes("deviceauth/usercode"))
+        return Response.json({ device_auth_id: "test-device", user_code: "TEST-CODE", interval: 5 });
+      if (url.includes("deviceauth/token")) return new Response(null, { status: 403 });
+      if (url === "https://platform.claude.com/v1/oauth/token")
+        return Response.json({ access_token: access, refresh_token: refresh, expires_in: 3600 });
+      throw new Error("unexpected request");
+    }) as typeof fetch);
+    const start = async (provider: string) => {
+      const { id } = await (await send("POST", `auth/${provider}`)).json();
+      const path = `login/${id}`;
+      const stream = (await call(path)).body!.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "";
+      const next = async (match: (s: LoginState) => boolean) => {
+        for (;;) {
+          const split = buffer.indexOf("\n\n");
+          if (split < 0) {
+            const chunk = await stream.read();
+            if (chunk.done) throw new Error("sign-in disconnected");
+            buffer += chunk.value;
+            continue;
+          }
+          const line = buffer.slice(0, split);
+          buffer = buffer.slice(split + 2);
+          if (!line.startsWith("data: ")) continue;
+          expect(line).not.toContain(access);
+          expect(line).not.toContain(refresh);
+          const event: LoginState = JSON.parse(line.slice(6));
+          if (match(event)) return event;
+          if (event.done) throw new Error(event.error ?? "unexpected login end");
+        }
+      };
+      const choose = async (label: RegExp) => {
+        const { prompt } = await next((e) => !!e.prompt);
+        const answer = prompt!.options!.find((o) => label.test(o.label))!.id;
+        expect((await send("PUT", path, { step: prompt!.step, answer })).status).toBe(204);
+      };
+      return { stream, path, next, choose };
+    };
+    try {
+      const claude = await start("anthropic");
+      expect((await send("POST", "auth/openai")).status).toBe(409);
+      await claude.choose(/copy code/i);
+      const screen = await claude.next((e) => !!e.url && !!e.prompt);
+      expect(new URL(screen.url!).protocol).toBe("https:");
+      expect((await send("PUT", claude.path, { step: 1, answer: "stale" })).status).toBe(409);
+      await send("PUT", claude.path, { step: screen.prompt!.step, answer: "test-code" });
+      expect((await claude.next((e) => !!e.done)).error).toBeUndefined();
+      await claude.stream.cancel();
+      const connected = await state();
+      expect(connected.providers.find((p) => p.id === "anthropic")).toMatchObject({ signedIn: true, configured: true });
+      expect(connected.models.some((m) => m.provider === "anthropic")).toBe(true);
+      expect(JSON.stringify(connected)).not.toContain(access);
+      expect(JSON.stringify(connected)).not.toContain(refresh);
+      expect((await Models.create(join(dir, "agent"))).runtime.isUsingOAuth("anthropic")).toBe(true);
+      expect((await send("DELETE", "auth/anthropic")).status).toBe(200);
+      expect((await state()).providers.find((p) => p.id === "anthropic")?.signedIn).toBe(false);
+      const codex = await start("openai-codex");
+      await codex.choose(/device code/i);
+      expect((await codex.next((e) => !!e.code)).code).toBe("TEST-CODE");
+      await send("DELETE", codex.path);
+      expect((await codex.next((e) => !!e.done)).error).toContain("cancelled");
+      await codex.stream.cancel();
+    } finally {
+      network.mockRestore();
+    }
   });
 
   test("sends nothing until a model is chosen", async () => {

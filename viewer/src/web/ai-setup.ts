@@ -1,5 +1,5 @@
 /** The model setup dialog: provider keys and endpoints, the model, thinking and the customer ID. */
-import type { AiState, Settings } from "../ai/api.ts";
+import type { AiState, LoginState, Settings } from "../ai/api.ts";
 import { call, element, get, node } from "./ai-common.ts";
 
 const dialog = element<HTMLDialogElement>("ai-setup");
@@ -30,9 +30,106 @@ async function update(path: string, method: string, body?: unknown) {
 
 const save = (settings: Partial<Settings>) => update("settings", "PUT", settings);
 
-function provider({ id, name, configured, apiKey }: AiState["providers"][number]) {
+async function signIn(path: string, subscription: string) {
+  const screen = node("div", {}, "Starting sign-in...");
+  const cancel = node("button", { type: "button" }, "Cancel");
+  const modal = node("dialog", { id: "ai-login" }, node("h3", {}, subscription), screen, cancel);
+  document.body.append(modal);
+  modal.showModal();
+  errorLine.textContent = "";
+  let stream: EventSource | undefined;
+  let pending: string | undefined;
+  const stop = () => {
+    stream?.close();
+    if (pending) void call(pending, "DELETE").catch(fail);
+    modal.remove();
+  };
+  modal.onclose = stop;
+  cancel.onclick = () => modal.close();
+  const failed = (error: unknown) => {
+    if (!modal.open) return;
+    stream?.close();
+    screen.textContent = (error as Error).message;
+    cancel.textContent = "Close";
+  };
+  try {
+    const { id } = await (await call(path, "POST")).json();
+    const login = `login/${id}`;
+    if (!modal.open) {
+      await call(login, "DELETE");
+      return;
+    }
+    pending = login;
+    stream = new EventSource(`/api/ai/${login}`);
+    stream.onerror = () => failed(new Error("Lost the sign-in connection. Please try again."));
+    stream.onmessage = (event) => {
+      if (!modal.open) return;
+      const { url, code, message, prompt, done, error }: LoginState = JSON.parse(event.data);
+      if (done) {
+        pending = undefined;
+        stream?.close();
+        if (error) return failed(new Error(error));
+        modal.close();
+        void update("state", "GET");
+        return;
+      }
+      screen.replaceChildren();
+      if (url)
+        screen.append(
+          node("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, `Open ${subscription} sign-in`),
+        );
+      if (code) screen.append(node("p", {}, "Enter this code: ", node("strong", {}, code)));
+      if (message && !prompt) screen.append(node("p", {}, message));
+      if (!prompt) {
+        if (!message && !code) screen.append("Waiting for sign-in...");
+        return;
+      }
+      const answer = (value: string) => {
+        screen.textContent = "Waiting for sign-in...";
+        void call(login, "PUT", { step: prompt.step, answer: value }).catch(failed);
+      };
+      screen.append(node("p", {}, prompt.message));
+      if (prompt.options) {
+        for (const option of prompt.options)
+          screen.append(node("button", { type: "button", onclick: () => answer(option.id) }, option.label));
+      } else {
+        const input = node("input", {
+          type: "password",
+          required: true,
+          autocomplete: "off",
+          placeholder: prompt.placeholder || "Code or redirect URL",
+        });
+        input.setAttribute("aria-label", prompt.message);
+        const form = node("form", { className: "row" }, input, node("button", {}, "Continue"));
+        form.onsubmit = (event) => {
+          event.preventDefault();
+          answer(input.value);
+        };
+        screen.append(form);
+      }
+    };
+  } catch (error) {
+    failed(error);
+  }
+}
+
+function provider({ id, name, configured, apiKey, subscription, signedIn }: AiState["providers"][number]) {
   const path = `auth/${encodeURIComponent(id)}`;
   const body = node("div", { className: "provider" });
+  const summary = node(
+    "summary",
+    {},
+    name,
+    configured ? node("span", { className: "ok" }, signedIn ? " ✓ signed in" : " ✓ set up") : "",
+  );
+  const details = node("details", {}, summary, body);
+  if (subscription) {
+    const button = node("button", { type: "button" }, signedIn ? "Sign out" : `Sign in with ${subscription}`);
+    button.onclick = () => (signedIn ? update(path, "DELETE") : signIn(path, subscription));
+    body.append(button);
+    if (signedIn || !apiKey) return details;
+    if (configured) body.append(node("p", {}, "Signing in replaces the saved API key for this provider."));
+  }
   const saved = state.settings.endpoints[id];
   const key = apiKey ? node("input", { type: "password", placeholder: "API key", autocomplete: "off" }) : undefined;
   key?.setAttribute("aria-label", `${name} API key`);
@@ -62,8 +159,7 @@ function provider({ id, name, configured, apiKey }: AiState["providers"][number]
     if ((await save({ endpoints })) && apiKeyValue) await update(path, "PUT", { apiKey: apiKeyValue });
   });
   body.append(form);
-  const summary = node("summary", {}, name, configured ? node("span", { className: "ok" }, " ✓ set up") : "");
-  return node("details", {}, summary, body);
+  return details;
 }
 
 /** The models grouped by provider, after a first option that stands for none. */
@@ -112,8 +208,13 @@ function render(next: AiState) {
   const open = new Set([...providerList.querySelectorAll("details[open]")].map((d) => (d as HTMLElement).dataset.id));
   providerList.replaceChildren(
     ...providers
-      .filter((p) => p.apiKey || p.configured) // the rest only offer a login, which the page does not do
-      .sort((a, b) => Number(b.configured) - Number(a.configured) || a.name.localeCompare(b.name))
+      .filter((p) => p.apiKey || p.configured || p.subscription)
+      .sort(
+        (a, b) =>
+          Number(b.configured) - Number(a.configured) ||
+          Number(!!b.subscription) - Number(!!a.subscription) ||
+          a.name.localeCompare(b.name),
+      )
       .map((p) => {
         const made = provider(p);
         made.dataset.id = p.id;
