@@ -14,7 +14,7 @@ One car takes about 40 minutes, and you can't use the PC for about half an hour 
 
 ## Steps
 
-1. Download **`irpaint-capture.exe`** from [this link](https://github.com/mcowger/iRacingPainter/releases/download/capture/irpaint-capture.exe).
+1. Open the newest [capture release](https://github.com/mcowger/iRacingPainter/releases?q=capture-v) and download **`irpaint-capture.exe`** under **Assets**.
 2. Start the iRacing UI. Open Paint Shop, make sure **Show Custom Decals** is turned off, and close Paint Shop. Leave the UI on its main page, at its normal zoom.
 3. Double-click `irpaint-capture.exe`. Windows may warn you, because the program is not signed: click **More info**, then **Run anyway**.
 4. In the black window that opens, check the customer ID it shows and press Enter. If it asks for your ID instead, or shows the wrong one, type yours and press Enter.

@@ -257,7 +257,7 @@ To download the pack from the viewer instead, replace the data file mount with `
 
 ## Add a car
 
-**Own a car that's missing?** Follow the [Windows capture guide](CAPTURE.md). You need the car in iRacing's Paint Shop and the [capture program](https://github.com/mcowger/iRacingPainter/releases/download/capture/irpaint-capture.exe), not the source code. Allow up to an hour per car. Keep Paint Shop visible and leave the mouse and keyboard alone during capture.
+**Own a car that's missing?** Follow the [Windows capture guide](CAPTURE.md). You need the car in iRacing's Paint Shop and `irpaint-capture.exe` from the newest [capture release](https://github.com/mcowger/iRacingPainter/releases?q=capture-v), not the source code. Allow up to an hour per car. Keep Paint Shop visible and leave the mouse and keyboard alone during capture.
 
 ```powershell
 .\irpaint-capture.exe --car "Porsche 963 GTP" --customer 123456
@@ -422,7 +422,7 @@ To drop cars or change the pack format, back up both packs and keep the original
 ### Releases
 
 - [Application](.github/workflows/release.yml): a `v*` tag tests and builds the platform archives, Docker image, public car pack and checksums. Tags such as `v1.0.0-rc1` create prereleases.
-- [Capture tool](.github/workflows/capture.yml): a `capture-v*` tag replaces the Windows executable in the [capture release](https://github.com/mcowger/iRacingPainter/releases/tag/capture). Match the latest application version. If that tag is taken, bump the patch within the same major and minor.
+- [Capture tool](.github/workflows/capture.yml): each `capture-v*` tag publishes the Windows executable in its own [capture release](https://github.com/mcowger/iRacingPainter/releases?q=capture-v). The application stays marked **Latest**. Match the latest application version. If that tag is taken, bump the patch within the same major and minor.
 
 ## License
 

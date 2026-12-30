@@ -1,5 +1,4 @@
-# Builds irpaint-capture.exe, the capture program for contributors. Pushing a capture-v* tag publishes it
-# to the release named "capture", apart from the releases of irpaint itself.
+# Each capture-v* tag gets its own release of irpaint-capture.exe.
 name: capture
 
 on:
@@ -48,15 +47,12 @@ jobs:
         with:
           name: irpaint-capture-windows-x64
 
-      # One release that each tag updates, so that the download link never changes. It must never be
-      # "latest": irpaint downloads its car data from the latest release.
+      # Keep the application release latest: irpaint downloads its car data from there.
       - name: Publish the program
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release view capture >/dev/null 2>&1 ||
-            gh release create capture --target "$GITHUB_SHA" --latest=false --title capture --notes ""
-          gh release upload capture irpaint-capture.exe --clobber
-          gh release edit capture --latest=false --title "Capture program (${GITHUB_REF_NAME#capture-})" --notes \
+          gh release create "$GITHUB_REF_NAME" irpaint-capture.exe --verify-tag --latest=false \
+            --title "Capture program (${GITHUB_REF_NAME#capture-})" --notes \
             "Built from $GITHUB_SHA. To capture a car you own, follow [the instructions]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CAPTURE.md). The program is not signed, so Windows SmartScreen asks for confirmation."
