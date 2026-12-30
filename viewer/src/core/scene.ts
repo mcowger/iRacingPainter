@@ -157,13 +157,13 @@ export function rankViews(car: CarEntry, center: number[]): { view: number; angl
     .sort((a, b) => a.angle - b.angle);
 }
 
-/** The closest usable captured views, with weights that fade to zero with angle. */
-export function nearestViews(car: CarEntry, center: number[], usable = (_: ViewEntry) => true): ViewWeight[] {
-  const ranked = rankViews(car, center)
-    .filter(({ view }) => usable(car.views[view]))
-    .slice(0, SOURCES + 1);
+/** Never substitute distant captures for missing sources. The next angle sets the weight cutoff. */
+export function nearestViews(car: CarEntry, center: number[], usable?: (view: ViewEntry) => boolean): ViewWeight[] {
+  const ranked = rankViews(car, center).slice(0, SOURCES + 1);
   const limit = Math.max(ranked[ranked.length - 1].angle, 1e-6);
-  return ranked.slice(0, SOURCES).map(({ view, angle }) => ({
+  const sources = ranked.slice(0, SOURCES);
+  if (usable && sources.some(({ view }) => !usable(car.views[view]))) return [];
+  return sources.map(({ view, angle }) => ({
     view,
     weight: (1 - angle / limit) ** 2 / (angle + 0.1) + 1e-4,
   }));

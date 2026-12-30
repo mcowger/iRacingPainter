@@ -108,53 +108,69 @@ const bitmap = (blob: Blob) => createImageBitmap(blob, { colorSpaceConversion: "
 
 const gunzip = (blob: Blob) => new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
 
-async function addView(car: CarInfo, view: ViewEntry) {
-  const { uv: packed, delta, images, stamps: packedStamps } = await download(car, view);
+interface CarLoad {
+  car: CarInfo;
+  nearby: ViewEntry[];
+  required: number;
+  loading: boolean;
+}
+
+let currentLoad: CarLoad;
+
+async function addView(load: CarLoad, view: ViewEntry) {
+  const { uv: packed, delta, images, stamps: packedStamps } = await download(load.car, view);
+  if (load !== currentLoad) return;
   const [filtered, stamps, white, black, outline] = await Promise.all([
     gunzip(packed),
     packedStamps && gunzip(packedStamps).then((buffer) => new Uint8Array(buffer)),
     ...images.map(bitmap),
   ] as [Promise<ArrayBuffer>, Promise<Uint8Array> | undefined, ...Promise<ImageBitmap>[]]);
-  const uv = unfilter(new Uint8Array(filtered), "u16", delta) as Uint16Array;
-  if (state.car === car) renderer.addView(view, { uv, white, black, outline, stamps });
-  for (const image of [white, black, outline]) image.close();
+  try {
+    if (load !== currentLoad) return;
+    const uv = unfilter(new Uint8Array(filtered), "u16", delta) as Uint16Array;
+    renderer.addView(view, { uv, white, black, outline, stamps });
+  } finally {
+    for (const image of [white, black, outline]) image.close();
+  }
 }
 
-let nearby: number[] | undefined; // camera position to load views around
-let loading = false;
-
-/** Load the views around a camera in the background, sharpening the picture as they arrive. */
-async function loadNearby(center: number[]) {
-  nearby = center;
-  if (loading) return;
-  loading = true;
+/** Recheck the latest camera after each download. Draw before prefetch can evict a required view. */
+async function loadNearby(load: CarLoad, nearby: ViewEntry[], required: number) {
+  load.nearby = nearby;
+  load.required = required;
+  if (load.loading) return;
+  load.loading = true;
   try {
-    while (state.car && geometry) {
-      const [view] = renderer.missing(nearby, NEARBY_VIEWS);
-      if (!view) break;
-      const used = renderer.missing(nearby, SOURCES).includes(view);
-      await addView(state.car, view);
-      if (used && !state.golden) draw();
+    while (load === currentLoad) {
+      const missing = load.nearby.findIndex((view) => !renderer.has(view));
+      if (load.required && (missing < 0 || missing >= load.required)) {
+        draw();
+        return;
+      }
+      if (missing < 0) return;
+      await addView(load, load.nearby[missing]);
     }
   } catch (error) {
-    report(error);
+    if (load === currentLoad) report(error);
   } finally {
-    loading = false;
+    load.loading = false;
   }
 }
 
 /** Download every view, compressed, so that turning the car never waits for the network. */
-async function prefetch(car: CarInfo) {
-  const queue = [...car.views];
+async function prefetch(load: CarLoad) {
+  const queue = [...load.car.views];
   await Promise.all(
     Array.from({ length: PREFETCH_CONNECTIONS }, async () => {
-      for (let view = queue.shift(); view && state.car === car; view = queue.shift())
-        await download(car, view).catch(() => {}); // retried, and reported, when the view is needed
+      for (let view = queue.shift(); view && load === currentLoad; view = queue.shift())
+        await download(load.car, view).catch(() => {}); // retried, and reported, when the view is needed
     }),
   );
 }
 
 async function loadCar(car: CarInfo) {
+  const load: CarLoad = { car, nearby: [], required: 0, loading: false };
+  currentLoad = load;
   state.car = car;
   geometry = undefined;
   state.golden = state.golden && (car.views.find((v) => v.name === state.golden!.name) ?? car.views[0]);
@@ -163,33 +179,45 @@ async function loadCar(car: CarInfo) {
   cameras.show(car);
   badge.textContent = `Loading ${car.name}…`;
   const orbits = [...new Set(car.views.map((v) => v.name.split("_")[0]))];
-  const [response, plates] = await Promise.all([
-    request(`${base(car)}/geometry`),
-    Promise.all(
-      orbits.map(
-        async (orbit) => [orbit, await bitmap(await (await request(`${base(car)}/backdrop/${orbit}`)).blob())] as const,
-      ),
-    ),
-  ]);
-  const lengths = response.headers.get("x-lengths")!.split(",").map(Number);
-  const buffer = await response.arrayBuffer();
-  if (state.car !== car) return;
-  let offset = 0;
-  const [meshPosition, meshIndex, meshUv, shellPosition, shellIndex] = lengths.map((length) => {
-    const part = buffer.slice(offset, offset + length);
-    offset += length;
-    return part;
-  });
-  geometry = {
-    mesh: { position: new Float32Array(meshPosition), index: new Uint32Array(meshIndex), uv: new Uint16Array(meshUv) },
-    shell: { position: new Float32Array(shellPosition), index: new Uint32Array(shellIndex) },
-  };
-  renderer.setCar(car as unknown as CarEntry, geometry, new Map(plates));
+  const plates = new Map<string, ImageBitmap>();
+  try {
+    const [response] = await Promise.all([
+      request(`${base(car)}/geometry`),
+      ...orbits.map(async (orbit) => {
+        const image = await bitmap(await (await request(`${base(car)}/backdrop/${orbit}`)).blob());
+        if (load === currentLoad) plates.set(orbit, image);
+        else image.close();
+      }),
+    ]);
+    const lengths = response.headers.get("x-lengths")!.split(",").map(Number);
+    const buffer = await response.arrayBuffer();
+    if (load !== currentLoad) return;
+    let offset = 0;
+    const [meshPosition, meshIndex, meshUv, shellPosition, shellIndex] = lengths.map((length) => {
+      const part = buffer.slice(offset, offset + length);
+      offset += length;
+      return part;
+    });
+    geometry = {
+      mesh: {
+        position: new Float32Array(meshPosition),
+        index: new Uint32Array(meshIndex),
+        uv: new Uint16Array(meshUv),
+      },
+      shell: { position: new Float32Array(shellPosition), index: new Uint32Array(shellIndex) },
+    };
+    renderer.setCar(car as unknown as CarEntry, geometry, plates);
+  } catch (error) {
+    if (load !== currentLoad) return;
+    throw error;
+  } finally {
+    for (const image of plates.values()) image.close();
+  }
   numbersInput.disabled = !car.numbers;
   namesInput.disabled = !car.names;
   applyStamps();
   changed();
-  prefetch(car);
+  prefetch(load);
 }
 
 function applyStamps() {
@@ -241,21 +269,16 @@ function exportImage() {
 
 // Drawing
 
-let drawing = false;
-let dirty = false;
+let scheduled = false;
 
-/** Draw the latest state. Free angles use whichever views are loaded, and are redrawn as closer ones arrive. */
-async function draw() {
-  dirty = true;
-  if (drawing) return;
-  drawing = true;
-  try {
-    while (dirty) {
-      dirty = false;
-      const car = state.car;
-      if (!car || !geometry) continue;
-      await new Promise(requestAnimationFrame);
-      if (state.car !== car || !geometry) continue;
+function draw() {
+  if (scheduled) return;
+  scheduled = true;
+  requestAnimationFrame(() => {
+    scheduled = false;
+    const car = state.car;
+    if (!car || !geometry) return;
+    try {
       const shown = canvas.getBoundingClientRect().width * devicePixelRatio;
       const sharpening = Math.min(2, MAX_DENSITY / devicePixelRatio);
       const width = Math.round(
@@ -263,11 +286,12 @@ async function draw() {
       );
       if (state.golden) {
         const view = state.golden;
-        if (!renderer.has(view)) await addView(car, view);
-        if (state.golden === view && state.car === car) {
-          renderer.drawGolden(view, Math.max(car.width, width));
-          loadNearby(view.center);
-        } else dirty = true;
+        if (!renderer.has(view)) {
+          loadNearby(currentLoad, [view], 1);
+          return;
+        }
+        renderer.drawGolden(view, Math.max(car.width, width));
+        loadNearby(currentLoad, renderer.nearby(view.center, NEARBY_VIEWS), 0);
       } else {
         const camera = orbitCamera(
           car as unknown as CarEntry,
@@ -277,21 +301,15 @@ async function draw() {
           width / car.width,
           state.zoom,
         );
-        if (renderer.empty) {
-          await addView(car, renderer.missing(camera.center, 1)[0]);
-          dirty = true;
-          continue;
-        }
-        renderer.draw(camera);
-        loadNearby(camera.center);
+        const drawn = renderer.draw(camera);
+        loadNearby(currentLoad, renderer.nearby(camera.center, NEARBY_VIEWS), drawn ? 0 : SOURCES);
+        if (!drawn) return;
       }
       canvas.dataset.drawn = state.golden?.name ?? `${Math.round(state.azimuth)}/${Math.round(state.elevation)}`;
+    } catch (error) {
+      report(error);
     }
-  } catch (error) {
-    report(error);
-  } finally {
-    drawing = false;
-  }
+  });
 }
 
 function changed() {

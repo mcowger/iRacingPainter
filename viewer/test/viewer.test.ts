@@ -17,7 +17,8 @@ import { encode } from "fast-png";
 import { filter, HEADER_BYTES, type PackIndex, unfilter } from "../src/core/format.ts";
 import { decodeImage } from "../src/core/image.ts";
 import { Pack } from "../src/core/pack.ts";
-import type { ViewEntry } from "../src/core/format.ts";
+import type { CarEntry, ViewEntry } from "../src/core/format.ts";
+import { nearestViews } from "../src/core/scene.ts";
 import { adjacentView } from "../src/core/presets.ts";
 
 const data = join(import.meta.dir, "../../dist/cars.irpack");
@@ -35,6 +36,18 @@ function tga(size: number, [r, g, b]: number[]): Uint8Array {
   for (let i = 0; i < size * size; i++) bytes.set([b, g, r], 18 + i * 3);
   return bytes;
 }
+
+test("interpolation waits for the nearest captures and weights them independently of the cache", () => {
+  const car = { views: [0, 0.2, 0.4, 0.6, 0.8, 3].map((a) => ({ center: [Math.cos(a), Math.sin(a), 0] })) } as CarEntry;
+  const center = [1, 0, 0];
+  const cached = new Set(car.views.slice(1));
+  expect(nearestViews(car, center, (view) => cached.has(view))).toEqual([]);
+  cached.add(car.views[0]);
+  cached.delete(car.views[4]);
+  const weights = nearestViews(car, center, (view) => cached.has(view));
+  expect(weights.map(({ view }) => view)).toEqual([0, 1, 2, 3]);
+  expect(weights).toEqual(nearestViews(car, center));
+});
 
 test("filtering round-trips", () => {
   const values = new Uint16Array([1, 65535, 3, 2, 500, 40000, 0, 9]);

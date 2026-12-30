@@ -268,7 +268,6 @@ void main() {
   ivec2 q = at - crop.xy;
   if (texelFetch(attributes, p, 0).z < 0.5 || any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, crop.zw))) return;
   if (texelFetch(coordinates, q, 0).r == ${NO_PAINT}u) return;
-  // The texture is larger than the crop, so keep the filter inside it.
   vec2 b = clamp(s - vec2(crop.xy), vec2(0.5), vec2(crop.zw) - 0.5);
   if (stamped < 0.5) {
     light = vec4(toLinear(texture(white, s / size).rgb) * weight, weight);
@@ -844,6 +843,12 @@ export class Renderer {
     }
     for (const source of this.sources.values()) this.dropSource(source);
     this.sources.clear();
+    if (this.native && (this.native.mesh.width !== car.width || this.native.mesh.height !== car.height)) {
+      this.free(this.native.mesh);
+      this.free(this.native.shell);
+      this.free(this.native.surfaces);
+      this.native = undefined;
+    }
     for (const plate of this.plates.values()) gl.deleteTexture(plate);
     this.car = car;
     this.points = geometry.shell.position;
@@ -924,16 +929,10 @@ export class Renderer {
     this.paintVersion++;
   }
 
-  /** Which of the `count` views closest to a camera position have not been added, closest first. */
-  missing(center: number[], count: number): ViewEntry[] {
+  nearby(center: number[], count: number): ViewEntry[] {
     return rankViews(this.car!, center)
       .slice(0, count)
-      .map((r) => this.car!.views[r.view])
-      .filter((v) => !this.has(v));
-  }
-
-  get empty(): boolean {
-    return !this.sources.size;
+      .map((r) => this.car!.views[r.view]);
   }
 
   has(view: ViewEntry): boolean {
@@ -944,9 +943,8 @@ export class Renderer {
     if (this.sources.has(view.name)) return;
     const car = this.car!;
     const { width, height } = car;
-    const source = this.slot(width, height);
+    const source = this.slot(width, height, layers.black);
     this.overwrite(source.white, "rgba8", layers.white);
-    this.overwrite(source.black, "rgba8", layers.black);
     this.overwrite(source.outline, "r8", layers.outline);
     this.overwrite(source.coordinates, "rg16ui", layers.uv, view.crop.width, view.crop.height);
     this.mipmap(source.white);
@@ -987,15 +985,20 @@ export class Renderer {
   }
 
   /** Textures for one view. Once the cache is full, the least recently used view's are reused: allocating stalls. */
-  private slot(width: number, height: number): Source {
+  private slot(width: number, height: number, black: ImageBitmap): Source {
     if (this.sources.size >= MAX_CACHED_VIEWS) {
       const [name, oldest] = this.sources.entries().next().value!;
       this.sources.delete(name);
+      // Redefine the full level so mipmaps never include pixels outside the new crop.
+      const gl = this.gl;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, oldest.black);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, black);
       return oldest;
     }
     return {
       white: this.texture(width, height, "rgba8"),
-      black: this.texture(width, height, "rgba8"),
+      black: this.texture(black.width, black.height, "rgba8", black),
       outline: this.texture(width, height, "r8", null, "nearest"),
       coordinates: this.texture(width, height, "rg16ui", null, "nearest"),
       depths: this.target(width, height, ["r32f"]),
@@ -1152,10 +1155,12 @@ export class Renderer {
     }
   }
 
-  /** Any camera, lit from the closest views added so far. At least one must have been. */
-  draw(camera: Camera) {
+  /** Keep the previous frame intact until every contributing capture is ready. */
+  draw(camera: Camera): boolean {
     const gl = this.gl;
     const car = this.car!;
+    const weights = nearestViews(car, camera.center, (view) => this.has(view));
+    if (!weights.length) return false;
     const { width, height } = camera;
     this.resize(width, height);
     if (this.frame?.surfaces.width !== width || this.frame.surfaces.height !== height) {
@@ -1170,7 +1175,6 @@ export class Renderer {
       };
     }
     const frame = this.frame;
-    const weights = nearestViews(car, camera.center, (view) => this.has(view));
     const views = weights.map((w) => ({ view: car.views[w.view], weight: w.weight }));
     const sources = views.map(({ view }) => this.appearance(view));
 
@@ -1271,5 +1275,6 @@ export class Renderer {
     });
     this.fullscreen();
     this.present(output);
+    return true;
   }
 }
