@@ -99,6 +99,35 @@ export function carveGrid(points: Float64Array, faces: Int32Array): { grid: Grid
  * empty. Several views must agree, because outlines and mesh depths both contain errors. */
 export function carvedVolume(grid: Grid, outside: Uint8Array, inFront: Uint8Array): Volume {
   const data = outside.map((count, i) => (count < OUTLINE_VOTES && inFront[i]! < DEPTH_VOTES ? 1 : 0));
+  // A narrow upright can project onto the paint behind it. Trust the silhouettes
+  // where they bound it on all four sides, including the joints at either end.
+  const [nx, ny, nz] = grid.shape;
+  const reach = 4;
+  const dx = reach * ny * nz;
+  const dy = reach * nz;
+  for (let x = reach; x < nx - reach; x++) {
+    for (let y = reach; y < ny - reach; y++) {
+      const start = (x * ny + y) * nz;
+      let run = 0;
+      for (let z = 0; z < nz; z++) {
+        const i = start + z;
+        if (
+          outside[i]! < OUTLINE_VOTES &&
+          outside[i - dx]! >= OUTLINE_VOTES &&
+          outside[i + dx]! >= OUTLINE_VOTES &&
+          outside[i - dy]! >= OUTLINE_VOTES &&
+          outside[i + dy]! >= OUTLINE_VOTES
+        ) {
+          run++;
+          if (run >= 2) {
+            data[i - 1] = data[i] = 1;
+            if (z >= 2 && outside[i - 2]! < OUTLINE_VOTES) data[i - 2] = 1;
+            if (z + 1 < nz && outside[i + 1]! < OUTLINE_VOTES) data[i + 1] = 1;
+          }
+        } else run = 0;
+      }
+    }
+  }
   return { ...grid, data };
 }
 

@@ -1,6 +1,7 @@
 // Stage 3: triangulate each paint cell (one unit per range of cells), then join neighbors into the
 // mesh of the painted bodywork.
 import type { Camera } from "./camera";
+import { median } from "./outlines";
 import { CELLS, GRID } from "./read";
 
 const MAX_REPROJECTION = 1.5; // pixels
@@ -165,6 +166,14 @@ export function connect(points: Float64Array): Int32Array {
       return at === (offset < 0 ? 0 : GRID - 1) ? NaN : distance(points, cell, cell + offset);
     }),
   );
+  // Repeated paint coordinates can make a whole neighborhood jump between panels.
+  // Bound the local estimate by the car-wide spacing, counting each grid edge once.
+  const lengths = new Float64Array(2 * CELLS);
+  let size = 0;
+  for (const step of [steps[1]!, steps[3]!]) {
+    for (const length of step) if (Number.isFinite(length)) lengths[size++] = length;
+  }
+  const spacing = median(lengths.subarray(0, size));
   const around = new Float64Array(100);
   const typical = new Map<number, number>();
   const typicalAt = (cell: number) => {
@@ -193,9 +202,9 @@ export function connect(points: Float64Array): Int32Array {
     for (let i = 0; i < list.length; i += 3) {
       const [a, b, c] = [list[i]!, list[i + 1]!, list[i + 2]!];
       const longest = Math.max(distance(points, a, c), distance(points, b, a), distance(points, c, b));
-      if (Number.isNaN(longest)) continue;
-      const around = [typicalAt(a), typicalAt(b), typicalAt(c)].filter((value) => !Number.isNaN(value));
-      if (longest < MAX_EDGE_RATIO * Math.min(...around)) faces.push(a, b, c);
+      if (!(longest < MAX_EDGE_RATIO * spacing)) continue;
+      const local = Math.min(typicalAt(a), typicalAt(b), typicalAt(c));
+      if (longest < MAX_EDGE_RATIO * local) faces.push(a, b, c);
     }
   }
   return Int32Array.from(faces);
