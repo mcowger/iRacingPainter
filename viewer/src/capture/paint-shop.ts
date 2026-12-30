@@ -16,9 +16,10 @@ const SWITCH_X = 1828;
 const TITLE_REGION: Region = { x: 68, y: 52, width: 100, height: 28 };
 export const CAR_VIEW: Region = { x: 42, y: 186, width: 1416, height: 508 };
 const SIDE_PANEL_POINTER: Point = [1663, 500];
-const CAR_NAME_REGION: Region = { x: 1478, y: 236, width: 380, height: 36 };
-const SELECT_NEW_CAR: Point = [1663, 289];
-const SEARCH_BOX: Point = [1545, 370]; // with the car list scrolled to its top
+const CAR_NAME_REGION: Region = { x: 1478, y: 242, width: 370, height: 22 };
+const NAME_LINE_HEIGHT = 20;
+const SELECT_NEW_CAR: Region = { x: 1590, y: 278, width: 150, height: 23 };
+const SEARCH_LABEL: Region = { x: 1478, y: 324, width: 95, height: 28 };
 const LIST_REGION: Region = { x: 1610, y: 345, width: 215, height: 215 };
 const LIST_POINTER: Point = [1663, 450];
 const NO_RESULTS_REGION: Region = { x: 1532, y: 416, width: 140, height: 22 };
@@ -47,7 +48,7 @@ export interface Switches {
 
 /** The optional body selector moves the entire Model Options panel down. */
 export async function locateSwitches(pc: Pc): Promise<Switches> {
-  for (const offset of [0, BODY_SELECTOR_HEIGHT]) {
+  for (const offset of [0, NAME_LINE_HEIGHT, BODY_SELECTOR_HEIGHT, BODY_SELECTOR_HEIGHT + NAME_LINE_HEIGHT]) {
     const header = pc.capture({ ...MODEL_OPTIONS, y: MODEL_OPTIONS.y + offset });
     if (nameKey(await readLine(header)) === "modeloptions") {
       return {
@@ -159,8 +160,8 @@ export async function saveScreen(pc: Pc, path: string): Promise<void> {
 }
 
 /** Return each fully visible name in the open car list with its screen height. */
-async function listRows(pc: Pc): Promise<[text: string, y: number][]> {
-  const picture = pc.capture(LIST_REGION);
+async function listRows(pc: Pc, offset: number): Promise<[text: string, y: number][]> {
+  const picture = pc.capture({ ...LIST_REGION, y: LIST_REGION.y + offset });
   const { width, height } = picture;
   const gray = luminance(picture);
   // The light theme has dark text on white.
@@ -187,37 +188,43 @@ async function listRows(pc: Pc): Promise<[text: string, y: number][]> {
     for (let i = 0; i < data.length; i += 3) data.fill(255 - gray[first * width + i / 3]!, i, i + 3);
     const text = await readLine({ width, height: last - first, data });
     if (nameKey(text) && !nameKey(text).startsWith("carname")) {
-      rows.push([text, LIST_REGION.y + Math.floor((top + y) / 2)]);
+      rows.push([text, LIST_REGION.y + offset + Math.floor((top + y) / 2)]);
     }
   }
   return rows;
 }
 
-async function openCarList(pc: Pc): Promise<void> {
-  await click(pc, SELECT_NEW_CAR);
+async function openCarList(pc: Pc, offset: number): Promise<void> {
+  await click(pc, [1663, SELECT_NEW_CAR.y + 11 + offset]);
+  // Scrolling the list also moves its search box. Never type based on arbitrary dropdown text.
+  pc.move(...LIST_POINTER);
+  await scroll(pc, "up", 80);
+  const label = { ...SEARCH_LABEL, y: SEARCH_LABEL.y + offset };
   for (let i = 0; i < SEARCH_ATTEMPTS; i++) {
     await sleep(0.5);
-    if ((await listRows(pc)).length) return;
+    if (nameKey(await readLine(pc.capture(label))) === "search") {
+      await click(pc, [1545, 370 + offset], 0.4);
+      return;
+    }
   }
-  throw new Error("Paint Shop's car list did not open");
+  throw new Error("Paint Shop's car search did not open");
 }
 
-async function selectedCar(pc: Pc): Promise<string> {
-  // The panel can still be loading, so wait for the same name twice in a row.
-  let current = "";
-  for (let i = 0; i < 12; i++) {
-    const previous = current;
-    current = await readLine(pc.capture(CAR_NAME_REGION));
-    if (nameKey(current) && nameKey(current) === nameKey(previous)) break;
-    await sleep(0.5);
+async function selectedCar(pc: Pc) {
+  for (const offset of [0, NAME_LINE_HEIGHT]) {
+    const button = pc.capture({ ...SELECT_NEW_CAR, y: SELECT_NEW_CAR.y + offset });
+    if (nameKey(await readLine(button)) !== "selectnewcar") continue;
+    let name = await readLine(pc.capture(CAR_NAME_REGION));
+    if (offset) name += " " + (await readLine(pc.capture({ ...CAR_NAME_REGION, y: CAR_NAME_REGION.y + offset })));
+    return { name, offset };
   }
-  return current;
+  return undefined;
 }
 
 async function assertSelectedCar(pc: Pc, expected: string): Promise<string> {
   let last = "";
   for (let i = 0; i < 5; i++) {
-    last = await readLine(pc.capture(CAR_NAME_REGION));
+    last = (await selectedCar(pc))?.name ?? "";
     if (sameCar(last, expected)) return last;
     await sleep(0.6);
   }
@@ -226,16 +233,20 @@ async function assertSelectedCar(pc: Pc, expected: string): Promise<string> {
 
 export async function selectCar(pc: Pc, name: string): Promise<void> {
   let current = await selectedCar(pc);
-  if (sameCar(current, name)) {
-    console.log(`car already selected: ${current}`);
+  for (let i = 0; i < 12; i++) {
+    await sleep(0.5);
+    const previous = current;
+    current = await selectedCar(pc);
+    if (current && nameKey(current.name) && current.name === previous?.name && current.offset === previous.offset)
+      break;
+  }
+  if (!current) throw new Error("could not locate Select New Car in Paint Shop");
+  if (sameCar(current.name, name)) {
+    console.log(`car already selected: ${current.name}`);
     return;
   }
-  await openCarList(pc);
-  // The list does not always open at its top, which moves the search box.
-  pc.move(...LIST_POINTER);
-  await scroll(pc, "up", 80);
-  await sleep(1);
-  await click(pc, SEARCH_BOX, 0.4);
+  const { offset } = current;
+  await openCarList(pc, offset);
   for (const character of name.replace(/[. …]+$/, "")) {
     pc.type(character);
     await sleep(0.04);
@@ -244,10 +255,13 @@ export async function selectCar(pc: Pc, name: string): Promise<void> {
   let matches: [string, number][] = [];
   for (let i = 0; i < SEARCH_ATTEMPTS && !matches.length; i++) {
     await sleep(0.5);
-    rows = await listRows(pc);
+    rows = await listRows(pc, offset);
     matches = rows.filter(([text]) => sameCar(text, name));
     if (matches.length) break;
-    if (nameKey(await readLine(pc.capture(NO_RESULTS_REGION))) === "noresultsfound") {
+    if (
+      nameKey(await readLine(pc.capture({ ...NO_RESULTS_REGION, y: NO_RESULTS_REGION.y + offset }))) ===
+      "noresultsfound"
+    ) {
       throw new CarNotFound(`searching for "${name}" found nothing`);
     }
   }
@@ -262,9 +276,9 @@ export async function selectCar(pc: Pc, name: string): Promise<void> {
   }
   const exact = matches.find(([text]) => nameKey(text) === nameKey(name));
   await click(pc, [RESULT_X, (exact ?? matches[0]!)[1]], 1.2);
-  current = await assertSelectedCar(pc, name);
+  const selected = await assertSelectedCar(pc, name);
   await sleep(MODEL_LOAD);
-  console.log(`selected car: ${current}`);
+  console.log(`selected car: ${selected}`);
 }
 
 function switchOn(pc: Pc, y: number): boolean {

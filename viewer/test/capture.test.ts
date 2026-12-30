@@ -13,7 +13,14 @@ import { Interrupted, sleep, watchForStop } from "../src/capture/interrupt";
 import { readLine } from "../src/capture/ocr";
 import { CaptureDiagnostics } from "../src/capture/diagnostics";
 import { capturePaints } from "../src/capture/quality";
-import { captureReloaded, captureView, customDecalsOn, locateSwitches, showOverlays } from "../src/capture/paint-shop";
+import {
+  captureReloaded,
+  captureView,
+  customDecalsOn,
+  locateSwitches,
+  selectCar,
+  showOverlays,
+} from "../src/capture/paint-shop";
 import type { Pc, Region } from "../src/capture/pc";
 import { loadMetadata, packageCapture, planViews, STAMP_NAMES } from "../src/capture/orbits";
 import { encodeTga, makePaint, PAINT_NAMES } from "../src/capture/paints";
@@ -58,19 +65,30 @@ test("a TGA holds BGR rows from the bottom up", () => {
   expect([...tga.subarray(18)]).toEqual([6, 5, 4, 3, 2, 1]);
 });
 
+async function panelPc(file: string, top: number) {
+  const panel = decodePng(await Bun.file(join(import.meta.dir, file)).bytes());
+  const pc = {
+    capture({ x, y, width, height }: Region) {
+      const data = new Uint8Array(width * height * 3);
+      for (let row = 0; row < height; row++) {
+        const start = ((y + row - top) * panel.width + x - 1470) * 3;
+        if (start >= 0) data.set(panel.data.subarray(start, start + width * 3), row * width * 3);
+      }
+      return { width, height, data };
+    },
+  } as unknown as Pc;
+  return pc;
+}
+
+test("a wrapped Silverado year is part of the selected name and shifts Model Options", async () => {
+  const pc = await panelPc("wrapped-car.png", 235);
+  await selectCar(pc, resolveCar("trucks silverado").name);
+  expect((await locateSwitches(pc)).paint).toBe(429);
+});
+
 test("the body selector shifts paint, decals, stamps and name together", async () => {
-  const panel = decodePng(await Bun.file(join(import.meta.dir, "model-options.png")).bytes());
-  for (const top of [385, 333]) {
-    const pc = {
-      capture({ x, y, width, height }: Region) {
-        const data = new Uint8Array(width * height * 3);
-        for (let row = 0; row < height; row++) {
-          const start = ((y + row - top) * panel.width + x - 1470) * 3;
-          if (start >= 0) data.set(panel.data.subarray(start, start + width * 3), row * width * 3);
-        }
-        return { width, height, data };
-      },
-    } as unknown as Pc;
+  for (const top of [385, 333, 405]) {
+    const pc = await panelPc("model-options.png", top);
     const switches = await locateSwitches(pc);
     expect(await customDecalsOn(pc)).toBe(false);
     const centers = [switches.paint, switches.decals, ...switches.overlays.map(([, y]) => y)];
