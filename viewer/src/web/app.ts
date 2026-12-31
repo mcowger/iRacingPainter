@@ -8,6 +8,7 @@ import type { SpecMap } from "../core/spec.ts";
 import { startAi } from "./ai.ts";
 import { cameraMap } from "./cameras.ts";
 import { Renderer } from "./gl.ts";
+import { refreshTp, setTpProviders } from "./tp.ts";
 
 type CarInfo = Omit<CarEntry, "blobs"> & { presets: { name: string; view: string }[] };
 
@@ -383,6 +384,7 @@ function apply(image: Rgb) {
   }
   own.paint = image;
   message.hidden = true;
+  refreshTp();
 }
 
 function applySpec(image?: SpecMap) {
@@ -391,6 +393,7 @@ function applySpec(image?: SpecMap) {
     draw();
   }
   own.spec = image;
+  refreshTp();
 }
 
 /** Show a paint without moving the camera; blank without arguments. */
@@ -411,6 +414,7 @@ function takeOver(on: boolean) {
   showPaint(own.paint, own.spec);
   if (state.car?.id !== own.car) loadCar(version(own.car)).catch(report);
   saveLocation();
+  refreshTp();
 }
 
 async function setCar(id: string) {
@@ -927,5 +931,19 @@ async function start() {
 // On a phone, only the car and paint controls start open.
 if (matchMedia("(max-width: 800px)").matches)
   for (const section of document.querySelectorAll("details")) section.open = false;
+
+setTpProviders({
+  viewer: () => {
+    if (takenOver || !state.car || (!paint.path && !unsaved.paint)) return undefined;
+    return {
+      kind: "viewer",
+      carId: state.car.id,
+      paintPath: paint.path,
+      specPath: spec.path,
+      paintFile: unsaved.paint,
+      specFile: unsaved.spec,
+    };
+  },
+});
 
 start().catch(report);

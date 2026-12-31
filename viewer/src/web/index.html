@@ -60,6 +60,26 @@
         </button>
       </div>
       <button id="save" class="viewer-only" type="button" hidden>Save to server</button>
+      <div id="tp-row" class="row" hidden>
+        <button id="tp-upload" type="button" title="Upload this paint to Trading Paints My Paints">
+          Upload to Trading Paints
+        </button>
+        <button
+          id="tp-settings"
+          class="icon"
+          type="button"
+          title="Trading Paints settings"
+          aria-label="Trading Paints settings"
+        >
+          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+            />
+          </svg>
+        </button>
+      </div>
+      <p id="tp-status" class="hint" role="status"></p>
 
       <section id="ai-projects" class="ai-only" aria-label="Projects">
         <h3>Projects</h3>
@@ -257,6 +277,33 @@
       </form>
       <h3>Providers</h3>
       <div id="ai-providers"></div>
+    </dialog>
+    <dialog id="tp-setup" aria-label="Trading Paints settings">
+      <div class="row">
+        <h3>Trading Paints</h3>
+        <button id="tp-setup-close" class="icon" type="button" aria-label="Close">✕</button>
+      </div>
+      <p class="hint">
+        Paste <code>site_login_v2</code> from a signed-in tradingpaints.com browser (developer tools → Application →
+        Cookies, or a full <code>Cookie:</code> request header). Uploads go to your private My Paints and become the
+        selected paint. The cookie is stored on the irpaint server.
+      </p>
+      <form id="tp-cookie-form" class="credentials">
+        <input
+          id="tp-cookie"
+          type="password"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="site_login_v2 cookie"
+          aria-label="Trading Paints cookie"
+        />
+        <div class="row">
+          <span id="tp-cookie-set" class="ok"></span>
+          <button id="tp-cookie-remove" type="button" hidden>Remove</button>
+          <button id="tp-cookie-save">Save</button>
+        </div>
+      </form>
+      <p id="tp-setup-error" role="alert"></p>
     </dialog>
     <dialog id="ai-image" aria-label="Image"><img alt="" /></dialog>
     <script type="module" src="./app.ts"></script>

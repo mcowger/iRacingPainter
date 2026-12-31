@@ -27,6 +27,7 @@ import { presets } from "../core/presets.ts";
 import { builtAt } from "./built.ts" with { type: "macro" };
 import type { Ai } from "../ai/routes.ts";
 import { compressed, guard, HttpError, pixels, specPixels } from "./http.ts";
+import { clearTpCookie, DEFAULT_TP_URL, readTpStatus, saveTpCookie, uploadToMyPaints } from "./trading-paints.ts";
 import index from "./index.html";
 
 const HELP = `irpaint HTTP server
@@ -401,6 +402,56 @@ async function api(request: Request, url: URL): Promise<Response> {
     writes();
     return remove(url);
   }
+  if (parts[0] === "tp") {
+    guard(request, url);
+    if (request.method === "GET" && !parts[1]) return Response.json(await readTpStatus(tpCookieFile()));
+    writes();
+    const options = { baseUrl: process.env.IRPAINT_TP_BASE_URL || DEFAULT_TP_URL };
+    if (request.method === "PUT" && !parts[1]) {
+      const body = (await request.json().catch(() => null)) as { cookie?: unknown } | null;
+      if (!body || typeof body.cookie !== "string") throw new HttpError(400, "expected { cookie }");
+      return Response.json(await saveTpCookie(tpCookieFile(), body.cookie, options));
+    }
+    if (request.method === "DELETE" && !parts[1]) {
+      await clearTpCookie(tpCookieFile());
+      return Response.json({});
+    }
+    if (request.method === "POST" && parts[1] === "upload") {
+      if (!(await readTpStatus(tpCookieFile())).configured)
+        throw new HttpError(400, "save your Trading Paints cookie first");
+      const form = await request.formData();
+      const paintBytes = await formBytes(form.get("paint"), form.get("paintPath"), true);
+      if (!paintBytes) throw new HttpError(400, "missing paint file or paintPath");
+      const specBytes = await formBytes(form.get("spec"), form.get("specPath"), false);
+      const query = String(form.get("car") ?? "");
+      const { name } = car(query, holding(query)).info;
+      // Newline-delimited JSON: one {type:"progress"} line per stage, then {type:"done"} or {type:"error"}.
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const encoder = new TextEncoder();
+          const send = (value: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`));
+          try {
+            const result = await uploadToMyPaints(
+              tpCookieFile(),
+              { carName: name, paintBytes, specBytes },
+              { ...options, onProgress: (p) => send({ type: "progress", ...p }) },
+            );
+            send({ type: "done", result });
+          } catch (error) {
+            const status = error instanceof HttpError ? error.status : 500;
+            if (status === 500) console.error(error);
+            send({ type: "error", error: (error as Error).message, status });
+          } finally {
+            controller.close();
+          }
+        },
+      });
+      return new Response(stream, {
+        headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-cache" },
+      });
+    }
+    throw new HttpError(404, "not found");
+  }
   if (request.method !== "GET") throw new HttpError(405, "method not allowed");
   if (parts[0] === "cars") {
     const missing = data.pack ? undefined : { url: dataUrl(), target: data.path };
@@ -461,7 +512,16 @@ async function api(request: Request, url: URL): Promise<Response> {
 }
 
 const aiDir = resolve(values["ai-dir"] || process.env.IRPAINT_AI_DIR || dirname(downloadTarget(values.data)));
+const tpCookieFile = () => join(aiDir, "tradingpaints.json");
 let ai: Promise<Ai> | undefined;
+
+/** Bytes from a multipart file field or a paint path inside the allowed roots. */
+async function formBytes(file: FormDataEntryValue | null, path: FormDataEntryValue | null, required: boolean) {
+  if (file instanceof File) return new Uint8Array(await file.arrayBuffer());
+  if (typeof path === "string" && path) return new Uint8Array(await Bun.file((await paintFile(path)).path).bytes());
+  if (required) throw new HttpError(400, "missing paint file or paintPath");
+  return undefined;
+}
 
 function engineEnv(cache: string) {
   if (!data.pack) throw new HttpError(503, "the car data has not been downloaded yet");

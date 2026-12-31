@@ -5,6 +5,7 @@ import type { SpecMap } from "../core/spec.ts";
 import { clearChat, showEntry, showError, showNote } from "./ai-chat.ts";
 import { call, element, get, node } from "./ai-common.ts";
 import { openSetup, startSetup } from "./ai-setup.ts";
+import { refreshTp, setTpProviders } from "./tp.ts";
 
 /** What AI mode needs from the viewer. */
 export interface Viewer {
@@ -285,6 +286,7 @@ function describe({ n, created, report }: Version) {
 }
 
 function renderVersions() {
+  refreshTp();
   const versions = project?.versions ?? [];
   versionsPanel.hidden = !project;
   element("ai-count").textContent = versions.length ? `(${versions.length})` : "";
@@ -609,6 +611,13 @@ function showModel({ settings, models }: AiState) {
 
 /** Offer AI mode, if the server has it. */
 export async function startAi(from: Viewer) {
+  setTpProviders({
+    ai: () =>
+      active() && project && shown !== undefined
+        ? { kind: "ai", carId: project.car, projectId: project.id, version: shown }
+        : undefined,
+  });
+  refreshTp();
   const response = await fetch("/api/ai/state").catch(() => undefined);
   if (!response || response.status === 404) return;
   if (!response.ok) {

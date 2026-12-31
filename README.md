@@ -60,6 +60,12 @@ Choose **Spec map TGA to .mip** to download the file iRacing uses. Copy it to th
 
 The preview approximates Paint Shop's lighting. Mirror finishes won't show sharp reflections of the selected background.
 
+### Uploading to Trading Paints
+
+When a paint is on the car (an opened file or an AI version), choose **Upload to Trading Paints** to put it in your private **My Paints** on Trading Paints. It becomes the selected paint for that car. With a spec map loaded (or from an AI version), its spec map is converted to `.mip` and included. Paint and spec maps must be **1024 × 1024** or **2048 × 2048**. Nothing is published to the public Showroom.
+
+The first upload asks for your Trading Paints `site_login_v2` cookie; the gear button beside it changes or removes it later. Copy `site_login_v2` from a signed-in tradingpaints.com session in your browser's developer tools (Application → Cookies, or a `Cookie:` request header). The server checks the cookie against Trading Paints and stores it in `tradingpaints.json` beside your `irpaint` data. Uploads use Trading Paints' unofficial web endpoints and can break if Trading Paints changes them. Only use irpaint's server on machines you trust: anyone who can reach it can use the stored cookie to upload to your account.
+
 ## AI Assisted Creation
 
 In a browser, choose **AI Assisted Creation**, name a project and pick a car. Describe the design or attach reference art. You can rotate the preview as the agent works, ask for a change and go back to an earlier version.
